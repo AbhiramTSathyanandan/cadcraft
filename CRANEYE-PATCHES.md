@@ -62,3 +62,10 @@ Mitigations tried (nothing enabled or changed):
 
 It is the only packaged file over 1 MiB (limit 26,214,400 bytes). Checked in headless Chrome
 served from a local static server: the module instantiates and the canvas is sized.
+
+### Smoke test (Task 0.4, 2026-12-02)
+
+`node tools/web-smoke/smoke.mjs <packaged-dir>` runs the packaged build in headless Chrome and
+checks everything the ERP's embed relies on (ready handshake, open, commands, DXF and PDF out,
+control WebSocket, origin allow-list); see `tools/web-smoke/README.md`. Last run: 16/16.
+Re-run it after every change to the web build, the embed relay or the control protocol.
