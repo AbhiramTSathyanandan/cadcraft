@@ -1,0 +1,16 @@
+[package]
+name = "cadcraft-lift"
+description = "Craneye CAD lift objects: parameters, limits and range clamping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cadcraft-geom = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

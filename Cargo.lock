@@ -878,6 +878,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadcraft-lift"
+version = "0.21.0"
+dependencies = [
+ "cadcraft-geom",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadcraft-mcp"
 version = "0.21.0"
 dependencies = [

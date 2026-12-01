@@ -1,0 +1,281 @@
+//! The one table of minimums, maximums and defaults for every crane type.
+//!
+//! PROVISIONAL: these are sensible engineering ranges, not brochure data. They are to be
+//! reviewed and tuned against manufacturer dimension pages. A field a type does not take is a
+//! fixed range (`min == max == def`), so clamping resets it.
+
+use crate::params::{CraneType, JibKind, OutriggerPosition};
+
+/// A range of metres or degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    pub min: f64,
+    pub max: f64,
+    pub def: f64,
+}
+
+impl Range {
+    pub const fn new(min: f64, max: f64, def: f64) -> Range {
+        Range { min, max, def }
+    }
+
+    /// A field the type does not take: always `v`.
+    pub const fn fixed(v: f64) -> Range {
+        Range { min: v, max: v, def: v }
+    }
+
+    /// `v` made valid: a non-finite value becomes the default, then it is held in range.
+    pub fn fix(self, v: f64) -> f64 {
+        self.fix_within(v, self.max)
+    }
+
+    /// Like [`fix`](Range::fix) with a tighter maximum (never below the minimum).
+    pub fn fix_within(self, v: f64, max: f64) -> f64 {
+        let hi = max.min(self.max).max(self.min);
+        let v = if v.is_finite() { v } else { self.def };
+        v.clamp(self.min, hi)
+    }
+}
+
+/// A range of counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Steps {
+    pub min: u32,
+    pub max: u32,
+    pub def: u32,
+}
+
+impl Steps {
+    pub const fn new(min: u32, max: u32, def: u32) -> Steps {
+        Steps { min, max, def }
+    }
+
+    pub const fn fixed(v: u32) -> Steps {
+        Steps { min: v, max: v, def: v }
+    }
+
+    pub fn fix(self, v: u32) -> u32 {
+        v.clamp(self.min, self.max)
+    }
+}
+
+/// Everything a crane type allows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limits {
+    pub chassis_length: Range,
+    pub chassis_width: Range,
+    pub axles: Steps,
+    pub track_gauge: Range,
+    pub track_shoe: Range,
+    pub mast_height: Range,
+    pub articulation: Range,
+    pub boom_length: Range,
+    pub boom_angle: Range,
+    pub boom_sections: Steps,
+    /// Trolley position along the boom; never beyond the boom length.
+    pub trolley: Range,
+    /// Jib kinds the type takes; empty means no jib. The first is the default kind.
+    pub jib_kinds: &'static [JibKind],
+    pub jib_length: Range,
+    pub jib_offset: Range,
+    pub slabs: Steps,
+    pub carbody: bool,
+    pub counter_jib: Range,
+    pub superlift: bool,
+    pub superlift_mast: Range,
+    pub superlift_radius: Range,
+    /// Outrigger positions the type takes; the first is the default.
+    pub outriggers: &'static [OutriggerPosition],
+    pub pad: Range,
+    pub hook_drop: Range,
+    /// The hook can drop from the boom tip; towers and mobile towers add the mast height.
+    pub mast_adds_tip_height: bool,
+}
+
+use JibKind::{FixedFly, Luffing, SwingAway};
+use OutriggerPosition::{Full, Half, Retracted};
+
+const NO_OUTRIGGERS: &[OutriggerPosition] = &[OutriggerPosition::None];
+const ALL_OUTRIGGERS: &[OutriggerPosition] = &[Full, Half, Retracted, OutriggerPosition::None];
+const LEGS: &[OutriggerPosition] = &[Full, Half, Retracted];
+
+/// A type that takes nothing: every field fixed. Types override what they use.
+fn base() -> Limits {
+    Limits {
+        chassis_length: Range::fixed(0.0),
+        chassis_width: Range::fixed(0.0),
+        axles: Steps::fixed(0),
+        track_gauge: Range::fixed(0.0),
+        track_shoe: Range::fixed(0.0),
+        mast_height: Range::fixed(0.0),
+        articulation: Range::fixed(0.0),
+        boom_length: Range::new(5.0, 200.0, 30.0),
+        boom_angle: Range::new(0.0, 85.0, 60.0),
+        boom_sections: Steps::fixed(1),
+        trolley: Range::fixed(0.0),
+        jib_kinds: &[],
+        jib_length: Range::fixed(0.0),
+        jib_offset: Range::fixed(0.0),
+        slabs: Steps::fixed(0),
+        carbody: false,
+        counter_jib: Range::fixed(0.0),
+        superlift: false,
+        superlift_mast: Range::fixed(0.0),
+        superlift_radius: Range::fixed(0.0),
+        outriggers: NO_OUTRIGGERS,
+        pad: Range::fixed(0.0),
+        hook_drop: Range::new(0.0, f64::MAX, 4.0),
+        mast_adds_tip_height: false,
+    }
+}
+
+/// The limits of `t`.
+pub fn limits(t: CraneType) -> Limits {
+    let b = base();
+    let jib = Range::new(4.0, 100.0, 10.0);
+    let offset = Range::new(0.0, 60.0, 0.0);
+    match t {
+        CraneType::AllTerrain => Limits {
+            chassis_length: Range::new(6.0, 20.0, 12.0),
+            chassis_width: Range::new(2.2, 3.2, 2.75),
+            axles: Steps::new(2, 9, 4),
+            boom_length: Range::new(8.0, 120.0, 40.0),
+            boom_sections: Steps::new(1, 9, 5),
+            jib_kinds: &[FixedFly, SwingAway, Luffing],
+            jib_length: Range::new(5.0, 80.0, 12.0),
+            jib_offset: offset,
+            slabs: Steps::new(0, 20, 4),
+            superlift: true,
+            superlift_mast: Range::new(5.0, 40.0, 15.0),
+            superlift_radius: Range::new(3.0, 30.0, 12.0),
+            outriggers: ALL_OUTRIGGERS,
+            pad: Range::new(0.4, 1.5, 0.8),
+            ..b
+        },
+        CraneType::RoughTerrain => Limits {
+            chassis_length: Range::new(4.0, 12.0, 7.0),
+            chassis_width: Range::new(2.0, 3.5, 2.5),
+            axles: Steps::fixed(2),
+            boom_length: Range::new(6.0, 70.0, 30.0),
+            boom_sections: Steps::new(2, 7, 4),
+            jib_kinds: &[SwingAway],
+            jib_length: Range::new(4.0, 30.0, 8.0),
+            jib_offset: offset,
+            slabs: Steps::fixed(1),
+            outriggers: ALL_OUTRIGGERS,
+            pad: Range::new(0.4, 1.2, 0.7),
+            ..b
+        },
+        CraneType::TruckMounted => Limits {
+            chassis_length: Range::new(5.0, 14.0, 9.0),
+            chassis_width: Range::new(2.0, 2.6, 2.5),
+            axles: Steps::new(2, 5, 3),
+            boom_length: Range::new(8.0, 70.0, 25.0),
+            boom_sections: Steps::new(2, 7, 4),
+            jib_kinds: &[SwingAway],
+            jib_length: Range::new(4.0, 25.0, 7.0),
+            jib_offset: offset,
+            slabs: Steps::new(0, 2, 1),
+            outriggers: ALL_OUTRIGGERS,
+            pad: Range::new(0.3, 1.0, 0.6),
+            ..b
+        },
+        CraneType::CrawlerLattice => Limits {
+            chassis_length: Range::new(4.0, 20.0, 9.0),
+            track_gauge: Range::new(3.0, 12.0, 6.0),
+            track_shoe: Range::new(0.6, 2.5, 1.2),
+            boom_length: Range::new(10.0, 200.0, 60.0),
+            boom_angle: Range::new(0.0, 85.0, 75.0),
+            jib_kinds: &[FixedFly, Luffing],
+            jib_length: jib,
+            jib_offset: offset,
+            slabs: Steps::new(0, 30, 6),
+            carbody: true,
+            superlift: true,
+            superlift_mast: Range::new(8.0, 60.0, 20.0),
+            superlift_radius: Range::new(4.0, 40.0, 15.0),
+            ..b
+        },
+        CraneType::CrawlerTelescopic => Limits {
+            chassis_length: Range::new(3.0, 12.0, 6.0),
+            track_gauge: Range::new(2.0, 8.0, 3.5),
+            track_shoe: Range::new(0.5, 1.5, 0.8),
+            boom_length: Range::new(6.0, 60.0, 25.0),
+            boom_sections: Steps::new(2, 8, 4),
+            jib_kinds: &[SwingAway],
+            jib_length: Range::new(4.0, 25.0, 7.0),
+            jib_offset: offset,
+            slabs: Steps::new(0, 10, 2),
+            ..b
+        },
+        CraneType::WheeledLattice => Limits {
+            chassis_length: Range::new(6.0, 20.0, 12.0),
+            chassis_width: Range::new(2.5, 4.0, 3.0),
+            axles: Steps::new(4, 9, 6),
+            boom_length: Range::new(10.0, 150.0, 50.0),
+            boom_angle: Range::new(0.0, 85.0, 70.0),
+            jib_kinds: &[FixedFly, Luffing],
+            jib_length: jib,
+            jib_offset: offset,
+            slabs: Steps::new(0, 20, 4),
+            superlift: true,
+            superlift_mast: Range::new(6.0, 50.0, 18.0),
+            superlift_radius: Range::new(4.0, 35.0, 14.0),
+            outriggers: ALL_OUTRIGGERS,
+            pad: Range::new(0.4, 1.5, 0.8),
+            ..b
+        },
+        CraneType::Tower => Limits {
+            chassis_width: Range::new(1.5, 12.0, 4.0),
+            mast_height: Range::new(5.0, 250.0, 40.0),
+            boom_length: Range::new(10.0, 100.0, 50.0),
+            boom_angle: Range::fixed(0.0),
+            trolley: Range::new(1.0, 100.0, 20.0),
+            slabs: Steps::new(0, 16, 4),
+            counter_jib: Range::new(5.0, 40.0, 15.0),
+            hook_drop: Range::new(0.0, f64::MAX, 8.0),
+            mast_adds_tip_height: true,
+            ..b
+        },
+        CraneType::MobileTower => Limits {
+            chassis_length: Range::new(5.0, 14.0, 9.0),
+            chassis_width: Range::new(2.0, 3.0, 2.5),
+            axles: Steps::new(3, 6, 4),
+            mast_height: Range::new(8.0, 60.0, 25.0),
+            boom_length: Range::new(8.0, 50.0, 30.0),
+            boom_angle: Range::new(0.0, 30.0, 0.0),
+            slabs: Steps::new(0, 8, 2),
+            outriggers: ALL_OUTRIGGERS,
+            pad: Range::new(0.4, 1.2, 0.7),
+            hook_drop: Range::new(0.0, f64::MAX, 8.0),
+            mast_adds_tip_height: true,
+            ..b
+        },
+        CraneType::MiniSpider => Limits {
+            chassis_length: Range::new(1.0, 4.0, 2.0),
+            chassis_width: Range::new(0.5, 2.0, 0.8),
+            track_gauge: Range::new(0.5, 2.0, 1.0),
+            track_shoe: Range::new(0.1, 0.5, 0.2),
+            boom_length: Range::new(2.0, 20.0, 8.0),
+            boom_angle: Range::new(0.0, 80.0, 45.0),
+            boom_sections: Steps::new(1, 6, 3),
+            jib_kinds: &[FixedFly],
+            jib_length: Range::new(1.0, 6.0, 2.0),
+            jib_offset: offset,
+            outriggers: LEGS,
+            pad: Range::new(0.1, 0.6, 0.3),
+            ..b
+        },
+        CraneType::PickAndCarry => Limits {
+            chassis_length: Range::new(3.0, 9.0, 5.0),
+            chassis_width: Range::new(1.5, 2.5, 2.0),
+            axles: Steps::fixed(2),
+            articulation: Range::new(-40.0, 40.0, 0.0),
+            boom_length: Range::new(3.0, 25.0, 10.0),
+            boom_angle: Range::new(0.0, 60.0, 30.0),
+            boom_sections: Steps::new(1, 5, 3),
+            slabs: Steps::fixed(1),
+            ..b
+        },
+    }
+}

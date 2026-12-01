@@ -7,7 +7,7 @@ that Craneye adds are not listed here. Each patched line in source carries a
 
 ## Upstream-file edits
 
-None so far.
+- `Cargo.toml`: added `cadcraft-lift` to `[workspace.dependencies]` (Task 2.1; the new crate `crates/lift` needs a workspace entry).
 
 ## Build facts
 
