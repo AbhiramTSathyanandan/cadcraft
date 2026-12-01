@@ -1,5 +1,5 @@
 // Tests for package.mjs and loader.js. Run: node --test tools/web-package/*.test.mjs
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { rewriteIndexHtml, packageDist, LIMIT_BYTES } from './package.mjs';
-import { wasmResponse } from './loader.js';
+import { wasmResponse, reportFailure } from './loader.js';
 
 const JS = 'cadcraft-web-abc123.js';
 const WASM = 'cadcraft-web-abc123_bg.wasm';
@@ -30,7 +30,13 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 </html>`;
 const names = { js: JS, wasmGz: WASM + '.gz' };
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'webpkg-'));
+const made = [];
+const tmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'webpkg-'));
+  made.push(d);
+  return d;
+};
+after(() => made.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 function fixture({ wasm = Buffer.from('\0asm\x01\0\0\0'.repeat(5000)), extra = {} } = {}) {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'index.html'), TRUNK_HTML);
@@ -44,8 +50,9 @@ function fixture({ wasm = Buffer.from('\0asm\x01\0\0\0'.repeat(5000)), extra = {
 
 test('rewrite replaces the trunk init with the loader and keeps every other tag', () => {
   const out = rewriteIndexHtml(TRUNK_HTML, names);
-  assert.match(out, /import \{ wasmResponse \} from '\.\/loader\.js';/);
-  assert.ok(out.includes(`init({ module_or_path: wasmResponse('./${WASM}.gz') })`));
+  assert.match(out, /import \{ wasmResponse, reportFailure \} from '\.\/loader\.js';/);
+  assert.match(out, /catch \(e\) \{ reportFailure\(e\); throw e; \}/);
+  assert.ok(out.includes(`await init({ module_or_path: wasmResponse('./${WASM}.gz') })`));
   assert.ok(!out.includes(`'./${WASM}'`), 'raw wasm url gone');
   // wasm preload removed, js preloads (with their integrity) untouched
   assert.ok(!out.includes('as="fetch"'));
@@ -140,9 +147,90 @@ test('loader reports a missing DecompressionStream and stays quiet without ?host
   const doc = { getElementById: () => ({ set textContent(v) { shown.push(v); } }) };
   const parent = { postMessage: (m) => posted.push(m) };
   await assert.rejects(
-    wasmResponse('./x.wasm.gz', { fetch: async () => new Response('x'), document: doc, parent, search: '', DecompressionStream: undefined }),
+    wasmResponse('./x.wasm.gz', { fetch: async () => new Response(zlib.gzipSync('x')), document: doc, parent, search: '', DecompressionStream: undefined }),
     /DecompressionStream/,
   );
   assert.match(shown[0], /DecompressionStream|browser/i);
   assert.equal(posted.length, 0);
+});
+
+const gzBytes = (b) => zlib.gzipSync(b);
+const RAW = Buffer.from('\0asm\x01\0\0\0'.repeat(1000));
+const respOf = (b) => async () => new Response(b, { status: 200 });
+const quiet = { document: undefined, parent: undefined };
+
+test('loader: truncated gzip surfaces as a rejection when init reads the body', async () => {
+  const gz = gzBytes(RAW);
+  const res = await wasmResponse('./x.wasm.gz', { ...quiet, fetch: respOf(gz.subarray(0, gz.length - 20)) });
+  await assert.rejects(res.arrayBuffer());
+});
+
+test('reportFailure writes the label, falls back to body, posts once with ?host=parent', () => {
+  const shown = [], posted = [];
+  const doc = { getElementById: () => null, body: { set textContent(v) { shown.push(v); } } };
+  const parent = { postMessage: (m, o) => posted.push([m, o]) };
+  const env = { document: doc, parent, search: '?host=parent', origin: 'https://h' };
+  const err = new Error('boom');
+  reportFailure(err, env);
+  reportFailure(err, env); // already reported: no duplicate
+  assert.deepEqual(shown, ['boom']);
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0][0], { type: 'cadcraft:failed', error: 'boom' });
+});
+
+test('loader: init rejection is reported by the rewritten script path (reportFailure on a bare error)', () => {
+  const shown = [];
+  const doc = { getElementById: () => ({ set textContent(v) { shown.push(v); } }) };
+  reportFailure(new Error('CompileError: bad wasm'), { document: doc, parent: undefined, search: '' });
+  assert.match(shown[0], /CompileError/);
+});
+
+test('loader: wasmResponse falls back to document.body when #cadcraft_loading is missing', async () => {
+  const shown = [];
+  const doc = { getElementById: () => null, body: { set textContent(v) { shown.push(v); } } };
+  await assert.rejects(wasmResponse('./x', { fetch: async () => new Response('', { status: 500 }), document: doc, parent: undefined }));
+  assert.match(shown[0], /500/);
+});
+
+test('loader: a body already inflated by the host (raw wasm) passes through untouched', async () => {
+  const res = await wasmResponse('./x.wasm.gz', { ...quiet, fetch: respOf(RAW) });
+  assert.equal(res.headers.get('content-type'), 'application/wasm');
+  assert.ok(Buffer.from(await res.arrayBuffer()).equals(RAW));
+});
+
+test('loader: raw wasm arriving in tiny chunks is still recognised', async () => {
+  const chunks = [...RAW.subarray(0, 8)].map((b) => Uint8Array.of(b));
+  const body = new ReadableStream({ start(c) { chunks.forEach((x) => c.enqueue(x)); c.enqueue(new Uint8Array(RAW.subarray(8))); c.close(); } });
+  const res = await wasmResponse('./x.wasm.gz', { ...quiet, fetch: async () => new Response(body) });
+  assert.ok(Buffer.from(await res.arrayBuffer()).equals(RAW));
+});
+
+test('loader: a body that is neither gzip nor wasm gives a clear error', async () => {
+  await assert.rejects(wasmResponse('./x.wasm.gz', { ...quiet, fetch: respOf(Buffer.from('<html>oops</html>')) }), /neither gzip nor WebAssembly/);
+});
+
+test('package refuses outDir equal to, inside, or an ancestor of distDir, and leaves the input alone', async () => {
+  const dist = fixture();
+  for (const out of [dist, path.join(dist, 'sub'), path.dirname(dist)]) {
+    await assert.rejects(packageDist(dist, out), /overlap|inside|ancestor|same/i, out);
+  }
+  assert.ok(fs.existsSync(path.join(dist, WASM)), 'dist intact');
+  assert.ok(fs.existsSync(path.join(dist, 'index.html')));
+});
+
+test('package refuses a non-empty outDir without the marker, accepts one a previous run wrote', async () => {
+  const dist = fixture(), out = tmp();
+  fs.writeFileSync(path.join(out, 'precious.txt'), 'keep');
+  await assert.rejects(packageDist(dist, out), /not empty|marker/i);
+  assert.equal(fs.readFileSync(path.join(out, 'precious.txt'), 'utf8'), 'keep');
+  const fresh = tmp();
+  await packageDist(dist, fresh);
+  await packageDist(dist, fresh); // second run over its own output is fine
+});
+
+test('package removes outDir when the size check fails', async () => {
+  const dist = fixture({ extra: { 'big.bin': crypto.randomBytes(LIMIT_BYTES + 1) } });
+  const out = path.join(tmp(), 'out');
+  await assert.rejects(packageDist(dist, out), /big\.bin/);
+  assert.ok(!fs.existsSync(out));
 });

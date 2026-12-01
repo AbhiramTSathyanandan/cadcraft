@@ -16,6 +16,7 @@ export const LIMIT_BYTES = 26_214_400;
 // Trunk's inline module script. Group 1 = generated js, group 2 = the init call's wasm URL.
 const INIT_RE =
   /^import init, \* as bindings from '\.\/([^']+\.js)';\nconst wasm = await init\(\{ module_or_path: '\.\/([^']+_bg\.wasm)' \}\);$/m;
+const MARKER = '.craneye-web-package';
 
 /** Rewrite trunk's index.html so the module is fetched as `.wasm.gz` through loader.js. */
 export function rewriteIndexHtml(html, names) {
@@ -26,9 +27,12 @@ export function rewriteIndexHtml(html, names) {
   if (names.wasmGz !== wasm + '.gz') throw new Error(`index.html loads ${wasm} but the dist has ${names.wasmGz}`);
   let out = html.replace(
     INIT_RE,
-    `import { wasmResponse } from './loader.js';\n` +
+    `import { wasmResponse, reportFailure } from './loader.js';\n` +
       `import init, * as bindings from './${names.js}';\n` +
-      `const wasm = await init({ module_or_path: wasmResponse('./${names.wasmGz}') });`,
+      // A corrupt gzip or a compile error rejects init after wasmResponse has returned.
+      `let wasm;\n` +
+      `try { wasm = await init({ module_or_path: wasmResponse('./${names.wasmGz}') }); }\n` +
+      `catch (e) { reportFailure(e); throw e; }`,
   );
   // The raw wasm no longer exists: drop its preload (and with it the integrity hash of the old bytes).
   const preload = new RegExp(`<link rel="preload"[^>]*href="\\./${wasm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`);
@@ -56,7 +60,25 @@ export async function packageDist(distDir, outDir) {
   const [wasm] = wasms;
   const [js] = jss;
 
+  const dist = path.resolve(distDir);
+  const out = path.resolve(outDir);
+  const inside = (a, b) => a === b || a.startsWith(b + path.sep);
+  if (inside(out, dist) || inside(dist, out)) {
+    throw new Error(`out dir ${out} overlaps the dist dir ${dist} (same, inside or an ancestor); choose a separate directory`);
+  }
+  const existing = await fs.readdir(out).catch(() => null);
+  if (existing && existing.length && !existing.includes(MARKER)) {
+    throw new Error(`out dir ${out} is not empty and has no ${MARKER} marker from a previous run; refusing to delete it`);
+  }
   await fs.rm(outDir, { recursive: true, force: true });
+  try {
+    return await build();
+  } catch (err) {
+    await fs.rm(outDir, { recursive: true, force: true });
+    throw err;
+  }
+
+  async function build() {
   await fs.cp(distDir, outDir, { recursive: true });
   const gz = await gzip(await fs.readFile(path.join(distDir, wasm)), { level: 9 });
   await fs.rm(path.join(outDir, wasm));
@@ -65,11 +87,12 @@ export async function packageDist(distDir, outDir) {
   const html = await fs.readFile(path.join(distDir, 'index.html'), 'utf8');
   await fs.writeFile(path.join(outDir, 'index.html'), rewriteIndexHtml(html, { js, wasmGz: wasm + '.gz' }));
 
+  await fs.writeFile(path.join(outDir, MARKER), 'written by tools/web-package/package.mjs; safe to replace\n');
   await fs.copyFile(path.join(HERE, 'loader.js'), path.join(outDir, 'loader.js'));
   await fs.copyFile(path.join(HERE, '_headers'), path.join(outDir, '_headers'));
   for (const f of ['embed.html', 'embed.js']) await fs.copyFile(path.join(HERE, '..', 'web-embed', f), path.join(outDir, f));
 
-  const files = await walk(outDir);
+  const files = (await walk(outDir)).filter((f) => f.path !== MARKER);
   const over = files.filter((f) => f.bytes > LIMIT_BYTES);
   if (over.length) {
     throw new Error(
@@ -77,6 +100,7 @@ export async function packageDist(distDir, outDir) {
     );
   }
   return { files };
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
