@@ -257,7 +257,7 @@ pub fn limits(t: CraneType) -> Limits {
             track_gauge: Range::new(0.5, 2.0, 1.0),
             track_shoe: Range::new(0.1, 0.5, 0.2),
             boom_length: Range::new(2.0, 20.0, 8.0),
-            boom_angle: Range::new(0.0, 80.0, 45.0),
+            boom_angle: Range::new(0.0, 85.0, 45.0),
             boom_sections: Steps::new(1, 6, 3),
             jib_kinds: &[FixedFly],
             jib_length: Range::new(1.0, 6.0, 2.0),
@@ -277,5 +277,33 @@ pub fn limits(t: CraneType) -> Limits {
             slabs: Steps::fixed(1),
             ..b
         },
+    }
+}
+
+/// Longest label a load may carry, in characters.
+pub const MAX_LABEL_CHARS: usize = 200;
+
+/// Limits of the loads, rigging and site objects (same provisional status as the crane table).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectLimits {
+    pub load_width: Range,
+    pub load_height: Range,
+    pub load_length: Range,
+    pub rigging_length: Range,
+    pub rigging_spread: Range,
+    pub site_width: Range,
+    pub site_height: Range,
+}
+
+pub fn object_limits() -> ObjectLimits {
+    let size = |def| Range::new(0.1, 500.0, def);
+    ObjectLimits {
+        load_width: size(2.0),
+        load_height: size(2.0),
+        load_length: size(4.0),
+        rigging_length: size(4.0),
+        rigging_spread: Range::new(0.0, 50.0, 2.0),
+        site_width: size(10.0),
+        site_height: size(6.0),
     }
 }

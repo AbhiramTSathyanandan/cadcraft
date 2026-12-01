@@ -11,7 +11,7 @@
 mod limits;
 mod params;
 
-pub use limits::{Limits, Range, Steps, limits};
+pub use limits::{Limits, MAX_LABEL_CHARS, ObjectLimits, Range, Steps, limits, object_limits};
 pub use params::*;
 
 #[cfg(test)]

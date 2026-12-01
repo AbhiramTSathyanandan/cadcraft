@@ -202,3 +202,174 @@ fn unknown_fields_are_ignored_and_missing_ones_default() {
     assert_eq!(c.jib, None);
     assert_eq!(p.clone().clamped().view, View::Plan);
 }
+
+#[test]
+fn missing_fields_take_the_crane_types_defaults() {
+    for t in CraneType::ALL {
+        let json = serde_json::json!({"version": 1, "view": "plan", "kind": {"type": "crane", "craneType": t}});
+        let p: LiftParams = serde_json::from_value(json).unwrap();
+        assert_eq!(crane(&p), &CraneParams::default_for(t), "{t:?}");
+    }
+    // A partly given group keeps the type's defaults for what it omits.
+    let json = r#"{"version":1,"view":"plan","kind":{"type":"crane","craneType":"tower","boom":{"lengthM":60}}}"#;
+    let p: LiftParams = serde_json::from_str(json).unwrap();
+    let want = CraneParams::default_for(CraneType::Tower);
+    assert_eq!(crane(&p).boom.length_m, 60.0);
+    assert_eq!(crane(&p).boom.trolley_m, want.boom.trolley_m);
+    assert_eq!(crane(&p).chassis, want.chassis);
+    assert_eq!(crane(&p).counterweight, want.counterweight);
+    // A bare jib or superlift takes the table's defaults for this type.
+    let json = r#"{"version":1,"view":"plan","kind":{"type":"crane","craneType":"allTerrain","jib":{},"superlift":{}}}"#;
+    let p: LiftParams = serde_json::from_str(json).unwrap();
+    let l = limits(CraneType::AllTerrain);
+    assert_eq!(crane(&p).jib.map(|j| j.length_m), Some(l.jib_length.def));
+    assert_eq!(crane(&p).superlift.map(|s| s.mast_m), Some(l.superlift_mast.def));
+}
+
+#[test]
+fn slew_wraps_into_zero_to_360_and_stays_idempotent() {
+    for s in [-1e-20, -1e-300, -0.0, 360.0, -360.0, 725.0, -725.5, 359.999_999_999_999_9, f64::NAN, f64::INFINITY] {
+        let once = with_crane(CraneType::AllTerrain, |c| c.slew_deg = s).clamped();
+        let a = crane(&once).slew_deg;
+        assert!((0.0..360.0).contains(&a), "{s}: {a}");
+        assert_eq!(once.clone().clamped(), once, "slew {s}");
+    }
+}
+
+/// What the addendum table allows, written out here and not read back from `limits()`.
+struct Rule {
+    t: CraneType,
+    axles: (u32, u32),
+    jibs: &'static [JibKind],
+    superlift: bool,
+    outriggers: &'static [OutriggerPosition],
+    slabs_cap: Option<(u32, u32)>,
+    carbody: bool,
+    max_angle: f64,
+}
+
+#[test]
+fn every_type_obeys_the_addendum_table() {
+    use CraneType::*;
+    use JibKind::{FixedFly, Luffing, SwingAway};
+    use OutriggerPosition as O;
+    let all_o: &[O] = &[O::None, O::Retracted, O::Half, O::Full];
+    let rules = [
+        Rule {
+            t: AllTerrain,
+            axles: (2, 9),
+            jibs: &[FixedFly, SwingAway, Luffing],
+            superlift: true,
+            outriggers: all_o,
+            slabs_cap: None,
+            carbody: false,
+            max_angle: 85.0,
+        },
+        Rule {
+            t: RoughTerrain,
+            axles: (2, 2),
+            jibs: &[SwingAway],
+            superlift: false,
+            outriggers: all_o,
+            slabs_cap: Some((1, 1)),
+            carbody: false,
+            max_angle: 85.0,
+        },
+        Rule {
+            t: TruckMounted,
+            axles: (2, 5),
+            jibs: &[SwingAway],
+            superlift: false,
+            outriggers: all_o,
+            slabs_cap: Some((0, 2)),
+            carbody: false,
+            max_angle: 85.0,
+        },
+        Rule {
+            t: CrawlerLattice,
+            axles: (0, 0),
+            jibs: &[FixedFly, Luffing],
+            superlift: true,
+            outriggers: &[O::None],
+            slabs_cap: None,
+            carbody: true,
+            max_angle: 85.0,
+        },
+        Rule {
+            t: CrawlerTelescopic,
+            axles: (0, 0),
+            jibs: &[SwingAway],
+            superlift: false,
+            outriggers: &[O::None],
+            slabs_cap: None,
+            carbody: false,
+            max_angle: 85.0,
+        },
+        Rule {
+            t: WheeledLattice,
+            axles: (4, 9),
+            jibs: &[FixedFly, Luffing],
+            superlift: true,
+            outriggers: all_o,
+            slabs_cap: None,
+            carbody: false,
+            max_angle: 85.0,
+        },
+        Rule { t: Tower, axles: (0, 0), jibs: &[], superlift: false, outriggers: &[O::None], slabs_cap: None, carbody: false, max_angle: 0.0 },
+        Rule { t: MobileTower, axles: (3, 6), jibs: &[], superlift: false, outriggers: all_o, slabs_cap: None, carbody: false, max_angle: 30.0 },
+        Rule {
+            t: MiniSpider,
+            axles: (0, 0),
+            jibs: &[FixedFly],
+            superlift: false,
+            outriggers: &[O::Full, O::Half, O::Retracted],
+            slabs_cap: Some((0, 0)),
+            carbody: false,
+            max_angle: 85.0,
+        },
+        Rule {
+            t: PickAndCarry,
+            axles: (2, 2),
+            jibs: &[],
+            superlift: false,
+            outriggers: &[O::None],
+            slabs_cap: Some((1, 1)),
+            carbody: false,
+            max_angle: 60.0,
+        },
+    ];
+    assert_eq!(rules.len(), CraneType::ALL.len());
+    for r in &rules {
+        let t = r.t;
+        let c = |p: LiftParams| crane(&p.clamped()).clone();
+        assert_eq!(c(with_crane(t, |c| c.chassis.axles = 0)).chassis.axles, r.axles.0, "{t:?} min axles");
+        assert_eq!(c(with_crane(t, |c| c.chassis.axles = 40)).chassis.axles, r.axles.1, "{t:?} max axles");
+        let a = c(with_crane(t, |c| c.boom.angle_deg = 200.0)).boom.angle_deg;
+        assert_eq!(a, r.max_angle, "{t:?} max boom angle");
+        for kind in [FixedFly, SwingAway, Luffing] {
+            let jib = c(with_crane(t, |c| c.jib = Some(JibParams { kind, length_m: 10.0, offset_deg: 0.0 }))).jib;
+            match (r.jibs.first(), jib) {
+                (None, j) => assert_eq!(j, None, "{t:?} takes no jib"),
+                (Some(_), None) => panic!("{t:?} lost its jib"),
+                (Some(first), Some(j)) => {
+                    let want = if r.jibs.contains(&kind) { kind } else { *first };
+                    assert_eq!(j.kind, want, "{t:?} jib {kind:?}");
+                }
+            }
+        }
+        let sl = c(with_crane(t, |c| c.superlift = Some(SuperliftParams { kind: SuperliftKind::Tray, mast_m: 10.0, radius_m: 10.0 }))).superlift;
+        assert_eq!(sl.is_some(), r.superlift, "{t:?} superlift");
+        for pos in all_o {
+            let got = c(with_crane(t, |c| c.outriggers.position = *pos)).outriggers.position;
+            let want = if r.outriggers.contains(pos) { *pos } else { r.outriggers[0] };
+            assert_eq!(got, want, "{t:?} outriggers {pos:?}");
+        }
+        for slabs in [0, 1, 99] {
+            let got = c(with_crane(t, |c| c.counterweight.slabs = slabs)).counterweight.slabs;
+            if let Some((lo, hi)) = r.slabs_cap {
+                assert!((lo..=hi).contains(&got), "{t:?} slabs {slabs} -> {got}");
+            }
+        }
+        assert_eq!(c(with_crane(t, |c| c.counterweight.carbody = true)).counterweight.carbody, r.carbody, "{t:?} carbody");
+    }
+}

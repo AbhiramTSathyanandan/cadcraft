@@ -5,13 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::limits::limits;
+use crate::limits::{MAX_LABEL_CHARS, limits, object_limits};
 
 /// The only parameter version this build reads and writes.
 pub const LIFT_VERSION: u32 = 1;
-
-/// Longest label a load may carry, in characters.
-pub const MAX_LABEL_CHARS: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +111,7 @@ pub enum SiteKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct ChassisParams {
     /// Carrier or track length; the total length for a pick-and-carry.
     pub length_m: f64,
@@ -128,8 +125,8 @@ pub struct ChassisParams {
     pub articulation_deg: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Outriggers {
     pub position: OutriggerPosition,
     pub pad_m: f64,
@@ -137,7 +134,7 @@ pub struct Outriggers {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct BoomParams {
     /// Boom, or jib length for towers.
     pub length_m: f64,
@@ -148,15 +145,15 @@ pub struct BoomParams {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct JibParams {
     pub kind: JibKind,
     pub length_m: f64,
     pub offset_deg: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CounterweightParams {
     pub slabs: u32,
     pub carbody: bool,
@@ -165,7 +162,7 @@ pub struct CounterweightParams {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct SuperliftParams {
     pub kind: SuperliftKind,
     pub mast_m: f64,
@@ -173,7 +170,7 @@ pub struct SuperliftParams {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", from = "RawCraneParams")]
 pub struct CraneParams {
     pub crane_type: CraneType,
     pub chassis: ChassisParams,
@@ -184,6 +181,127 @@ pub struct CraneParams {
     pub counterweight: CounterweightParams,
     pub superlift: Option<SuperliftParams>,
     pub hook_drop_m: f64,
+}
+
+/// What a crane's JSON may say. Anything it leaves out takes the default of the crane type it
+/// names, so the type is read first and the rest filled from `default_for(type)`.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawCraneParams {
+    crane_type: CraneType,
+    chassis: Option<RawChassis>,
+    outriggers: Option<RawOutriggers>,
+    slew_deg: Option<f64>,
+    boom: Option<RawBoom>,
+    jib: Option<RawJib>,
+    counterweight: Option<RawCounterweight>,
+    superlift: Option<RawSuperlift>,
+    hook_drop_m: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawChassis {
+    length_m: Option<f64>,
+    width_m: Option<f64>,
+    axles: Option<u32>,
+    track_gauge_m: Option<f64>,
+    track_shoe_m: Option<f64>,
+    mast_height_m: Option<f64>,
+    articulation_deg: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawOutriggers {
+    position: Option<OutriggerPosition>,
+    pad_m: Option<f64>,
+    mats: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawBoom {
+    length_m: Option<f64>,
+    angle_deg: Option<f64>,
+    sections: Option<u32>,
+    trolley_m: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawJib {
+    kind: Option<JibKind>,
+    length_m: Option<f64>,
+    offset_deg: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawCounterweight {
+    slabs: Option<u32>,
+    carbody: Option<bool>,
+    counter_jib_m: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawSuperlift {
+    kind: Option<SuperliftKind>,
+    mast_m: Option<f64>,
+    radius_m: Option<f64>,
+}
+
+impl From<RawCraneParams> for CraneParams {
+    fn from(r: RawCraneParams) -> CraneParams {
+        let t = r.crane_type;
+        let d = CraneParams::default_for(t);
+        let l = limits(t);
+        let c = r.chassis.unwrap_or_default();
+        let o = r.outriggers.unwrap_or_default();
+        let b = r.boom.unwrap_or_default();
+        let w = r.counterweight.unwrap_or_default();
+        CraneParams {
+            crane_type: t,
+            chassis: ChassisParams {
+                length_m: c.length_m.unwrap_or(d.chassis.length_m),
+                width_m: c.width_m.unwrap_or(d.chassis.width_m),
+                axles: c.axles.unwrap_or(d.chassis.axles),
+                track_gauge_m: c.track_gauge_m.unwrap_or(d.chassis.track_gauge_m),
+                track_shoe_m: c.track_shoe_m.unwrap_or(d.chassis.track_shoe_m),
+                mast_height_m: c.mast_height_m.unwrap_or(d.chassis.mast_height_m),
+                articulation_deg: c.articulation_deg.unwrap_or(d.chassis.articulation_deg),
+            },
+            outriggers: Outriggers {
+                position: o.position.unwrap_or(d.outriggers.position),
+                pad_m: o.pad_m.unwrap_or(d.outriggers.pad_m),
+                mats: o.mats.unwrap_or(d.outriggers.mats),
+            },
+            slew_deg: r.slew_deg.unwrap_or(d.slew_deg),
+            boom: BoomParams {
+                length_m: b.length_m.unwrap_or(d.boom.length_m),
+                angle_deg: b.angle_deg.unwrap_or(d.boom.angle_deg),
+                sections: b.sections.unwrap_or(d.boom.sections),
+                trolley_m: b.trolley_m.unwrap_or(d.boom.trolley_m),
+            },
+            jib: r.jib.map(|j| JibParams {
+                kind: j.kind.or_else(|| l.jib_kinds.first().copied()).unwrap_or_default(),
+                length_m: j.length_m.unwrap_or(l.jib_length.def),
+                offset_deg: j.offset_deg.unwrap_or(l.jib_offset.def),
+            }),
+            counterweight: CounterweightParams {
+                slabs: w.slabs.unwrap_or(d.counterweight.slabs),
+                carbody: w.carbody.unwrap_or(d.counterweight.carbody),
+                counter_jib_m: w.counter_jib_m.unwrap_or(d.counterweight.counter_jib_m),
+            },
+            superlift: r.superlift.map(|s| SuperliftParams {
+                kind: s.kind.unwrap_or_default(),
+                mast_m: s.mast_m.unwrap_or(l.superlift_mast.def),
+                radius_m: s.radius_m.unwrap_or(l.superlift_radius.def),
+            }),
+            hook_drop_m: r.hook_drop_m.unwrap_or(d.hook_drop_m),
+        }
+    }
 }
 
 /// A load. The label is free text; nothing is ever computed from it.
@@ -242,6 +360,8 @@ impl TryFrom<RawLiftParams> for LiftParams {
     }
 }
 
+/// Serialising writes the numbers as they are: a NaN becomes `null`, which does not read back.
+/// Call [`LiftParams::clamped`] before saving.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "RawLiftParams")]
 pub struct LiftParams {
@@ -297,7 +417,10 @@ impl CraneParams {
         o.pad_m = l.pad.fix(o.pad_m);
         o.mats = o.mats && o.position != crate::OutriggerPosition::None;
 
-        self.slew_deg = if self.slew_deg.is_finite() { self.slew_deg.rem_euclid(360.0) } else { 0.0 };
+        // Slew is an angle that wraps, not a value that can be out of range: it is folded into
+        // [0, 360). `rem_euclid` of a tiny negative rounds up to exactly 360, so that maps to 0.
+        let slew = if self.slew_deg.is_finite() { self.slew_deg.rem_euclid(360.0) } else { 0.0 };
+        self.slew_deg = if slew >= 360.0 { 0.0 } else { slew };
 
         let b = &mut self.boom;
         b.length_m = l.boom_length.fix(b.length_m);
@@ -339,49 +462,25 @@ impl Default for CraneParams {
     }
 }
 
-impl Default for ChassisParams {
-    fn default() -> ChassisParams {
-        CraneParams::default().chassis
-    }
-}
-
-impl Default for BoomParams {
-    fn default() -> BoomParams {
-        CraneParams::default().boom
-    }
-}
-
-impl Default for JibParams {
-    fn default() -> JibParams {
-        JibParams { kind: JibKind::FixedFly, length_m: 10.0, offset_deg: 0.0 }
-    }
-}
-
-impl Default for SuperliftParams {
-    fn default() -> SuperliftParams {
-        SuperliftParams { kind: SuperliftKind::Tray, mast_m: 15.0, radius_m: 12.0 }
-    }
-}
-
-const MIN_SIZE_M: f64 = 0.1;
-const MAX_SIZE_M: f64 = 500.0;
-
-fn size(v: f64, def: f64) -> f64 {
-    (if v.is_finite() { v } else { def }).clamp(MIN_SIZE_M, MAX_SIZE_M)
-}
-
 impl Default for LoadParams {
     fn default() -> LoadParams {
-        LoadParams { shape: LoadShape::Box, width_m: 2.0, height_m: 2.0, length_m: 4.0, label: String::new() }
+        let l = object_limits();
+        LoadParams {
+            shape: LoadShape::Box,
+            width_m: l.load_width.def,
+            height_m: l.load_height.def,
+            length_m: l.load_length.def,
+            label: String::new(),
+        }
     }
 }
 
 impl LoadParams {
     pub fn clamped(mut self) -> LoadParams {
-        let d = LoadParams::default();
-        self.width_m = size(self.width_m, d.width_m);
-        self.height_m = size(self.height_m, d.height_m);
-        self.length_m = size(self.length_m, d.length_m);
+        let l = object_limits();
+        self.width_m = l.load_width.fix(self.width_m);
+        self.height_m = l.load_height.fix(self.height_m);
+        self.length_m = l.load_length.fix(self.length_m);
         if let Some((end, _)) = self.label.char_indices().nth(MAX_LABEL_CHARS) {
             self.label.truncate(end);
         }
@@ -391,30 +490,32 @@ impl LoadParams {
 
 impl Default for RiggingParams {
     fn default() -> RiggingParams {
-        RiggingParams { kind: RiggingKind::Sling2Leg, length_m: 4.0, spread_m: 2.0 }
+        let l = object_limits();
+        RiggingParams { kind: RiggingKind::Sling2Leg, length_m: l.rigging_length.def, spread_m: l.rigging_spread.def }
     }
 }
 
 impl RiggingParams {
     pub fn clamped(mut self) -> RiggingParams {
-        let d = RiggingParams::default();
-        self.length_m = size(self.length_m, d.length_m);
-        self.spread_m = (if self.spread_m.is_finite() { self.spread_m } else { d.spread_m }).clamp(0.0, 50.0);
+        let l = object_limits();
+        self.length_m = l.rigging_length.fix(self.length_m);
+        self.spread_m = l.rigging_spread.fix(self.spread_m);
         self
     }
 }
 
 impl Default for SiteParams {
     fn default() -> SiteParams {
-        SiteParams { kind: SiteKind::Building, width_m: 10.0, height_m: 6.0 }
+        let l = object_limits();
+        SiteParams { kind: SiteKind::Building, width_m: l.site_width.def, height_m: l.site_height.def }
     }
 }
 
 impl SiteParams {
     pub fn clamped(mut self) -> SiteParams {
-        let d = SiteParams::default();
-        self.width_m = size(self.width_m, d.width_m);
-        self.height_m = size(self.height_m, d.height_m);
+        let l = object_limits();
+        self.width_m = l.site_width.fix(self.width_m);
+        self.height_m = l.site_height.fix(self.height_m);
         self
     }
 }
