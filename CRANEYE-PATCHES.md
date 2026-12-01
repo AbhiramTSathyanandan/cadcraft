@@ -67,5 +67,6 @@ served from a local static server: the module instantiates and the canvas is siz
 
 `node tools/web-smoke/smoke.mjs <packaged-dir>` runs the packaged build in headless Chrome and
 checks everything the ERP's embed relies on (ready handshake, open, commands, DXF and PDF out,
-control WebSocket, origin allow-list); see `tools/web-smoke/README.md`. Last run: 16/16.
+control WebSocket, origin allow-list); see `tools/web-smoke/README.md`. Last run: 17/17. `SMOKE_DUMP_COMMANDS=<file>` also writes the live command catalogue that
+`tools/command-reference/build.sh <file>` turns into `docs/assistant-reference.md`.
 Re-run it after every change to the web build, the embed relay or the control protocol.

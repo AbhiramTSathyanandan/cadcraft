@@ -344,6 +344,8 @@ async function main() {
       assert(r.ok === true, JSON.stringify(r).slice(0, 300));
       const list = r.result && (r.result.commands || r.result);
       assert(Array.isArray(list), `result is not a list: ${JSON.stringify(r).slice(0, 200)}`);
+      // Feeds tools/command-reference/generate.py with the live catalogue.
+      if (process.env.SMOKE_DUMP_COMMANDS) fs.writeFileSync(process.env.SMOKE_DUMP_COMMANDS, JSON.stringify(list));
       const c = list.find((x) => x.id === "circle");
       assert(c, "no circle command");
       return `${list.length} commands; circle params: ${c.params}`;
@@ -450,6 +452,7 @@ async function main() {
         ["cmdline.key", { key: "escape" }],
         ["cmdline.script", { text: "zoom e" }],
         ["cmdline.input", { text: "zoom e" }],
+        ["cmdline.input", { text: "u" }], // the reference tells the assistant to undo with `u`
         ["engine.commands", { filter: "circle" }],
         ["drawing.inspect", { entities: false }],
       ];
@@ -467,6 +470,29 @@ async function main() {
         if (method === "cmdline.input") assert(!r.result.error, `${params.text}: ${r.result.error}`);
       }
       return `${calls.length} calls`;
+    });
+
+    // The recipes in docs/assistant-reference-head.md, run for real: find by layer, recolour, move, scale, note, erase.
+    await check("assistant recipes work: entities by layer, properties.set colour, move delta, scale, text, erase", async () => {
+      const x = async (command, params) => {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })})`);
+        assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        return r.result;
+      };
+      const g = await x("entities", { layer: "GROUND" });
+      assert(g.count === 2 && g.entities.length === 2, `GROUND: ${JSON.stringify(g).slice(0, 200)}`);
+      const handles = g.entities.map((e) => e.handle);
+      for (const color of ["magenta", "128,0,128", 30]) await x("properties.set", { handles, color });
+      await x("move", { handles, delta: [2, 0] });
+      await x("scale", { handles, base: [0, 0], factor: 0.5 });
+      const t = await x("text", { at: [5, 5], text: "4-leg sling", height: 0.4 });
+      assert(t.handle, `text returned ${JSON.stringify(t)}`);
+      await x("properties.set", { handles: [t.handle], layer: "TEXT" });
+      await x("layer.new", { name: "NOTES", color: "red" });
+      await x("erase", { handles: [t.handle] });
+      const after = await x("entities", { type: "Text" });
+      assert(after.count === 2, `expected the 2 fixture texts, ${after.count}`);
+      return "ok";
     });
 
     await check("cadcraft:dirty was reported after the edits", async () => {
