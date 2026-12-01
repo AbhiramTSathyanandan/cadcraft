@@ -1,4 +1,4 @@
-// Tests for embed.js. Run: node --test tools/web-embed/
+// Tests for embed.js. Run: node --test tools/web-embed/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -238,4 +238,53 @@ test('several lines in one frame are each answered; a bad one gets an error line
   assert.equal(out.length, 3);
   assert.deepEqual(out.filter((o) => o.id !== undefined).map((o) => o.id).sort(), [1, 2]);
   assert.ok(out.some((o) => o.ok === false && /bad JSON/.test(o.error)));
+});
+
+test('a throwing WebSocket constructor still posts embed-ready and commands still work', async () => {
+  const listeners = [];
+  const toParent = [];
+  const parent = { postMessage: (msg, origin) => toParent.push({ msg, origin }) };
+  const win = { parent, location: { origin: SELF, search: '?parent=' + encodeURIComponent(ERP) + '&control=ws://localhost:abc' }, addEventListener: (t, fn) => listeners.push(fn) };
+  const innerWin = { postMessage() {}, cadcraft: { request: async () => ({ v: 1 }) } };
+  const Throwing = function () { throw new Error('SecurityError'); };
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    createEmbed({ win, inner: { contentWindow: innerWin }, WebSocket: Throwing });
+  } finally {
+    console.error = quiet;
+  }
+  assert.equal(toParent[0].msg.type, 'cadcraft:embed-ready');
+  listeners.forEach((fn) => fn({ data: { type: 'cadcraft:ready' }, origin: SELF, source: innerWin }));
+  listeners.forEach((fn) => fn({ data: cmd({ id: 1, method: 'ping' }), origin: ERP, source: parent }));
+  await tick();
+  assert.deepEqual(replies(toParent).map((r) => r.id), [1]);
+});
+
+test('a non-cadcraft message from the allow-listed parent is not forwarded', () => {
+  const t = setup();
+  t.fromParent({ type: 'something-else', x: 1 });
+  t.fromParent('cadcraft:open');
+  assert.equal(t.toInner.length, 0);
+});
+
+test('cadcraft:ready from the parent does not release the queue', async () => {
+  const t = setup();
+  t.fromParent(cmd({ id: 1, method: 'ping' }));
+  t.fromParent({ type: 'cadcraft:ready' });
+  await tick();
+  assert.equal(t.calls.length, 0);
+  assert.equal(replies(t.toParent).length, 0);
+});
+
+test('a reply is dropped without throwing when the socket is no longer OPEN', async () => {
+  const t = setup({ search: '?control=7980' });
+  const ws = t.sockets[0];
+  ws.open();
+  t.fromInner({ type: 'cadcraft:ready' });
+  ws.receive('{"id":1,"method":"a"}');
+  ws.readyState = 3;
+  await tick();
+  assert.equal(t.calls.length, 1);
+  assert.equal(ws.sent.length, 0);
 });

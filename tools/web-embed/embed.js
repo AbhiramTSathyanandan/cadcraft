@@ -151,7 +151,13 @@
         console.error('embed: refusing ?control=' + raw + ' (only ws://localhost, 127.0.0.1 or [::1])');
         return null;
       }
-      var socket = new WS(url);
+      var socket;
+      try {
+        socket = new WS(url);
+      } catch (e) {
+        console.error('embed: could not open control socket ' + url, e);
+        return null;
+      }
       socket.onmessage = function (ev) {
         if (typeof ev.data !== 'string') return;
         ev.data.split('\n').forEach(function (line) {

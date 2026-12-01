@@ -27,7 +27,8 @@ allow-listed parent can send commands.
 `embed.html?control=ws://localhost:7980` (or a bare port) makes the relay open that WebSocket
 itself and answer each incoming JSON line through the same page API, replying on the socket; the
 other end is `tools/web-control-relay`. Only loopback targets are accepted (`localhost`,
-`127.0.0.1`, `[::1]`); anything else is refused and logged.
+`127.0.0.1`, `[::1]`); anything else is refused and logged. Any page that frames the relay can
+make it connect to a loopback socket this way; the local relay is the trust boundary (unchanged).
 
 ## Tests
 
