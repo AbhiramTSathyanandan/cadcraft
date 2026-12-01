@@ -49,3 +49,16 @@ Mitigations tried (nothing enabled or changed):
   `apps/cadcraft-web` and `crates/io` declare no `[features]`; `craft-dwg` and
   `craft-pdf` (features `write`, `interpret`) are unconditional dependencies of
   `cadcraft-io`.
+
+### Packaging for the 25 MiB limit (Task 0.2b, 2026-12-02)
+
+`node tools/web-package/package.mjs dist/web <out-dir>` gzips the `.wasm` (loaded through
+`tools/web-package/loader.js`), rewrites `index.html` and copies the embed relay and a
+`_headers` file; see `tools/web-package/README.md`. Result for the Task 0.2 build:
+
+| File | Bytes | MiB |
+|---|---|---|
+| `cadcraft-web-981fd16f358948b7_bg.wasm.gz` | 17,848,182 | 17.02 |
+
+It is the only packaged file over 1 MiB (limit 26,214,400 bytes). Checked in headless Chrome
+served from a local static server: the module instantiates and the canvas is sized.
