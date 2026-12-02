@@ -38,6 +38,14 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
             c.outriggers.mats = true;
             c.slew_deg = if v == View::Plan { 90.0 } else { 0.0 };
         }
+        // Boom high and fully telescoped with the swing-away jib, outriggers full out on mats.
+        CraneType::RoughTerrain => {
+            c.boom.angle_deg = 70.0;
+            c.boom.sections = l.boom_sections.max;
+            c.jib = Some(JibParams { kind: JibKind::SwingAway, length_m: l.jib_length.def, offset_deg: l.jib_offset.def });
+            c.outriggers.position = OutriggerPosition::Full;
+            c.outriggers.mats = true;
+        }
         _ => return second_pose(t, v),
     }
     p

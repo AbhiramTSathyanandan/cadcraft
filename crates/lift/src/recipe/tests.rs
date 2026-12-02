@@ -521,7 +521,7 @@ fn nothing_is_drawn_below_ground_in_elevation() {
 #[test]
 fn wheels_touch_the_ground_only_off_outriggers() {
     use OutriggerPosition as O;
-    for (t, pos, on_ground) in [CraneType::AllTerrain, CraneType::TruckMounted]
+    for (t, pos, on_ground) in [CraneType::AllTerrain, CraneType::TruckMounted, CraneType::RoughTerrain]
         .into_iter()
         .flat_map(|t| [(t, O::Full, false), (t, O::Half, false), (t, O::Retracted, true), (t, O::None, true)])
     {
@@ -1103,4 +1103,67 @@ fn truck_crane_sits_behind_the_cab() {
         }
         len += 0.5;
     }
+}
+
+// ---------- Task 4.1: rough-terrain ----------
+
+/// The radius of the first wheel drawn in elevation.
+fn wheel_r(prims: &[Prim]) -> f64 {
+    prims
+        .iter()
+        .find_map(|q| match q {
+            Prim::Circle { r, piece: Piece::Wheel, .. } => Some(*r),
+            _ => None,
+        })
+        .unwrap_or(0.0)
+}
+
+#[test]
+fn must_show_rough_terrain() {
+    let t = CraneType::RoughTerrain;
+    let p = LiftParams::default_for(t, View::Elevation);
+    let e = build(&p);
+    let LiftKind::Crane(c) = &p.clone().clamped().kind else { panic!("not a crane") };
+    // A short two-axle chassis on large tyres.
+    assert_eq!(count(&e, Piece::Wheel), 2, "two axles");
+    let at = build(&LiftParams::default_for(CraneType::AllTerrain, View::Elevation));
+    let at_len = crate::limits(CraneType::AllTerrain).chassis_length.def;
+    assert!(wheel_r(&e) / c.chassis.length_m > wheel_r(&at) / at_len, "large tyres for the chassis");
+    // No driver cab; one cab, on the superstructure.
+    assert_eq!(count(&e, Piece::DriverCab), 0, "no driver cab");
+    let cabs = pieces(&e, Piece::CraneCab);
+    assert_eq!(cabs.len(), 1, "one cab");
+    assert!(cabs.iter().all(|q| q.part() == Part::Superstructure), "the cab turns with the crane");
+    assert!(count(&e, Piece::BoomSection) > 0, "a telescopic boom");
+    // At boom angle 0, slew 0, the boom rests over the front: its tip beyond the chassis front and
+    // the boom passing above the front tyre.
+    let flat = build(&crane(t, View::Elevation, |c| c.boom.angle_deg = 0.0));
+    let a = anchors(&crane(t, View::Elevation, |c| c.boom.angle_deg = 0.0));
+    let (_, front) = x_range(&pieces(&flat, Piece::CarrierBody));
+    assert!(a.boom_tip.x > front, "the boom tip {} is beyond the chassis front {front}", a.boom_tip.x);
+    let front_tyre = flat
+        .iter()
+        .filter_map(|q| match q {
+            Prim::Circle { c, r, piece: Piece::Wheel, .. } => Some((c.x, c.y + r)),
+            _ => None,
+        })
+        .fold((f64::MIN, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+    let boom = of_part(&flat, Part::Boom);
+    let (b0, b1) = x_range(&boom);
+    assert!(b0 < front_tyre.0 && b1 > front_tyre.0, "the boom passes over the front tyre");
+    let low = boom.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+    assert!(low > front_tyre.1, "the boom passes above the front tyre: bottom {low}, tyre top {}", front_tyre.1);
+    // Plan at Full: four pads.
+    let plan = build(&crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Full));
+    assert_eq!(count(&plan, Piece::OutriggerPad), 4);
+    // The slew centre between the axles.
+    let xs: Vec<f64> = e.iter().filter_map(|q| if let Prim::Circle { c, piece: Piece::Wheel, .. } = q { Some(c.x) } else { None }).collect();
+    assert!(xs.iter().any(|x| *x < 0.0) && xs.iter().any(|x| *x > 0.0), "the slew centre lies between the axles: {xs:?}");
+}
+
+#[test]
+fn rough_terrain_wheels_are_larger_than_all_terrain_wheels() {
+    let rt = wheel_r(&build(&LiftParams::default_for(CraneType::RoughTerrain, View::Elevation)));
+    let at = wheel_r(&build(&LiftParams::default_for(CraneType::AllTerrain, View::Elevation)));
+    assert!(rt > at, "rough-terrain tyre {rt} vs all-terrain {at}");
 }

@@ -299,6 +299,49 @@ pub const TRUCK_OR_TRANS: f64 = 6.81;
 /// Craneye: the front support jack under the bumper, this far behind the front.
 pub const TRUCK_FRONT_JACK: f64 = 0.35;
 
+// ── rough-terrain, from published dimension figures of the Grove RT540E class ──
+//
+// From `research-proportions.md` (web pages read on 2026-12-02, nothing downloaded): "published"
+// figures were printed on a manufacturer, dealer or spec-database page (fleetfile.com type 635 and
+// titanww.com for the RT540E); "estimated" figures are ours. Proportions only.
+
+/// Carrier length (7098, published: fleetfile RT540E).
+pub const RT_LEN: f64 = 7.098;
+/// Width (2.484 m fleetfile, 2.606 m Titan: published, the sources disagree; the middle taken).
+pub const RT_W: f64 = 2.55;
+/// Wheelbase (3660, published: Titan, Bigge chart sheet), centred on the slew centre (estimated).
+pub const RT_WHEELBASE: f64 = 3.66;
+/// Tyre radius: estimated for the published 20.5R25 tyre size (no page gives its diameter; the
+/// research note's 1.35 m would make it smaller than the all-terrain's, so 1.5 m across is taken).
+pub const RT_TYRE_R: f64 = 0.75;
+/// Tyre width in plan (0.52, estimated for 20.5R25).
+pub const RT_TYRE_W: f64 = 0.52;
+/// Deck height, just above the tyres (estimated).
+pub const RT_DECK: f64 = 1.55;
+/// Boom foot behind the slew centre (1.2, estimated) and its height: the travel height (3.24,
+/// published: constructionequipmentguide RT540E) less half the boom depth.
+pub const RT_PIVOT_X: f64 = -1.2;
+pub const RT_PIVOT_H: f64 = 2.79;
+/// Retracted boom (9.8, published: fleetfile RT540E); boom depth as the all-terrain's (Craneye).
+pub const RT_BOOM_BASE: f64 = 9.8;
+pub const RT_BOOM_DEPTH: f64 = 0.9;
+/// Tail swing (3.9, estimated for the RT540E class; Tadano GR-500XL publishes 4.12), the fixed
+/// counterweight block's depth and height, the house front and top (estimated).
+pub const RT_TAIL: f64 = 3.9;
+pub const RT_CW_DEPTH: f64 = 1.0;
+pub const RT_CW_H: f64 = 1.1;
+pub const RT_HOUSE_FRONT: f64 = 0.8;
+pub const RT_HOUSE_TOP: f64 = 2.5;
+pub const RT_HOUSE_HALF_W: f64 = 1.3;
+/// The one cab, on the superstructure beside the boom, ahead of the slew centre (estimated).
+pub const RT_CAB_X0: f64 = 0.3;
+pub const RT_CAB_X1: f64 = 1.9;
+pub const RT_CAB_H: f64 = 1.5;
+/// Outriggers: transverse base fully out (6147, published: fleetfile, Titan); longitudinal
+/// station spacing (5.4, estimated: 0.88 of the transverse base, the research note's ratio).
+pub const RT_OR_TRANS: f64 = 6.147;
+pub const RT_OR_LONG: f64 = 5.4;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -323,7 +366,15 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("wheeled_lattice", Source::Erp(PORTED_FROM_ERP)),
     ("crawler_lattice", Source::Erp(PORTED_FROM_ERP)),
     ("crawler_telescopic", Source::Erp(PORTED_FROM_ERP)),
-    ("rough_terrain", Source::Provisional(PLACEHOLDER)),
+    (
+        "rough_terrain",
+        Source::Provisional(
+            "Grove RT540E class from published web figures (fleetfile.com type 635, titanww.com, constructionequipmentguide.com): \
+             carrier length 7.098, width 2.48-2.61, wheelbase 3.66, travel height 3.24, outrigger base 6.147 across, retracted \
+             boom 9.8 m - published; tyre size, deck height, boom foot, tail swing 3.9, cab, house, outrigger stations 5.4 apart - \
+             estimated. No brochure page read; replace when a rough-terrain brochure arrives",
+        ),
+    ),
     ("truck_mounted", Source::Brochure { document: TRUCK_DOC, page: "2 (Maße · Dimensions)" }),
     ("tower", Source::Provisional(PLACEHOLDER)),
     ("mobile_tower", Source::Provisional(PLACEHOLDER)),

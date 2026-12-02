@@ -165,8 +165,9 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::RoughTerrain => Limits {
-            chassis_length: Range::new(4.0, 12.0, 7.0),
-            chassis_width: Range::new(2.0, 3.5, 2.5),
+            // Grove RT540E class (published): carrier length and width are the defaults.
+            chassis_length: Range::new(6.0, 14.0, crate::recipe::defaults::RT_LEN),
+            chassis_width: Range::new(2.4, 3.5, crate::recipe::defaults::RT_W),
             axles: Steps::fixed(2),
             boom_length: Range::new(6.0, 70.0, 30.0),
             boom_sections: Steps::new(2, 7, 4),

@@ -20,6 +20,7 @@ mod generic;
 mod hook;
 mod objects;
 pub(crate) mod outriggers;
+mod rough_terrain;
 mod truck_mounted;
 
 use cadcraft_geom::Vec2;
@@ -104,6 +105,7 @@ pub(crate) enum Kind {
     Carrier(Boom),
     Crawler(Boom),
     TruckMounted,
+    RoughTerrain,
     /// The placeholder outline (`generic.rs`), until the type gets its own recipe.
     Generic,
 }
@@ -124,7 +126,8 @@ pub(crate) fn kind(t: CraneType) -> Kind {
         CraneType::CrawlerLattice => Kind::Crawler(Boom::Lattice),
         CraneType::CrawlerTelescopic => Kind::Crawler(Boom::Telescopic),
         CraneType::TruckMounted => Kind::TruckMounted,
-        CraneType::RoughTerrain | CraneType::Tower | CraneType::MobileTower | CraneType::MiniSpider | CraneType::PickAndCarry => Kind::Generic,
+        CraneType::RoughTerrain => Kind::RoughTerrain,
+        CraneType::Tower | CraneType::MobileTower | CraneType::MiniSpider | CraneType::PickAndCarry => Kind::Generic,
     }
 }
 
@@ -132,7 +135,7 @@ pub(crate) fn kind(t: CraneType) -> Kind {
 fn boom_of(k: Kind) -> Boom {
     match k {
         Kind::Carrier(b) | Kind::Crawler(b) => b,
-        Kind::TruckMounted => Boom::Telescopic,
+        Kind::TruckMounted | Kind::RoughTerrain => Boom::Telescopic,
         Kind::Generic => Boom::Line,
     }
 }
@@ -144,6 +147,7 @@ pub(crate) fn outrigger_style(c: &CraneParams) -> Option<outriggers::Style> {
     match kind(c.crane_type) {
         Kind::Carrier(_) => Some(carrier::style(c)),
         Kind::TruckMounted => Some(truck_mounted::style(c)),
+        Kind::RoughTerrain => Some(rough_terrain::style(c)),
         _ => None,
     }
 }
@@ -202,6 +206,7 @@ impl Pose {
             Kind::Carrier(_) => carrier::frame(c),
             Kind::Crawler(_) => crawler::frame(c),
             Kind::TruckMounted => truck_mounted::frame(c),
+            Kind::RoughTerrain => rough_terrain::frame(c),
             Kind::Generic => generic::frame(c),
         };
         let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
@@ -261,6 +266,10 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     truck_mounted::chassis_elevation(c, &mut base);
                     truck_mounted::upper_elevation(c, &mut up);
                 }
+                Kind::RoughTerrain => {
+                    rough_terrain::chassis_elevation(c, &mut base);
+                    rough_terrain::upper_elevation(c, &mut up);
+                }
                 Kind::Generic => {
                     generic::chassis_elevation(c, &mut base);
                     generic::upper_elevation(&pose.frame, &mut up);
@@ -285,6 +294,10 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                 Kind::TruckMounted => {
                     truck_mounted::chassis_plan(c, &mut base);
                     truck_mounted::upper_plan(c, &mut up);
+                }
+                Kind::RoughTerrain => {
+                    rough_terrain::chassis_plan(c, &mut base);
+                    rough_terrain::upper_plan(c, &mut up);
                 }
                 Kind::Generic => {
                     generic::chassis_plan(c, &mut base);
