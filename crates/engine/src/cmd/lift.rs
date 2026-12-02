@@ -18,6 +18,7 @@ mod grip;
 mod parts;
 mod place;
 mod radius;
+mod rig;
 
 pub use grip::lift_grips;
 
@@ -54,7 +55,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(INSPECT, "Inspect Lift Object", run_inspect)
             .params(
                 "{handle} → {handle, params (lengths in metres, angles in degrees; craneType in its camelCase form, such as allTerrain), anchors: {slewCentre, boomPivot, boomTip, jibTip, hook: [x, y] \
-                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM, rearReachM (the tail swing, or a superlift tray behind it when farther): metres}, attachedTo: the crane it hangs from (handle) or null}",
+                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM, rearReachM (the tail swing, or a superlift tray behind it when farther): metres}, attachedTo: the crane or rigging it hangs from (handle) or null}",
             )
             .noundo(),
     ];
@@ -63,6 +64,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(grip::specs());
     v.extend(radius::specs());
     v.extend(attach::specs());
+    v.extend(rig::specs());
     v
 }
 
@@ -380,7 +382,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let a = anchors(lp);
-    let attached = d.entity(h).and_then(|e| attach::attachment_of(e)).filter(|at| at.own == h).map(|at| at.crane.hex());
+    let attached = d.entity(h).and_then(|e| attach::attachment_of(e)).filter(|at| at.own == h).map(|at| at.to.hex());
     Ok(json!({
         "handle": h.hex(),
         "params": params_value(lp),

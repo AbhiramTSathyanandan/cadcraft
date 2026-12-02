@@ -85,6 +85,7 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (rigging(RiggingKind::Shackle), "lift.place.rigging.shackle", "Shackle"),
             (rigging(RiggingKind::SpreaderBeam), "lift.place.rigging.spreader_beam", "Spreader beam"),
             (rigging(RiggingKind::LiftingBeam), "lift.place.rigging.lifting_beam", "Lifting beam"),
+            (part(LiftIcon::Rig), "lift.rig", "Rig a load"),
         ],
     ),
     (

@@ -1,7 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="80.00" height="40.00" viewBox="0 0 80.00 40.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="20.00" x2="80.00" y2="20.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="40.00" y1="0.00" x2="40.00" y2="40.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="81.80" height="44.00" viewBox="0 0 81.80 44.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="22.00" x2="81.80" y2="22.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="40.90" y1="0.00" x2="40.90" y2="44.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="rigging">
-<line data-piece="Sling" x1="20.00" y1="20.00" x2="60.00" y2="20.00"/>
+<polygon data-piece="MasterLink" points="40.90,20.00 41.36,20.15 41.75,20.59 42.01,21.23 42.10,22.00 42.01,22.77 41.75,23.41 41.36,23.85 40.90,24.00 40.44,23.85 40.05,23.41 39.79,22.77 39.70,22.00 39.79,21.23 40.05,20.59 40.44,20.15"/>
+<line data-piece="Sling" x1="40.90" y1="22.00" x2="20.90" y2="22.00"/>
+<circle data-piece="Shackle" cx="20.90" cy="22.00" r="0.90"/>
+<line data-piece="Sling" x1="40.90" y1="22.00" x2="60.90" y2="22.00"/>
+<circle data-piece="Shackle" cx="60.90" cy="22.00" r="0.90"/>
 </g>
 </svg>

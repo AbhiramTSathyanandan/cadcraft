@@ -153,6 +153,20 @@ pub enum Piece {
     Brace,
     /// A lifting lug on a load, at a pick point.
     Lug,
+    /// The master link the hook holds a sling by.
+    MasterLink,
+    /// A shackle's pin, across the bottom of its bow.
+    ShacklePin,
+    /// A spreader beam, held at its ends.
+    SpreaderBeam,
+    /// A lifting beam, held at its centre.
+    LiftingBeam,
+    /// The lug a lifting beam is held by.
+    TopLug,
+    /// A beam's sling down to a pick.
+    DropSling,
+    /// A hook under a lifting beam's end.
+    BeamHook,
 }
 
 /// One drawn primitive. Coordinates are metres; arcs run counter-clockwise from `start` to

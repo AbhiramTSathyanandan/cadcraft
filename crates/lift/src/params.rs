@@ -332,8 +332,16 @@ pub struct LoadParams {
 #[serde(rename_all = "camelCase", default)]
 pub struct RiggingParams {
     pub kind: RiggingKind,
+    /// A sling's leg; a spreader beam's top slings; a lifting beam's link to the hook; a
+    /// shackle's size.
     pub length_m: f64,
+    /// Between the picks along the load (the beam's length for a beam).
     pub spread_m: f64,
+    /// A four-leg sling's picks across the load, in plan. `None` (as Phase 3 saved it): the same
+    /// as `spread_m`.
+    pub spread_width_m: Option<f64>,
+    /// A beam's drop slings, beam to pick. `None` (as Phase 3 saved it): the default drop.
+    pub drop_m: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -531,7 +539,13 @@ impl LoadParams {
 impl Default for RiggingParams {
     fn default() -> RiggingParams {
         let l = object_limits();
-        RiggingParams { kind: RiggingKind::Sling2Leg, length_m: l.rigging_length.def, spread_m: l.rigging_spread.def }
+        RiggingParams {
+            kind: RiggingKind::Sling2Leg,
+            length_m: l.rigging_length.def,
+            spread_m: l.rigging_spread.def,
+            spread_width_m: None,
+            drop_m: None,
+        }
     }
 }
 
@@ -540,7 +554,19 @@ impl RiggingParams {
         let l = object_limits();
         self.length_m = l.rigging_length.fix(self.length_m);
         self.spread_m = l.rigging_spread.fix(self.spread_m);
+        self.spread_width_m = self.spread_width_m.map(|v| l.rigging_spread.fix(v));
+        self.drop_m = self.drop_m.map(|v| l.rigging_drop.fix(v));
         self
+    }
+
+    /// The spread across the load in plan (`spread_width_m`, or `spread_m` when unset).
+    pub fn spread_width(&self) -> f64 {
+        self.spread_width_m.unwrap_or(self.spread_m)
+    }
+
+    /// A beam's drop (`drop_m`, or the default when unset).
+    pub fn drop(&self) -> f64 {
+        self.drop_m.unwrap_or(object_limits().rigging_drop.def)
     }
 }
 

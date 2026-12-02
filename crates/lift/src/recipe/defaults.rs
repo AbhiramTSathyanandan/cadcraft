@@ -647,6 +647,30 @@ pub(crate) const LOAD_MODULE_PANEL: f64 = 0.4;
 /// A vertical vessel is placed this many diameters tall (its overall height).
 pub(crate) const LOAD_VERTICAL_H_PER_D: f64 = 3.0;
 
+// ── rigging (Craneye's own proportions, metres; shapes only, no capacities) ──
+
+/// The master link the hook holds: its width and height.
+pub(crate) const RIG_LINK_W: f64 = 0.12;
+pub(crate) const RIG_LINK_H: f64 = 0.2;
+/// A shackle at a sling's or drop sling's end: its height (pin to the top of the bow).
+pub(crate) const RIG_PICK_SHACKLE_H: f64 = 0.15;
+/// A shackle's width, as a share of its height.
+pub(crate) const RIG_SHACKLE_W: f64 = 0.6;
+/// A shackle placed on its own is sized by its length within these.
+pub(crate) const RIG_SHACKLE_MIN: f64 = 0.05;
+pub(crate) const RIG_SHACKLE_MAX: f64 = 0.5;
+/// A beam's depth in elevation and its width in plan.
+pub(crate) const RIG_BEAM_DEPTH: f64 = 0.3;
+pub(crate) const RIG_BEAM_W: f64 = 0.3;
+/// The lug a lifting beam hangs by, and the hooks under its ends: their radius.
+pub(crate) const RIG_TOP_LUG_R: f64 = 0.08;
+pub(crate) const RIG_BEAM_HOOK_R: f64 = 0.08;
+/// The angle between a sling leg and the horizontal that `lift.rig` gives a leg when no length
+/// is asked for (geometry only).
+pub const RIG_DEFAULT_LEG_ANGLE_DEG: f64 = 60.0;
+/// A lifting beam's link from the hook when `lift.rig` is not given one.
+pub(crate) const RIG_LINK_DEF: f64 = 1.0;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -750,6 +774,20 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
     ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
     ("label", Source::Provisional("Craneye: legible at 1:200 on A3")),
+    ("rigging.sling", Source::Provisional("Craneye: a master link at the hook, straight legs to the picks, a shackle (bow and pin) on each pick")),
+    ("rigging.shackle", Source::Provisional("Craneye: a bow and pin, its height its length between 0.05 m and 0.5 m, its width 0.6 of that")),
+    (
+        "rigging.spreader_beam",
+        Source::Provisional(
+            "Craneye: two top slings from the master link to the ends of a 0.3 m deep beam, a vertical drop sling with a shackle under each end",
+        ),
+    ),
+    (
+        "rigging.lifting_beam",
+        Source::Provisional(
+            "Craneye: one link from the master link to a lug at the beam's centre, a hook and a drop sling with a shackle under each end",
+        ),
+    ),
     ("load.box", Source::Provisional("Craneye: the outline with a lug a tenth of the length in from each end (each corner in plan)")),
     (
         "load.vessel_horizontal",

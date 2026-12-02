@@ -227,6 +227,19 @@ fn jib_button_with_nothing_selected_asks_for_a_crane() {
     assert_eq!(prompt.as_deref(), Some("Select a crane"));
 }
 
+#[test]
+fn rig_a_load_button_runs_lift_rig() {
+    let mut h = harness();
+    let button = h.get_by_role_and_label(Role::Button, "Rig a load");
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some("lift.rig"));
+    let s = &h.state().session;
+    let prompt = s.running.as_ref().map(|r| r.machine.prompt(s).message);
+    assert_eq!(prompt.as_deref(), Some("Select crane"));
+}
+
 // ---------- Task 3.2c: lift grips on the canvas ----------
 
 fn place_selected(h: &mut Harness<'_, CadApp>, p: serde_json::Value) -> Handle {

@@ -1587,3 +1587,6 @@ menu	View	视图
 # craneye: Craneye CAD hanging loads (crates/engine/src/cmd/lift/attach.rs)
 	Attach to Hook	挂到吊钩
 	Detach from Hook	从吊钩取下
+
+# craneye: Craneye CAD rigging a load (crates/engine/src/cmd/lift/rig.rs)
+	Rig a load	挂索吊物

@@ -157,11 +157,18 @@ fn label_clamp_is_idempotent_and_keeps_the_text() {
 }
 
 #[test]
+fn unknown_rigging_fields_are_ignored_on_read() {
+    let r: RiggingParams =
+        serde_json::from_str(r#"{"kind":"spreaderBeam","lengthM":3.0,"spreadM":4.0,"dropM":1.5,"futureField":[1,2],"another":"x"}"#).unwrap();
+    assert_eq!((r.kind, r.spread_m, r.drop_m), (RiggingKind::SpreaderBeam, 4.0, Some(1.5)));
+}
+
+#[test]
 fn other_kinds_are_clamped_and_idempotent() {
     let r = LiftParams {
         version: 1,
         view: View::Plan,
-        kind: LiftKind::Rigging(RiggingParams { kind: RiggingKind::Shackle, length_m: -3.0, spread_m: f64::NAN }),
+        kind: LiftKind::Rigging(RiggingParams { kind: RiggingKind::Shackle, length_m: -3.0, spread_m: f64::NAN, ..RiggingParams::default() }),
     }
     .clamped();
     let s = LiftParams { version: 1, view: View::Plan, kind: LiftKind::Site(SiteParams { kind: SiteKind::Road, width_m: 1e12, height_m: 0.0 }) }

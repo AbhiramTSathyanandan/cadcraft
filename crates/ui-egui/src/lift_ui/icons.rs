@@ -26,6 +26,8 @@ pub enum LiftIcon {
     Carbody,
     Superlift(SuperliftKind),
     SuperliftRemove,
+    /// Rig a load: a hook, a two-leg sling and the load it carries.
+    Rig,
 }
 
 /// Paint `icon` when it is a lift icon; anything else is left to the other painters.
@@ -469,6 +471,13 @@ fn crane_part(pen: &Pen<'_>, icon: LiftIcon, b: Color32, a: Color32) {
             pen.l(5.5, 6.0, 20.0, 3.0);
             pen.rect(2.0, 11.0, 7.0, 3.0, b);
             badge(pen, false, a);
+        }
+        LiftIcon::Rig => {
+            // The hook holds the sling, whose legs reach the load's two lugs.
+            hook(pen, 12.0, 2.0, 5.0, b);
+            pen.la(12.0, 6.5, 6.0, 13.5);
+            pen.la(12.0, 6.5, 18.0, 13.5);
+            pen.rect(3.0, 14.5, 18.0, 7.0, a);
         }
         LiftIcon::Crane(_) | LiftIcon::Load(_) | LiftIcon::Rigging(_) | LiftIcon::Site(_) => {}
     }

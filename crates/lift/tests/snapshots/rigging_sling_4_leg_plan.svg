@@ -1,10 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="80.00" height="80.00" viewBox="0 0 80.00 80.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="40.00" x2="80.00" y2="40.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="40.00" y1="0.00" x2="40.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="81.80" height="81.80" viewBox="0 0 81.80 81.80" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="40.90" x2="81.80" y2="40.90" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="40.90" y1="0.00" x2="40.90" y2="81.80" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="rigging">
-<line data-piece="Sling" x1="40.00" y1="40.00" x2="60.00" y2="20.00"/>
-<line data-piece="Sling" x1="40.00" y1="40.00" x2="20.00" y2="20.00"/>
-<line data-piece="Sling" x1="40.00" y1="40.00" x2="20.00" y2="60.00"/>
-<line data-piece="Sling" x1="40.00" y1="40.00" x2="60.00" y2="60.00"/>
+<polygon data-piece="MasterLink" points="40.90,38.90 41.36,39.05 41.75,39.49 42.01,40.13 42.10,40.90 42.01,41.67 41.75,42.31 41.36,42.75 40.90,42.90 40.44,42.75 40.05,42.31 39.79,41.67 39.70,40.90 39.79,40.13 40.05,39.49 40.44,39.05"/>
+<line data-piece="Sling" x1="40.90" y1="40.90" x2="60.90" y2="20.90"/>
+<circle data-piece="Shackle" cx="60.90" cy="20.90" r="0.90"/>
+<line data-piece="Sling" x1="40.90" y1="40.90" x2="20.90" y2="20.90"/>
+<circle data-piece="Shackle" cx="20.90" cy="20.90" r="0.90"/>
+<line data-piece="Sling" x1="40.90" y1="40.90" x2="20.90" y2="60.90"/>
+<circle data-piece="Shackle" cx="20.90" cy="60.90" r="0.90"/>
+<line data-piece="Sling" x1="40.90" y1="40.90" x2="60.90" y2="60.90"/>
+<circle data-piece="Shackle" cx="60.90" cy="60.90" r="0.90"/>
 </g>
 </svg>

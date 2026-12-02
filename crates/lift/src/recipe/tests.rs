@@ -603,7 +603,11 @@ fn build_is_total_and_deterministic_for_every_kind() {
             });
         }
         for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::Shackle, RiggingKind::SpreaderBeam, RiggingKind::LiftingBeam] {
-            all.push(LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(RiggingParams { kind, length_m: 0.1, spread_m: 50.0 }) });
+            all.push(LiftParams {
+                version: LIFT_VERSION,
+                view: v,
+                kind: LiftKind::Rigging(RiggingParams { kind, length_m: 0.1, spread_m: 50.0, ..RiggingParams::default() }),
+            });
         }
         for kind in [SiteKind::Building, SiteKind::PipeRack, SiteKind::Tank, SiteKind::Fence, SiteKind::Road, SiteKind::GroundLine] {
             all.push(LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(SiteParams { kind, ..SiteParams::default() }) });
@@ -2065,9 +2069,12 @@ fn every_object_draws_something_finite_for_hostile_params() {
                 }
             }
             for kind in RiggingKind::ALL {
-                for r in
-                    [RiggingParams { kind, length_m: x, ..RiggingParams::default() }, RiggingParams { kind, spread_m: x, ..RiggingParams::default() }]
-                {
+                for r in [
+                    RiggingParams { kind, length_m: x, ..RiggingParams::default() },
+                    RiggingParams { kind, spread_m: x, ..RiggingParams::default() },
+                    RiggingParams { kind, spread_width_m: Some(x), ..RiggingParams::default() },
+                    RiggingParams { kind, drop_m: Some(x), ..RiggingParams::default() },
+                ] {
                     check(&LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) }, &format!("{kind:?} {v:?} {x}"));
                 }
             }
@@ -2416,4 +2423,225 @@ fn a_vertical_vessel_starts_tall() {
     for shape in LoadShape::ALL.into_iter().filter(|s| *s != LoadShape::VesselVertical) {
         assert_eq!(LoadParams::for_shape(shape), LoadParams { shape, ..LoadParams::default() }, "{shape:?}");
     }
+}
+
+// ---------- Task 5.2: rigging ----------
+
+fn rig(kind: RiggingKind, v: View, edit: impl FnOnce(&mut RiggingParams)) -> LiftParams {
+    let mut r = RiggingParams { kind, ..RiggingParams::default() };
+    edit(&mut r);
+    LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) }
+}
+
+fn picks_of(p: &LiftParams) -> Vec<Vec2> {
+    object_points(p).map(|o| o.picks).unwrap_or_default()
+}
+
+fn line_ends(q: &Prim) -> Option<(Vec2, Vec2)> {
+    if let Prim::Line { a, b, .. } = q { Some((*a, *b)) } else { None }
+}
+
+const RIG_SIZES: [(f64, f64); 4] = [(4.0, 2.0), (6.0, 5.0), (2.0, 3.9), (10.0, 0.5)];
+
+#[test]
+fn must_show_sling_2_leg() {
+    for (len, spread) in RIG_SIZES {
+        for v in [View::Elevation, View::Plan] {
+            let p = rig(RiggingKind::Sling2Leg, v, |r| {
+                r.length_m = len;
+                r.spread_m = spread;
+            });
+            let prims = build(&p);
+            let link = pieces(&prims, Piece::MasterLink);
+            assert_eq!(link.len(), 1, "{len} {spread} {v:?}: a master link");
+            assert!(link.iter().flat_map(outline).all(|q| q.len() < 0.5), "{v:?}: the master link is not at the hook");
+            // The hook holds the link by its top in elevation; seen from above it is round the hook.
+            let pts: Vec<Vec2> = link.iter().flat_map(outline).collect();
+            let held = match v {
+                View::Elevation => pts.iter().any(|q| q.len() < MM),
+                View::Plan => (pts.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / pts.len().max(1) as f64)).len() < MM,
+            };
+            assert!(held, "{v:?}: the hook does not hold the master link");
+            let picks = picks_of(&p);
+            assert_eq!(picks.len(), 2, "{v:?}: two picks");
+            let slings: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::Sling).iter().filter_map(line_ends).collect();
+            assert_eq!(slings.len(), 2, "{v:?}: two legs");
+            for pk in &picks {
+                // A leg comes down to the shackle on the pick, and the shackle's pin is on the pick.
+                assert!(slings.iter().any(|(_, b)| (b.x - pk.x).abs() < MM && b.y >= pk.y - MM && b.y - pk.y < 0.5), "{v:?}: no leg to {pk:?}");
+                assert!(
+                    prims.iter().any(|q| q.piece() == Piece::Shackle
+                        && x_range(std::slice::from_ref(q)).0 <= pk.x
+                        && x_range(std::slice::from_ref(q)).1 >= pk.x),
+                    "{v:?}: no shackle at {pk:?}"
+                );
+                if v == View::Elevation {
+                    let pins: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::ShacklePin).iter().filter_map(line_ends).collect();
+                    assert!(pins.iter().any(|(a, b)| near((*a + *b) * 0.5, *pk, MM)), "{v:?}: no shackle pin on {pk:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn four_leg_plan_reaches_four_corners() {
+    let p = rig(RiggingKind::Sling4Leg, View::Plan, |r| {
+        r.spread_m = 3.0;
+        r.spread_width_m = Some(1.5);
+    });
+    let mut picks: Vec<(i64, i64)> = picks_of(&p).iter().map(|q| ((q.x * 1000.0).round() as i64, (q.y * 1000.0).round() as i64)).collect();
+    picks.sort_unstable();
+    assert_eq!(picks, vec![(-1500, -750), (-1500, 750), (1500, -750), (1500, 750)]);
+    let legs: Vec<(Vec2, Vec2)> = pieces(&build(&p), Piece::Sling).iter().filter_map(line_ends).collect();
+    assert_eq!(legs.len(), 4);
+    for pk in picks_of(&p) {
+        assert!(legs.iter().any(|(a, b)| a.len() < 0.5 && near(*b, pk, MM)), "no leg from the hook to {pk:?}");
+    }
+    // In elevation a four-leg sling shows its near pair.
+    assert_eq!(picks_of(&rig(RiggingKind::Sling4Leg, View::Elevation, |_| {})).len(), 2);
+    assert_eq!(count(&build(&rig(RiggingKind::Sling4Leg, View::Elevation, |_| {})), Piece::Sling), 2);
+}
+
+#[test]
+fn spreader_beam_has_top_slings_beam_and_drops() {
+    for (len, spread) in RIG_SIZES {
+        let p = rig(RiggingKind::SpreaderBeam, View::Elevation, |r| {
+            r.length_m = len;
+            r.spread_m = spread;
+            r.drop_m = Some(1.7);
+        });
+        let prims = build(&p);
+        let beam = pieces(&prims, Piece::SpreaderBeam);
+        assert_eq!(beam.len(), 1, "{len} {spread}: the beam");
+        let (bl, bh) = x_range(&beam);
+        let beam_low = beam.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+        let tops: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::Sling).iter().filter_map(line_ends).collect();
+        assert_eq!(tops.len(), 2, "two top slings");
+        for end in [bl, bh] {
+            assert!(tops.iter().any(|(a, b)| a.len() < 0.5 && (b.x - end).abs() < MM), "{len} {spread}: no top sling to the beam end {end}");
+        }
+        assert_eq!(count(&prims, Piece::DropSling), 2);
+        let picks = picks_of(&p);
+        assert_eq!(picks.len(), 2);
+        for pk in &picks {
+            assert!((pk.x - bl).abs() < MM || (pk.x - bh).abs() < MM, "{pk:?} is not under a beam end");
+            assert!((beam_low - pk.y - 1.7).abs() < MM, "{len} {spread}: {pk:?} is not 1.7 m under the beam ({beam_low})");
+        }
+    }
+}
+
+#[test]
+fn lifting_beam_has_one_top_link() {
+    for (len, spread) in RIG_SIZES {
+        let p = rig(RiggingKind::LiftingBeam, View::Elevation, |r| {
+            r.length_m = len;
+            r.spread_m = spread;
+        });
+        let prims = build(&p);
+        let links: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::Sling).iter().filter_map(line_ends).collect();
+        assert_eq!(links.len(), 1, "{len} {spread}: one link");
+        let beam = pieces(&prims, Piece::LiftingBeam);
+        assert_eq!(beam.len(), 1);
+        let beam_top = beam.iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+        let (a, b) = links[0];
+        assert!(
+            a.len() < 0.5 && b.x.abs() < MM && (b.y - beam_top).abs() < 0.5,
+            "{len} {spread}: the link {a:?}→{b:?} does not reach the beam centre"
+        );
+        assert_eq!(count(&prims, Piece::TopLug), 1);
+        assert_eq!(count(&prims, Piece::BeamHook), 2);
+        assert_eq!(count(&prims, Piece::DropSling), 2);
+    }
+}
+
+#[test]
+fn rigging_picks_match_its_spread() {
+    for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::SpreaderBeam, RiggingKind::LiftingBeam] {
+        for v in [View::Elevation, View::Plan] {
+            for (len, spread) in RIG_SIZES {
+                let p = rig(kind, v, |r| {
+                    r.length_m = len;
+                    r.spread_m = spread;
+                });
+                let picks = picks_of(&p);
+                let (lo, hi) = picks.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q.x), h.max(q.x)));
+                assert!((hi - lo - spread).abs() < MM, "{kind:?} {v:?} {len} {spread}: picks {picks:?}");
+                // What hangs from it hangs from the centre of its picks; it hangs from its top.
+                let o = object_points(&p).unwrap_or_else(|| panic!("no points"));
+                let mean = picks.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / picks.len() as f64);
+                assert!(near(o.bottom, mean, 1e-9) && o.top.len() < 1e-12, "{kind:?} {v:?}: {o:?}");
+                // Every pick is below the hook in elevation.
+                if v == View::Elevation {
+                    assert!(picks.iter().all(|q| q.y < 0.0), "{kind:?}: a pick above the hook");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rigging_saved_without_new_fields_redraws_as_before() {
+    let old: RiggingParams = serde_json::from_str(r#"{"kind":"sling4Leg","lengthM":4.0,"spreadM":2.5}"#).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((old.spread_width_m, old.drop_m), (None, None));
+    let p = LiftParams { version: LIFT_VERSION, view: View::Plan, kind: LiftKind::Rigging(old) };
+    let picks = picks_of(&p);
+    let (xs, ys) = picks.iter().fold((0.0f64, 0.0f64), |(x, y), q| (x.max(q.x.abs()), y.max(q.y.abs())));
+    assert!((xs - ys).abs() < 1e-9 && (xs - 1.25).abs() < 1e-9, "a Phase 3 four-leg sling is square in plan: {picks:?}");
+}
+
+#[test]
+fn shackle_is_a_bow_and_pin_sized_by_its_length() {
+    let h = |len: f64| {
+        let prims = build(&rig(RiggingKind::Shackle, View::Elevation, |r| r.length_m = len));
+        assert!(count(&prims, Piece::Shackle) >= 1 && count(&prims, Piece::ShacklePin) == 1, "{len}: bow and pin");
+        let top = prims.iter().flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
+        let low = prims.iter().flat_map(outline).map(|q| q.y).fold(f64::MAX, f64::min);
+        assert!(top.abs() < 1e-9, "{len}: the hook does not hold its bow");
+        top - low
+    };
+    assert!(h(0.2) > h(0.1), "a longer shackle is not larger");
+    assert!(h(500.0) <= 1.0, "a shackle grows without bound");
+}
+
+#[test]
+fn rigging_for_picks_meets_the_load_picks() {
+    let key = |ps: &[Vec2], c: Vec2| {
+        let mut k: Vec<(i64, i64)> = ps.iter().map(|q| (((q.x - c.x) * 1000.0).round() as i64, ((q.y - c.y) * 1000.0).round() as i64)).collect();
+        k.sort_unstable();
+        k
+    };
+    for shape in LoadShape::ALL {
+        for size in LOAD_SIZES {
+            for (kind, v) in [
+                (RiggingKind::Sling2Leg, View::Elevation),
+                (RiggingKind::Sling4Leg, View::Elevation),
+                (RiggingKind::SpreaderBeam, View::Elevation),
+                (RiggingKind::LiftingBeam, View::Elevation),
+                (RiggingKind::Sling4Leg, View::Plan),
+            ] {
+                let load = sized(shape, v, size, "");
+                let lp = picks_of(&load);
+                if v == View::Plan && lp.len() != 4 {
+                    continue;
+                }
+                let r = crate::rigging_for_picks(kind, v, &lp, None).unwrap_or_else(|| panic!("{shape:?} {kind:?}: no rigging"));
+                let rp = LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) };
+                let o = object_points(&rp).unwrap_or_else(|| panic!("no points"));
+                let lc = lp.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / lp.len() as f64);
+                assert_eq!(key(&o.picks, o.bottom), key(&lp, lc), "{shape:?} {size:?} {kind:?} {v:?}: the rigging's picks miss the load's");
+                // Slings left to their default stand at the default angle to the horizontal.
+                if matches!(kind, RiggingKind::Sling2Leg | RiggingKind::Sling4Leg) && v == View::Elevation && r.spread_m > 0.2 {
+                    let legs: Vec<(Vec2, Vec2)> = pieces(&build(&rp), Piece::Sling).iter().filter_map(line_ends).collect();
+                    for (a, b) in legs {
+                        let angle = ((a.y - b.y).abs()).atan2((a.x - b.x).abs()).to_degrees();
+                        assert!((angle - crate::RIG_DEFAULT_LEG_ANGLE_DEG).abs() < 0.01, "{shape:?} {kind:?}: a leg at {angle}°");
+                    }
+                }
+            }
+        }
+    }
+    assert!(crate::rigging_for_picks(RiggingKind::Shackle, View::Elevation, &[Vec2::ZERO], None).is_none());
+    assert!(crate::rigging_for_picks(RiggingKind::Sling2Leg, View::Elevation, &[], None).is_none());
+    assert!(crate::rigging_for_picks(RiggingKind::Sling2Leg, View::Elevation, &[Vec2::new(f64::NAN, 0.0)], None).is_none());
 }

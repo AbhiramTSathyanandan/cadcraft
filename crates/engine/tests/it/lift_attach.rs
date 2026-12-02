@@ -209,7 +209,7 @@ fn site_objects_and_cranes_cannot_be_attached() {
     let e = s.execute("lift.attach", &json!({"handle": load.hex(), "to": site.hex()})).unwrap_err().to_string();
     assert!(e.contains("is not a crane"), "{e}");
     let e = s.execute("lift.attach", &json!({"handle": load.hex(), "to": crane.hex(), "anchor": "boomTip"})).unwrap_err().to_string();
-    assert!(e.contains("only the hook can be attached to for now"), "{e}");
+    assert!(e.contains("`anchor` must be \"hook\" or \"bottom\""), "{e}");
     assert_eq!(*s.doc().unwrap(), doc, "a refused attach changed the drawing");
 }
 
