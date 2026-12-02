@@ -173,6 +173,11 @@ pub struct Craneye {
     pub pressed_fg: Color32,
     /// Option keywords on the command line, which is a chrome control.
     pub bar_keyword: Color32,
+    /// The 1 px edge of an input field (text field, number field, drop-down) on a card: at least
+    /// 3:1 against the card and the workspace, so the field's boundary is visible.
+    pub field_edge: Color32,
+    /// The edge of the focused field; also the colour of selected text on `select_bg`.
+    pub focus_edge: Color32,
 }
 
 impl Tokens {
@@ -210,7 +215,7 @@ impl Tokens {
         cmd_bg: Color32::from_rgba_unmultiplied_const(0x12, 0x1b, 0x1f, 240),
         toggle_on: Color32::from_rgb(0x3d, 0x73, 0x84),
         field: Color32::from_rgb(0x0d, 0x12, 0x14),
-        select_bg: Color32::from_rgb(0x3d, 0x73, 0x84),
+        select_bg: Color32::from_rgb(0x2f, 0x5f, 0x6e), // craneye: darker than edge2 #3D7384 so the focus colour reads on it
         canvas_ink: Color32::from_rgb(0xa3, 0xaa, 0xb4),
         cmd_history: Color32::from_rgba_unmultiplied_const(0x0d, 0x12, 0x14, 170),
         cmd_border: Color32::from_rgb(0x3d, 0x73, 0x84),
@@ -247,6 +252,8 @@ impl Tokens {
             cta_fg: Color32::from_rgb(0x0d, 0x12, 0x14), // derived: white on #FF5500 is 3.2:1
             pressed_fg: Color32::from_rgb(0xf5, 0xf5, 0xf5),
             bar_keyword: Color32::from_rgb(0xcf, 0xdc, 0xe0), // brand green tint 9:289; #86A7B2 is 4.1:1 on bar_control
+            field_edge: Color32::from_rgb(0x5e, 0x7a, 0x83),  // derived: grey-green, 3.8:1 on the dark card
+            focus_edge: Color32::from_rgb(0xcf, 0xdc, 0xe0),  // brand green tint 9:289 (#86A7B2 is 2:1 as selected text)
         },
     };
 
@@ -289,6 +296,8 @@ impl Tokens {
             secondary_text: Color32::from_rgb(0x0d, 0x50, 0x65), // 29:4432
             segment_text: Color32::from_rgb(0x0d, 0x50, 0x65),   // derived: Figma's #417E92 is 3.9:1 on the track
             pressed_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
+            field_edge: Color32::from_rgb(0x6f, 0x86, 0x8c), // derived: grey-green between brand #86A7B2 and #3D7384, 3.8:1 on white
+            focus_edge: Color32::from_rgb(0x0d, 0x50, 0x65), // the accent green
             ..Tokens::DARK.craneye
         },
         ..Tokens::DARK
@@ -1128,13 +1137,22 @@ fn visuals(theme: Theme) -> Visuals {
     v.widgets.active.weak_bg_fill = t.toggle_on;
     v.widgets.active.fg_stroke.color = t.craneye.pressed_fg; // craneye: text on the pressed fill
     v.selection.bg_fill = t.select_bg;
+    v.selection.stroke = egui::Stroke::new(1.0, t.craneye.focus_edge); // craneye: focused field edge, selected text
     v.window_stroke = egui::Stroke::new(1.0, t.border);
     let shadow = Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 40 });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: shadow };
     // craneye: pill controls with no hard outline, 8 px cards, dialogs and menus.
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+    // craneye: a 1 px edge on controls that cards draw with egui's frame (fields, drop-downs, the
+    // framed buttons beside them), green while hovered or pressed; the chrome clears it
+    // (`skin::bar_style`).
+    for (w, edge) in [
+        (&mut v.widgets.inactive, t.craneye.field_edge),
+        (&mut v.widgets.hovered, t.accent),
+        (&mut v.widgets.active, t.accent),
+        (&mut v.widgets.open, t.accent),
+    ] {
         w.corner_radius = egui::CornerRadius::same(crate::skin::PILL);
-        w.bg_stroke = egui::Stroke::NONE;
+        w.bg_stroke = egui::Stroke::new(1.0, edge);
     }
     v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: shadow };
     v.window_corner_radius = egui::CornerRadius::same(crate::skin::CARD);
@@ -1245,6 +1263,9 @@ mod tests {
         use egui::Color32;
         for (name, t) in views() {
             assert_eq!(t.cta, Color32::from_rgb(0xff, 0x55, 0x00), "{name}");
+            // Dark text on the orange (owner decision; white is 3.2:1).
+            assert_eq!(t.craneye.cta_fg, Color32::from_rgb(0x0d, 0x12, 0x14), "{name}");
+            assert!(contrast(t.craneye.cta_fg, t.cta) >= 4.5, "{name}: text on the main action");
             assert_ne!(t.warn, t.cta, "{name}");
             let h = hue(t.warn);
             assert!((30.0..=50.0).contains(&h), "{name}: warning is amber, hue {h}");
@@ -1303,6 +1324,15 @@ mod tests {
             assert_eq!(t.on(Surface::Pill).text, c.pill_text);
             // The command line is drawn on the chrome: its option keywords on the bar and on their
             // hover fill, and the autocomplete rows on the hover fill.
+            // A field's edge shows against the card and the workspace behind it (3:1, a control
+            // boundary), resting and focused.
+            for (what, edge) in [("field edge", c.field_edge), ("focused field edge", c.focus_edge)] {
+                for (bg_name, bg) in [("card", c.card), ("workspace", c.workspace)] {
+                    assert!(contrast(edge, bg) >= 3.0, "{name}: {what} on the {bg_name} {:.2}", contrast(edge, bg));
+                }
+            }
+            // The focus colour is also egui's selected-text colour, drawn on the selection fill.
+            assert!(contrast(c.focus_edge, t.select_bg) >= 4.5, "{name}: selected text {:.2}", contrast(c.focus_edge, t.select_bg));
             let b = t.on(Surface::Bar);
             let bar_pairs = [
                 ("command keyword on the command line", b.cmd_keyword, b.cmd_bg),

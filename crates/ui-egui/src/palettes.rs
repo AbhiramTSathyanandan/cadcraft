@@ -463,6 +463,7 @@ pub(crate) fn layers_section(app: &mut CadApp, ui: &mut egui::Ui) {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
         let p = ui.painter();
         p.rect_filled(rect, 3.0, t.control);
+        crate::skin::field_edge(p, rect, 3.0); // craneye: a visible field edge
         if let Some((name, on, frozen, locked, color)) = &cur_info {
             let mut x = rect.left() + 6.0;
             for icon in [
@@ -520,6 +521,7 @@ pub(crate) fn layers_section(app: &mut CadApp, ui: &mut egui::Ui) {
         let w = ui.available_width() - 10.0;
         let (rect, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
         ui.painter().rect_filled(rect, 3.0, t.control);
+        crate::skin::field_edge(ui.painter(), rect, 3.0); // craneye: a visible field edge
         ui.painter().text(
             pos2(rect.left() + 8.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -604,6 +606,8 @@ fn value_box(ui: &mut egui::Ui, text: &str, combo: bool, enabled: bool) -> egui:
     ui.painter().rect_filled(rect, 2.0, if enabled { t.control } else { t.panel });
     if !enabled {
         ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, t.control), egui::StrokeKind::Inside);
+    } else {
+        crate::skin::field_edge(ui.painter(), rect, 2.0); // craneye: a visible field edge
     }
     ui.painter().text(
         pos2(rect.left() + 6.0, rect.center().y),

@@ -71,7 +71,7 @@ pub fn bar_style(ui: &mut egui::Ui) {
 }
 
 /// The look of a tab on the chrome (file tabs, layout tabs, Tool Sets tabs): the selected one is
-/// a white pill with dark text, `current` adds the orange dot of the one current item; a hovered
+/// a white pill with dark text, `current` adds the green dot of the one current item; a hovered
 /// one is a dark-teal pill. Paints the pill into `rect` and returns the text colour and how far
 /// the text moves right to clear the dot.
 pub fn bar_tab(p: &egui::Painter, rect: Rect, active: bool, hovered: bool, current: bool) -> (Color32, f32) {
@@ -80,7 +80,8 @@ pub fn bar_tab(p: &egui::Painter, rect: Rect, active: bool, hovered: bool, curre
     if active {
         p.rect_filled(pill, PILL, c.pill);
         if current {
-            p.circle_filled(pos2(pill.left() + 9.0, pill.center().y), 2.5, Tokens::get().cta);
+            // The owner's green dot (orange is kept for the logo mark and the main action).
+            p.circle_filled(pos2(pill.left() + 9.0, pill.center().y), 2.5, c.pill_accent);
             return (c.pill_text, 8.0);
         }
         return (c.pill_text, 0.0);
@@ -114,6 +115,12 @@ pub fn card_frame(card: bool) -> egui::Frame {
         top: 0,
         bottom: 6,
     })
+}
+
+/// The 1 px edge of a field a panel paints itself (a drop-down or value box on a card), the same
+/// edge egui's own fields get from the theme.
+pub fn field_edge(p: &egui::Painter, rect: Rect, radius: f32) {
+    p.rect_stroke(rect, radius, Stroke::new(1.0, Tokens::get().craneye.field_edge), egui::StrokeKind::Inside);
 }
 
 /// A resting navigation pill on the chrome behind a row such as a Tool Sets group header.
@@ -231,7 +238,7 @@ fn craft_mode(t: &Tokens) -> String {
         ("text.on_accent", t.accent_fg),
         ("line.border", t.border),
         ("line.divider", t.border),
-        ("line.control_edge", t.border),
+        ("line.control_edge", t.craneye.field_edge),
         ("accent.solid", t.accent),
         ("accent.text", t.accent),
         ("accent.soft", t.select_bg),
@@ -294,5 +301,33 @@ mod tests {
     #[test]
     fn the_framework_theme_parses() {
         assert!(super::craft_theme().is_some());
+    }
+
+    /// The dot that marks the current drawing tab and tool set is green, not the orange kept for
+    /// the logo mark and the main action, and it shows on the white pill it sits on (3:1 for a
+    /// non-text mark).
+    #[test]
+    fn the_current_tab_marker_is_green_not_the_main_action_orange() {
+        use crate::theme::{Tokens, luminance};
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(120.0, 24.0));
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            super::bar_tab(ui.painter(), rect, true, false, true);
+        });
+        out.textures_delta.clear();
+        let dots: Vec<egui::Color32> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c) => Some(c.fill),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dots.len(), 1, "one marker on the current tab");
+        let t = Tokens::get();
+        assert_ne!(dots[0], t.cta, "the marker is not the main-action orange");
+        let (a, b) = (luminance(dots[0]), luminance(t.craneye.pill));
+        let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(ratio >= 3.0, "marker on the white pill {ratio:.2}");
     }
 }
