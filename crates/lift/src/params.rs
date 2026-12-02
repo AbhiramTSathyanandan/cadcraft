@@ -428,7 +428,8 @@ impl CraneParams {
         b.length_m = l.boom_length.fix(b.length_m);
         b.angle_deg = l.boom_angle.fix(b.angle_deg);
         b.sections = l.boom_sections.fix(b.sections);
-        b.trolley_m = l.trolley.fix_within(b.trolley_m, b.length_m);
+        // The trolley stays on the jib, short of its tip.
+        b.trolley_m = l.trolley.fix_within(b.trolley_m, b.length_m - crate::recipe::defaults::TROLLEY_TIP_CLEAR);
 
         self.jib = match (self.jib, l.jib_kinds.first()) {
             (Some(j), Some(&first)) => Some(JibParams {

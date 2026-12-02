@@ -98,8 +98,12 @@ fn hook_hangs_vertical_below_tip() {
                 });
                 let a = anchors(&p);
                 let LiftKind::Crane(c) = &p.clone().clamped().kind else { continue };
-                assert!((a.hook.x - a.boom_tip.x).abs() < MM, "{t:?} {ang}°: hook not under the tip");
-                let want_y = (a.boom_tip.y - c.hook_drop_m).max(0.0);
+                // Under the hang point: the tip, or the trolley on a tower jib.
+                assert!((a.hook.x - a.hang.x).abs() < MM, "{t:?} {ang}°: hook not under the hang point");
+                if crate::limits(t).trolley.min >= crate::limits(t).trolley.max {
+                    assert!(near(a.hang, a.boom_tip, MM), "{t:?} {ang}°: the hang point is the tip");
+                }
+                let want_y = (a.hang.y - c.hook_drop_m).max(0.0);
                 assert!((a.hook.y - want_y).abs() < MM, "{t:?} {ang}°: hook at {} want {want_y}", a.hook.y);
                 assert!(a.hook.y >= 0.0);
                 assert!((a.radius_m - a.hook.x.abs()).abs() < MM);
@@ -109,7 +113,7 @@ fn hook_hangs_vertical_below_tip() {
                 for q in &hook {
                     for v in q.points() {
                         assert!((v.x - a.hook.x).abs() <= AT.boom_depth, "{t:?} {ang}°: {:?} strays from the hoist line", q.piece());
-                        assert!(v.y >= a.hook.y - MM && v.y <= a.boom_tip.y + MM, "{t:?} {ang}°: hook part outside tip..hook");
+                        assert!(v.y >= a.hook.y - MM && v.y <= a.hang.y + MM, "{t:?} {ang}°: hook part outside hang..hook");
                     }
                 }
                 assert!(hook.iter().any(|q| q.piece() == Piece::Hook && (q.min_y() - a.hook.y).abs() < MM), "{t:?}: hook point");
@@ -674,7 +678,16 @@ fn hang_point_is_the_jib_tip_until_a_type_says_otherwise() {
                     }
                 });
                 let a = anchors(&p);
-                assert!(near(a.hang, a.jib_tip, 1e-12), "{t:?} {v:?} jib {jib}: hang {:?} jib tip {:?}", a.hang, a.jib_tip);
+                let trolley = crate::limits(t).trolley;
+                if trolley.min < trolley.max {
+                    // A trolley type says otherwise: the hang point is on the jib, between the
+                    // mast and the tip, and below the jib's centreline.
+                    let along = (a.hang - a.boom_pivot).len();
+                    assert!(along > 0.0 && along < (a.boom_tip - a.boom_pivot).len(), "{t:?} {v:?}: the trolley is on the jib");
+                    assert!(v == View::Plan || a.hang.y < a.boom_pivot.y, "{t:?}: the trolley runs under the jib");
+                } else {
+                    assert!(near(a.hang, a.jib_tip, 1e-12), "{t:?} {v:?} jib {jib}: hang {:?} jib tip {:?}", a.hang, a.jib_tip);
+                }
             }
         }
     }
@@ -1385,4 +1398,92 @@ fn truck_slew_centre_and_outriggers_follow_the_brochure() {
     // The boom foot pin is 2.0 m behind the slew centre (2500 - 500).
     let a = anchors(&LiftParams::default_for(t, View::Elevation));
     assert!((a.boom_pivot.x + 2.0).abs() < MM, "boom foot at {}", a.boom_pivot.x);
+}
+
+// ---------- Task 4.3: tower (flat-top) ----------
+
+/// The x values a set of primitives' points take, rounded to the millimetre.
+fn xs_mm(prims: &[Prim]) -> std::collections::BTreeSet<i64> {
+    prims.iter().flat_map(Prim::points).map(|q| (q.x * 1000.0).round() as i64).collect()
+}
+
+#[test]
+fn must_show_tower() {
+    let t = CraneType::Tower;
+    let p = LiftParams::default_for(t, View::Elevation);
+    let LiftKind::Crane(c) = &p.clone().clamped().kind else { panic!("not a crane") };
+    let e = build(&p);
+    // A vertical lattice mast: every chord point at one of two x values.
+    let mast = pieces(&e, Piece::Mast);
+    assert!(!mast.is_empty() && count(&e, Piece::MastLacing) > 0, "a lattice mast");
+    assert_eq!(xs_mm(&mast).len(), 2, "the mast chords are vertical: {:?}", xs_mm(&mast));
+    // A horizontal jib: its chords at the jib's top and bottom only.
+    let chords = pieces(&e, Piece::Chord);
+    assert!(!chords.is_empty());
+    let ys: Vec<f64> = chords.iter().flat_map(Prim::points).map(|q| q.y).collect();
+    let (lo, hi) = (ys.iter().copied().fold(f64::MAX, f64::min), ys.iter().copied().fold(f64::MIN, f64::max));
+    assert!(hi - lo <= defaults::TOWER_JIB_DEPTH + MM, "a horizontal jib: chords span {lo}..{hi}");
+    let (j0, j1) = x_range(&chords);
+    assert!(j1 > 0.0 && j0 > -MM, "the jib runs forward from the mast: {j0}..{j1}");
+    // The counter-jib on the other side, with ballast on it.
+    let (cj0, cj1) = x_range(&pieces(&e, Piece::CounterJib));
+    assert!(cj1 <= MM && cj0 < 0.0, "the counter-jib behind the mast: {cj0}..{cj1}");
+    let slabs = pieces(&e, Piece::Slab);
+    assert!(!slabs.is_empty(), "ballast");
+    let (s0, s1) = x_range(&slabs);
+    assert!(s0 >= cj0 - MM && s1 <= cj1 + MM, "the ballast is on the counter-jib: {s0}..{s1}");
+    // The cross frame on the ground, the trolley on the jib.
+    assert!(pieces(&e, Piece::CrossFrame).iter().map(Prim::min_y).fold(f64::MAX, f64::min).abs() < MM, "the frame stands on the ground");
+    let (t0, t1) = x_range(&pieces(&e, Piece::Trolley));
+    assert!(t0 > 0.0 && t1 < j1, "the trolley is between the mast and the jib tip: {t0}..{t1}");
+    assert!((t0 + t1) / 2.0 - c.boom.trolley_m < MM, "the trolley is at its position");
+    assert!(count(&e, Piece::SlewingUnit) > 0 && count(&e, Piece::CraneCab) > 0, "slewing unit and cab at the mast top");
+    // Plan: the cross frame with four feet.
+    let plan = build(&LiftParams::default_for(t, View::Plan));
+    let feet = plan.iter().filter(|q| q.piece() == Piece::CrossFrame && matches!(q, Prim::Polyline { closed: true, .. })).count();
+    assert_eq!(feet, 4, "four feet");
+}
+
+#[test]
+fn tower_hook_hangs_below_the_trolley() {
+    let t = CraneType::Tower;
+    let l = crate::limits(t);
+    for v in [View::Elevation, View::Plan] {
+        for slew in [0.0, 180.0] {
+            for trolley in [l.trolley.min, 10.0, 25.0, 45.0, 1e6] {
+                let p = crane(t, v, |c| {
+                    c.slew_deg = slew;
+                    c.boom.trolley_m = trolley;
+                })
+                .clamped();
+                let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+                let a = anchors(&p);
+                assert!((a.hook.x - a.hang.x).abs() < MM && (a.hook.y - a.hang.y).abs() < MM || v == View::Elevation, "{v:?}: plan hook at the hang");
+                assert!((a.hook.x - a.hang.x).abs() < MM, "{v:?} slew {slew} trolley {trolley}: hook below the trolley");
+                assert!((a.radius_m - c.boom.trolley_m).abs() < MM, "radius {} is the trolley {}", a.radius_m, c.boom.trolley_m);
+                if v == View::Elevation {
+                    let side = if slew == 0.0 { 1.0 } else { -1.0 };
+                    assert!((a.hook.x - side * c.boom.trolley_m).abs() < MM, "slew {slew}: hook at {}", a.hook.x);
+                    assert!(a.hook.y < a.hang.y || c.hook_drop_m == 0.0, "the hook hangs below the trolley");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tower_trolley_stays_on_the_jib() {
+    let t = CraneType::Tower;
+    // A trolley out at 45 m on a jib shortened to 30 m is pulled in, short of the tip.
+    let p = crane(t, View::Elevation, |c| {
+        c.boom.trolley_m = 45.0;
+        c.boom.length_m = 30.0;
+    })
+    .clamped();
+    let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+    assert!(c.boom.trolley_m < 30.0, "trolley {} on a 30 m jib", c.boom.trolley_m);
+    // And never inside the mast.
+    let p = crane(t, View::Elevation, |c| c.boom.trolley_m = 0.0).clamped();
+    let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+    assert!(c.boom.trolley_m > defaults::TOWER_MAST_W / 2.0, "trolley {} clears the mast", c.boom.trolley_m);
 }

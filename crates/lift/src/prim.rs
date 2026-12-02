@@ -88,7 +88,18 @@ pub enum Piece {
     Hook,
     // placeholders, loads, rigging and site objects
     Outline,
+    /// A mast chord (tower and mobile tower), or the placeholder's mast line.
     Mast,
+    /// The lacing between a lattice mast's chords.
+    MastLacing,
+    /// A tower crane's cross frame: the base beams and their feet.
+    CrossFrame,
+    /// The trolley running on a tower jib, the hoist line hanging from it.
+    Trolley,
+    /// A tower crane's counter-jib, carrying the ballast.
+    CounterJib,
+    /// The slewing unit at a tower's mast top.
+    SlewingUnit,
     BoomLine,
     Sling,
     Shackle,

@@ -1,26 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1087.00" height="864.00" viewBox="0 0 1087.00 864.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="844.00" x2="1087.00" y2="844.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="60.00" y1="0.00" x2="60.00" y2="864.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1340.00" height="884.00" viewBox="0 0 1340.00 884.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="864.00" x2="1340.00" y2="864.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="320.00" y1="0.00" x2="320.00" y2="884.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="chassis">
-<polygon data-piece="Outline" points="20.00,844.00 100.00,844.00 100.00,814.00 20.00,814.00"/>
-<line data-piece="Mast" x1="60.00" y1="814.00" x2="60.00" y2="44.00"/>
+<polygon data-piece="CrossFrame" points="270.00,864.00 370.00,864.00 370.00,852.00 270.00,852.00"/>
+<polygon data-piece="CrossFrame" points="261.00,864.00 279.00,864.00 279.00,860.00 261.00,860.00"/>
+<polygon data-piece="CrossFrame" points="361.00,864.00 379.00,864.00 379.00,860.00 361.00,860.00"/>
+<line data-piece="Mast" x1="304.00" y1="852.00" x2="304.00" y2="104.00"/>
+<line data-piece="Mast" x1="336.00" y1="852.00" x2="336.00" y2="104.00"/>
+<polyline data-piece="MastLacing" points="304.00,852.00 336.00,820.83 304.00,789.67 336.00,758.50 304.00,727.33 336.00,696.17 304.00,665.00 336.00,633.83 304.00,602.67 336.00,571.50 304.00,540.33 336.00,509.17 304.00,478.00 336.00,446.83 304.00,415.67 336.00,384.50 304.00,353.33 336.00,322.17 304.00,291.00 336.00,259.83 304.00,228.67 336.00,197.50 304.00,166.33 336.00,135.17 304.00,104.00"/>
 </g>
 <g data-part="superstructure">
-<polygon data-piece="House" points="30.00,44.00 90.00,44.00 90.00,20.00 30.00,20.00"/>
+<polygon data-piece="SlewingUnit" points="300.00,104.00 340.00,104.00 340.00,64.00 300.00,64.00"/>
+<polygon data-piece="CraneCab" points="340.00,108.00 372.00,108.00 372.00,64.00 340.00,64.00"/>
+<polygon data-piece="CounterJib" points="20.00,64.00 320.00,64.00 320.00,44.00 20.00,44.00"/>
+</g>
+<g data-part="counterweight">
+<polygon data-piece="Slab" points="20.00,44.00 60.00,44.00 60.00,38.00 20.00,38.00"/>
+<polygon data-piece="Slab" points="20.00,38.00 60.00,38.00 60.00,32.00 20.00,32.00"/>
+<polygon data-piece="Slab" points="20.00,32.00 60.00,32.00 60.00,26.00 20.00,26.00"/>
+<polygon data-piece="Slab" points="20.00,26.00 60.00,26.00 60.00,20.00 20.00,20.00"/>
 </g>
 <g data-part="boom">
-<line data-piece="BoomLine" x1="60.00" y1="32.00" x2="1060.00" y2="32.00"/>
-<circle data-piece="BoomHead" cx="1060.00" cy="32.00" r="6.40"/>
-<circle data-piece="FootPin" cx="60.00" cy="32.00" r="3.60"/>
+<line data-piece="Chord" x1="320.00" y1="36.00" x2="1320.00" y2="36.00"/>
+<line data-piece="Chord" x1="320.00" y1="64.00" x2="1320.00" y2="64.00"/>
+<polyline data-piece="Lacing" points="320.00,36.00 348.00,64.00 376.00,36.00 404.00,64.00 432.00,36.00 460.00,64.00 488.00,36.00 516.00,64.00 544.00,36.00 572.00,64.00 600.00,36.00 628.00,64.00 656.00,36.00 684.00,64.00 712.00,36.00 740.00,64.00 768.00,36.00 796.00,64.00 824.00,36.00 852.00,64.00 880.00,36.00 908.00,64.00 936.00,36.00 964.00,64.00 992.00,36.00 1020.00,64.00 1048.00,36.00 1076.00,64.00 1104.00,36.00 1132.00,64.00 1160.00,36.00 1188.00,64.00 1216.00,36.00 1244.00,64.00 1272.00,36.00 1300.00,64.00"/>
+<line data-piece="Lacing" x1="320.00" y1="36.00" x2="320.00" y2="64.00"/>
+<line data-piece="Lacing" x1="1320.00" y1="36.00" x2="1320.00" y2="64.00"/>
+<polygon data-piece="Trolley" points="708.00,80.00 732.00,80.00 732.00,64.00 708.00,64.00"/>
 </g>
 <g data-part="hook">
-<line data-piece="HoistLine" x1="1058.20" y1="36.00" x2="1056.40" y2="162.00"/>
-<line data-piece="HoistLine" x1="1059.40" y1="36.00" x2="1058.80" y2="162.00"/>
-<line data-piece="HoistLine" x1="1060.60" y1="36.00" x2="1061.20" y2="162.00"/>
-<line data-piece="HoistLine" x1="1061.80" y1="36.00" x2="1063.60" y2="162.00"/>
-<polygon data-piece="HookBlock" points="1053.00,182.00 1067.00,182.00 1067.00,162.00 1053.00,162.00"/>
-<line data-piece="Hook" x1="1064.00" y1="182.00" x2="1064.00" y2="188.00"/>
-<path data-piece="Hook" d="M 1056.00,188.00 A 4.00 4.00 0 0 0 1064.00,188.00"/>
-<line data-piece="Hook" x1="1056.00" y1="188.00" x2="1056.00" y2="185.60"/>
+<line data-piece="HoistLine" x1="718.20" y1="68.00" x2="716.40" y2="194.00"/>
+<line data-piece="HoistLine" x1="719.40" y1="68.00" x2="718.80" y2="194.00"/>
+<line data-piece="HoistLine" x1="720.60" y1="68.00" x2="721.20" y2="194.00"/>
+<line data-piece="HoistLine" x1="721.80" y1="68.00" x2="723.60" y2="194.00"/>
+<polygon data-piece="HookBlock" points="713.00,214.00 727.00,214.00 727.00,194.00 713.00,194.00"/>
+<line data-piece="Hook" x1="724.00" y1="214.00" x2="724.00" y2="220.00"/>
+<path data-piece="Hook" d="M 716.00,220.00 A 4.00 4.00 0 0 0 724.00,220.00"/>
+<line data-piece="Hook" x1="716.00" y1="220.00" x2="716.00" y2="217.60"/>
 </g>
 </svg>

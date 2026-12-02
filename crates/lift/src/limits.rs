@@ -242,11 +242,13 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::Tower => Limits {
-            chassis_width: Range::new(1.5, 12.0, 4.0),
+            // Potain MDT 178 class (research note): cross frame 5.0 m (estimated); the trolley
+            // from the mast face to short of the jib tip (`clamped` holds it on the jib).
+            chassis_width: Range::new(2.0, 12.0, crate::recipe::defaults::TOWER_FRAME_W),
             mast_height: Range::new(5.0, 250.0, 40.0),
             boom_length: Range::new(10.0, 100.0, 50.0),
             boom_angle: Range::fixed(0.0),
-            trolley: Range::new(1.0, 100.0, 20.0),
+            trolley: Range::new(crate::recipe::defaults::TOWER_MAST_W / 2.0 + crate::recipe::defaults::TROLLEY_CLEAR, 100.0, 20.0),
             slabs: Steps::new(0, 16, 4),
             counter_jib: Range::new(5.0, 40.0, 15.0),
             hook_drop: Range::new(0.0, f64::MAX, 8.0),

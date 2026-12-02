@@ -437,6 +437,50 @@ pub const PNC_POST_HALF: f64 = 0.3;
 /// Retracted boom (5.65, published: AT-15).
 pub const PNC_BOOM_BASE: f64 = 5.65;
 
+// ── tower crane, flat-top: Potain MDT 178 class ──
+//
+// From `research-proportions.md` (pages read on 2026-12-02, nothing downloaded): "published"
+// figures were printed on a manufacturer page or its product-guide excerpt (manitowoc.com,
+// rmscranes.com); the rest are ours. Proportions only.
+
+/// Mast section width (1.6 m K400 section, published: Potain MDT 178; the 2.0 m K600 section is
+/// the heavier option).
+pub const TOWER_MAST_W: f64 = 1.6;
+/// Jib depth, chord to chord (estimated), and its width in plan (estimated).
+pub const TOWER_JIB_DEPTH: f64 = 1.4;
+/// Cross frame: beam height, foot size and foot thickness (estimated; the frame's width, 5.0 m by
+/// default, is the research note's estimate of about 3.1 mast widths).
+pub const TOWER_FRAME_H: f64 = 0.6;
+pub const TOWER_FOOT: f64 = 0.9;
+pub const TOWER_FOOT_T: f64 = 0.2;
+pub const TOWER_FRAME_W: f64 = 5.0;
+/// Slewing unit at the mast top: height and half length (and half width in plan); the operator
+/// cab beside it (estimated).
+pub const TOWER_SLEW_H: f64 = 2.0;
+pub const TOWER_SLEW_HALF: f64 = 1.0;
+pub const TOWER_CAB_L: f64 = 1.6;
+pub const TOWER_CAB_H: f64 = 2.2;
+pub const TOWER_CAB_W: f64 = 1.2;
+/// Counter-jib depth and half width (estimated). Its default reach is 0.3 of the 50 m default jib
+/// (15 m): the one counter-jib figure found, 17.6 m on a 60 m MDT 178 jib, is a third-party
+/// listing, unconfirmed (ratio 0.29).
+pub const TOWER_CJ_DEPTH: f64 = 1.0;
+pub const TOWER_CJ_HALF_W: f64 = 1.0;
+/// Ballast blocks on the counter-jib's end: the stack's length along it, its width across, the
+/// height of one stack and the slabs in it (estimated: the research note's 3.0 x 1.0 x 0.3 m
+/// blocks, six to a stack).
+pub const TOWER_BALLAST_L: f64 = 2.0;
+pub const TOWER_BALLAST_W: f64 = 3.0;
+pub const TOWER_BALLAST_H: f64 = 1.8;
+pub const TOWER_BALLAST_PER_STACK: u32 = 6;
+/// The trolley: length, width and height (estimated: 1.2 x 1.0 x 0.8 m), how close it comes to
+/// the mast face and to the jib tip (Craneye).
+pub const TROLLEY_L: f64 = 1.2;
+pub const TROLLEY_W: f64 = 1.0;
+pub const TROLLEY_H: f64 = 0.8;
+pub const TROLLEY_CLEAR: f64 = 1.7;
+pub const TROLLEY_TIP_CLEAR: f64 = 1.5;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -471,7 +515,15 @@ pub const PROVENANCE: &[(&str, Source)] = &[
         ),
     ),
     ("truck_mounted", Source::Brochure { document: TRUCK_DOC, page: "2 (Maße · Dimensions)" }),
-    ("tower", Source::Provisional(PLACEHOLDER)),
+    (
+        "tower",
+        Source::Provisional(
+            "Potain MDT 178 class flat-top from published web figures (manitowoc.com, rmscranes.com product-guide excerpt): \
+             mast section 1.6 m (2.0 m option), jib 25 to 60 m, freestanding height up to 53.6 m - published; counter-jib 15 m \
+             (a third-party 17.6 m on a 60 m jib, unconfirmed), cross frame 5.0 m, slewing unit, cab, jib depth, trolley and \
+             ballast blocks - estimated. No brochure page read; replace when a tower crane brochure arrives",
+        ),
+    ),
     ("mobile_tower", Source::Provisional(PLACEHOLDER)),
     (
         "mini_spider",

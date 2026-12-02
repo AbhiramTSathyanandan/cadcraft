@@ -21,6 +21,8 @@ pub enum GripId {
     BoomLength,
     JibOffset,
     HookDrop,
+    /// The trolley on a tower or mobile tower jib (serde "trolley").
+    Trolley,
 }
 
 /// How a grip is drawn, so its kind does not rest on colour alone.
@@ -88,12 +90,14 @@ pub fn grips(p: &LiftParams) -> Vec<LiftGrip> {
             if c.jib.is_some() {
                 out.push(grip(GripId::JibOffset, a.jib_tip, GripShape::Round));
             }
+            out.push(grip(GripId::Trolley, a.hang, GripShape::Arrow { dir: (a.boom_tip - a.boom_pivot).normalized() }));
             out.push(grip(GripId::HookDrop, a.hook, GripShape::Arrow { dir: Vec2::new(0.0, -1.0) }));
             out
         }
         View::Plan => vec![
             grip(GripId::Slew, Vec2::from_angle(c.slew_deg.to_radians()) * -a.tail_swing_m, GripShape::Turn),
             grip(GripId::BoomLength, a.boom_tip, GripShape::Square),
+            grip(GripId::Trolley, a.hang, GripShape::Arrow { dir: Vec2::from_angle(c.slew_deg.to_radians()) }),
         ],
     };
     // Only what can move has a grip: no boom-angle grip on a fixed boom, no slew grip on a type
@@ -108,6 +112,7 @@ fn offers(c: &CraneParams, id: GripId) -> bool {
     match id {
         GripId::BoomAngle => l.boom_angle.min < l.boom_angle.max,
         GripId::Slew => l.slews,
+        GripId::Trolley => has_trolley(c),
         _ => true,
     }
 }
@@ -123,6 +128,39 @@ pub fn missing_grip_reason(p: &LiftParams, id: GripId) -> Option<String> {
         GripId::Slew => format!("a {} crane does not slew", type_word(c.crane_type)),
         _ => format!("a {} crane has no {} grip", type_word(c.crane_type), grip_word(id)),
     })
+}
+
+/// Whether `c`'s hook hangs from a trolley on its jib (tower and mobile tower).
+fn has_trolley(c: &CraneParams) -> bool {
+    let t = limits(c.crane_type).trolley;
+    t.min < t.max
+}
+
+/// Whether `c`'s boom angle cannot change.
+fn fixed_angle(c: &CraneParams) -> bool {
+    let a = limits(c.crane_type).boom_angle;
+    a.min >= a.max
+}
+
+/// The trolley position that puts the hook of `c` at horizontal radius `r` (unclamped): the
+/// inverse of the hang point on the jib's bottom chord, with the jib at its angle.
+fn trolley_for_radius(c: &CraneParams, r: f64) -> f64 {
+    let pose = Pose::of(c);
+    let (dir, half) = (pose.dir, pose.frame.boom_depth / 2.0);
+    (r - pose.frame.pivot.x - half * dir.y) / dir.x
+}
+
+/// The hook radius of `c` with its trolley at `t`.
+fn radius_at_trolley(c: &CraneParams, t: f64) -> f64 {
+    let mut c = c.clone();
+    c.boom.trolley_m = t;
+    Pose::of(&c).hook.x.abs()
+}
+
+/// The jib length that puts the tip of `c` at horizontal distance `r` from the slew centre.
+fn length_for_tip_radius(c: &CraneParams, r: f64) -> f64 {
+    let pose = Pose::of(c);
+    (r - pose.frame.pivot.x) / pose.dir.x
 }
 
 /// How a crane type is named in a message.
@@ -150,6 +188,7 @@ fn grip_word(id: GripId) -> &'static str {
         GripId::BoomLength => "boom tip",
         GripId::JibOffset => "jib offset",
         GripId::HookDrop => "hook drop",
+        GripId::Trolley => "trolley",
     }
 }
 
@@ -195,6 +234,12 @@ fn drag_elevation(c: &mut CraneParams, id: GripId, to: Vec2, mods: DragMods) {
     let pose = Pose::of(c);
     match id {
         GripId::Slew => {}
+        // A jib that does not luff: the tip sets the length along it, wherever the cursor is
+        // above or below.
+        GripId::BoomLength if fixed_angle(c) => {
+            let len = (to - pose.frame.pivot).dot(pose.dir);
+            c.boom.length_m = if len.is_finite() { len } else { f64::MAX };
+        }
         GripId::BoomAngle | GripId::BoomLength => {
             let d = to - pose.frame.pivot;
             if let Some(angle) = direction_deg(d) {
@@ -212,10 +257,15 @@ fn drag_elevation(c: &mut CraneParams, id: GripId, to: Vec2, mods: DragMods) {
             }
         }
         GripId::HookDrop => {
-            let drop = pose.jib_tip.y - to.y;
+            let drop = pose.hang.y - to.y;
             if drop.is_finite() {
                 c.hook_drop_m = drop;
             }
+        }
+        // Along the jib from the mast: the cursor's projection onto the jib.
+        GripId::Trolley => {
+            let t = (to - pose.frame.pivot).dot(pose.dir);
+            c.boom.trolley_m = if t.is_finite() { t } else { f64::MAX };
         }
     }
 }
@@ -224,6 +274,15 @@ fn drag_plan(c: &mut CraneParams, id: GripId, to: Vec2) {
     let Some(bearing) = direction_deg(to) else { return };
     match id {
         GripId::Slew => c.slew_deg = bearing + 180.0,
+        GripId::Trolley => {
+            c.slew_deg = bearing;
+            c.boom.trolley_m = trolley_for_radius(c, to.x.hypot(to.y));
+        }
+        // A trolley crane's jib tip sets the jib's reach; its hook follows the trolley.
+        GripId::BoomLength if has_trolley(c) => {
+            c.slew_deg = bearing;
+            c.boom.length_m = length_for_tip_radius(c, to.x.hypot(to.y));
+        }
         GripId::BoomLength => {
             // The bearing follows the cursor, unless the boom cannot slew: then only the radius
             // (the cursor's distance from the slew centre, or the joint) changes.
@@ -260,6 +319,7 @@ pub fn set_value(p: &LiftParams, id: GripId, value: f64) -> Result<LiftParams, S
         GripId::BoomAngle => c.boom.angle_deg = value,
         GripId::BoomLength => match view {
             View::Elevation => c.boom.length_m = value,
+            View::Plan if has_trolley(c) => c.boom.length_m = length_for_tip_radius(c, value),
             View::Plan => c.boom.angle_deg = angle_for_radius(c, value).map_err(|r| r.message(value, c.boom.length_m))?,
         },
         GripId::JibOffset => match c.jib.as_mut() {
@@ -267,6 +327,30 @@ pub fn set_value(p: &LiftParams, id: GripId, value: f64) -> Result<LiftParams, S
             None => return Err("This crane has no jib.".to_string()),
         },
         GripId::HookDrop => c.hook_drop_m = value,
+        GripId::Trolley => c.boom.trolley_m = value,
+    }
+    Ok(p.clamped())
+}
+
+/// The parameters with the hook at horizontal radius `r`: moves the trolley on a trolley crane
+/// (tower, mobile tower), keeping its jib as it is; solves the boom angle on the others. Refused
+/// with the reachable range when `r` is out of it.
+pub fn set_radius(p: &LiftParams, r: f64) -> Result<LiftParams, Reach> {
+    let mut p = p.clone().clamped();
+    if let LiftKind::Crane(c) = &mut p.kind {
+        if has_trolley(c) {
+            let range = limits(c.crane_type).trolley;
+            let lo = range.min;
+            let hi = range.fix_within(f64::MAX, c.boom.length_m - crate::recipe::defaults::TROLLEY_TIP_CLEAR);
+            let t = trolley_for_radius(c, r);
+            let (r_lo, r_hi) = (radius_at_trolley(c, lo), radius_at_trolley(c, hi));
+            if !(t.is_finite() && r.is_finite() && t >= lo - REACH_TOL_M && t <= hi + REACH_TOL_M) {
+                return Err(Reach { min_m: r_lo.min(r_hi), max_m: r_lo.max(r_hi), fixed_angle: false });
+            }
+            c.boom.trolley_m = t.clamp(lo, hi);
+        } else {
+            c.boom.angle_deg = angle_for_radius(c, r)?;
+        }
     }
     Ok(p.clamped())
 }
@@ -641,6 +725,11 @@ mod tests {
                             None => panic!("{why}: no {id:?} grip"),
                         };
                         on(GripId::BoomLength, a.boom_tip);
+                        if has_trolley(crane(&p)) {
+                            on(GripId::Trolley, a.hang);
+                        } else {
+                            assert!(at(GripId::Trolley).is_none(), "{why}: a trolley grip without a trolley");
+                        }
                         let Some(slew_at) = at(GripId::Slew) else {
                             // Only a type that does not slew goes without (pick-and-carry); its
                             // other grips are still where they belong.
@@ -844,5 +933,61 @@ mod tests {
                 assert!(set_value(&p, GripId::BoomAngle, 30.0).is_err());
             }
         }
+    }
+
+    // ---------- Task 4.3: the trolley ----------
+
+    #[test]
+    fn tower_trolley_grip_moves_the_hook() {
+        for v in [View::Elevation, View::Plan] {
+            let p = with(CraneType::Tower, v, |_| {});
+            let g = grip(&p, GripId::Trolley).unwrap_or_else(|| panic!("{v:?}: no trolley grip"));
+            assert!(g.at.dist(anchors(&p).hang) < MM || v == View::Plan, "{v:?}: the grip is at the trolley");
+            let to = if v == View::Elevation { Vec2::new(31.5, g.at.y + 2.0) } else { Vec2::new(0.0, 31.5) };
+            let q = drag(&p, GripId::Trolley, to, DragMods::default());
+            let a = anchors(&q);
+            assert!((a.radius_m - 31.5).abs() < MM, "{v:?}: the hook is at 31.5 m, not {}", a.radius_m);
+            if v == View::Elevation {
+                assert!((a.hook.x - 31.5).abs() < MM, "the hook is under the cursor");
+            } else {
+                assert!((crane(&q).slew_deg - 90.0).abs() < 1e-6, "plan: the slew follows the cursor");
+            }
+            // Beyond the tip and inside the mast: clamped onto the jib.
+            let far = drag(&p, GripId::Trolley, Vec2::new(1e4, 0.0), DragMods::default());
+            assert!(crane(&far).boom.trolley_m < crane(&far).boom.length_m, "{v:?}: clamped short of the tip");
+            let near = drag(&p, GripId::Trolley, Vec2::new(0.1, 0.0), DragMods::default());
+            assert!(crane(&near).boom.trolley_m >= limits(CraneType::Tower).trolley.min, "{v:?}: clamped clear of the mast");
+        }
+        // A type without a trolley has no trolley grip.
+        assert!(grip(&with(CraneType::AllTerrain, View::Elevation, |_| {}), GripId::Trolley).is_none());
+    }
+
+    #[test]
+    fn tower_offers_no_boom_angle_grip_and_its_tip_sets_the_jib_length() {
+        let p = with(CraneType::Tower, View::Elevation, |_| {});
+        assert!(grip(&p, GripId::BoomAngle).is_none(), "a flat-top jib does not luff");
+        let tip = grip(&p, GripId::BoomLength).map(|g| g.at).unwrap_or_default();
+        let q = drag(&p, GripId::BoomLength, Vec2::new(42.0, tip.y + 5.0), DragMods::default());
+        assert!((crane(&q).boom.length_m - 42.0).abs() < MM, "the jib length is the horizontal distance: {}", crane(&q).boom.length_m);
+        assert_eq!(crane(&q).boom.angle_deg, 0.0);
+        let plan = with(CraneType::Tower, View::Plan, |_| {});
+        let q = drag(&plan, GripId::BoomLength, Vec2::new(-42.0, 0.0), DragMods::default());
+        assert!((crane(&q).boom.length_m - 42.0).abs() < MM && (crane(&q).slew_deg - 180.0).abs() < 1e-6, "plan: bearing and length");
+    }
+
+    #[test]
+    fn set_radius_moves_the_trolley_on_a_tower_and_solves_the_angle_elsewhere() {
+        let tower = with(CraneType::Tower, View::Elevation, |_| {});
+        let q = set_radius(&tower, 27.0).unwrap_or_else(|r| panic!("{r:?}"));
+        assert!((crane(&q).boom.trolley_m - 27.0).abs() < MM && (anchors(&q).radius_m - 27.0).abs() < MM);
+        assert_eq!(crane(&q).boom.angle_deg, crane(&tower).boom.angle_deg, "the jib does not luff");
+        let r = set_radius(&tower, 1e4).unwrap_err();
+        assert!(!r.fixed_angle && r.max_m < crane(&tower).boom.length_m && r.min_m > 0.0, "{r:?}");
+        let at = with(CraneType::AllTerrain, View::Elevation, |_| {});
+        let q = set_radius(&at, 20.0).unwrap_or_else(|r| panic!("{r:?}"));
+        assert!((anchors(&q).radius_m - 20.0).abs() < MM);
+        assert_eq!(crane(&q).boom.trolley_m, crane(&at).boom.trolley_m);
+        // angle_for_radius still refuses a fixed jib with the fixed-angle reach.
+        assert!(angle_for_radius(crane(&tower), 27.0).is_err_and(|r| r.fixed_angle));
     }
 }

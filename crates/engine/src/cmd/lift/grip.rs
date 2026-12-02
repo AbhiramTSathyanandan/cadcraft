@@ -23,8 +23,8 @@ const MAX_PREVIEW: usize = 5000;
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(GRIP, "Move Lift Grip", run_grip).params(
-            "{handle, grip: slew|boomAngle|boomLength|jibOffset|hookDrop, to?: [x, y] (drawing units, world), value?: number (metres, or \
-             degrees for the angles; in plan the boom tip's value is the radius), angleOnly?: bool (the boom tip keeps the boom length)} → \
+            "{handle, grip: slew|boomAngle|boomLength|jibOffset|hookDrop|trolley, to?: [x, y] (drawing units, world), value?: number \
+             (metres, or degrees for the angles; in plan the boom tip's value is the radius; the trolley's is its distance from the mast), angleOnly?: bool (the boom tip keeps the boom length)} → \
              {handle, params}. Exactly one of `to` and `value`",
         ),
         CommandSpec::new(GRIPS, "List Lift Grips", run_grips)
@@ -116,7 +116,7 @@ fn run_grip(s: &mut Session, p: &Value) -> Result<Value> {
     let grip: GripId = p
         .get("grip")
         .and_then(|g| serde_json::from_value(g.clone()).ok())
-        .ok_or_else(|| bad(GRIP, "`grip` must be one of slew, boomAngle, boomLength, jibOffset, hookDrop"))?;
+        .ok_or_else(|| bad(GRIP, "`grip` must be one of slew, boomAngle, boomLength, jibOffset, hookDrop, trolley"))?;
     let angle_only = match p.get("angleOnly") {
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad(GRIP, "`angleOnly` must be true or false"))?,
@@ -180,6 +180,7 @@ impl Interactive for LiftGripEdit {
             GripId::BoomLength => "Specify boom tip point or [Angle only]",
             GripId::JibOffset => "Specify jib direction or offset angle",
             GripId::HookDrop => "Specify hook point or drop",
+            GripId::Trolley => "Specify trolley position or distance from the mast",
         };
         let p = Prompt::new(msg, Accept::POINT_OR_NUMBER).base(self.from);
         if self.grip == GripId::BoomLength { p.kw(&["Angle"]) } else { p }
@@ -260,6 +261,7 @@ impl Interactive for LiftGripEdit {
             }
             GripId::JibOffset => format!("Jib offset {:.1}°", k.jib.map_or(0.0, |j| j.offset_deg)),
             GripId::HookDrop => format!("Hook drop {:.1} m", k.hook_drop_m),
+            GripId::Trolley => format!("Trolley {:.1} m, radius {:.1} m", k.boom.trolley_m, anchors(&next).radius_m),
         })
     }
 }

@@ -23,6 +23,7 @@ mod objects;
 pub(crate) mod outriggers;
 mod pick_and_carry;
 mod rough_terrain;
+mod tower;
 mod truck_mounted;
 
 use cadcraft_geom::Vec2;
@@ -110,6 +111,7 @@ pub(crate) enum Kind {
     RoughTerrain,
     MiniSpider,
     PickAndCarry,
+    Tower,
     /// The placeholder outline (`generic.rs`), until the type gets its own recipe.
     Generic,
 }
@@ -119,6 +121,8 @@ pub(crate) enum Boom {
     Telescopic,
     Lattice,
     Line,
+    /// A tower jib: constant-depth lattice, carrying a trolley.
+    Jib,
 }
 
 /// The recipe of `t`. The six types without their own recipe yet are `Generic`; each type task
@@ -133,7 +137,8 @@ pub(crate) fn kind(t: CraneType) -> Kind {
         CraneType::RoughTerrain => Kind::RoughTerrain,
         CraneType::MiniSpider => Kind::MiniSpider,
         CraneType::PickAndCarry => Kind::PickAndCarry,
-        CraneType::Tower | CraneType::MobileTower => Kind::Generic,
+        CraneType::Tower => Kind::Tower,
+        CraneType::MobileTower => Kind::Generic,
     }
 }
 
@@ -142,6 +147,7 @@ fn boom_of(k: Kind) -> Boom {
     match k {
         Kind::Carrier(b) | Kind::Crawler(b) => b,
         Kind::TruckMounted | Kind::RoughTerrain | Kind::MiniSpider | Kind::PickAndCarry => Boom::Telescopic,
+        Kind::Tower => Boom::Jib,
         Kind::Generic => Boom::Line,
     }
 }
@@ -159,11 +165,12 @@ pub(crate) fn outrigger_style(c: &CraneParams) -> Option<outriggers::Style> {
     }
 }
 
-/// Where the hoist line leaves the crane. The tower types add `Trolley` (a point on the boom or
-/// jib) with their recipes.
+/// Where the hoist line leaves the crane.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hang {
     JibTip,
+    /// A trolley on the jib's bottom chord, `boom.trolley_m` along it from the mast (towers).
+    Trolley,
 }
 
 /// Height above ground of the hang point of `c` as it is: how far the hook can be lowered.
@@ -216,6 +223,7 @@ impl Pose {
             Kind::RoughTerrain => rough_terrain::frame(c),
             Kind::MiniSpider => mini_spider::frame(c),
             Kind::PickAndCarry => pick_and_carry::frame(c),
+            Kind::Tower => tower::frame(c),
             Kind::Generic => generic::frame(c),
         };
         let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
@@ -226,6 +234,8 @@ impl Pose {
         };
         let hang = match frame.hang {
             Hang::JibTip => jib_tip,
+            // On the bottom chord: half the jib's depth below its centreline.
+            Hang::Trolley => frame.pivot + dir * c.boom.trolley_m - dir.perp() * (frame.boom_depth / 2.0),
         };
         let hook = Vec2::new(hang.x, (hang.y - c.hook_drop_m).max(0.0));
         Pose { frame, dir, tip, jib_tip, hang, hook }
@@ -287,6 +297,10 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     pick_and_carry::chassis_elevation(c, &mut base);
                     pick_and_carry::upper_elevation(c, &mut up);
                 }
+                Kind::Tower => {
+                    tower::chassis_elevation(c, &mut base);
+                    tower::upper_elevation(c, &mut up);
+                }
                 Kind::Generic => {
                     generic::chassis_elevation(c, &mut base);
                     generic::upper_elevation(&pose.frame, &mut up);
@@ -294,6 +308,9 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             }
             let m = Member { foot: pose.frame.pivot, axis: pose.dir, length: c.boom.length_m, depth: pose.frame.boom_depth };
             boom_elevation(c, boom, &pose, &m, &mut up);
+            if pose.frame.hang == Hang::Trolley {
+                tower::trolley_elevation(pose.hang, &mut up);
+            }
             hook::elevation(pose.hang, pose.hook, &mut up);
             let mirror = faces_rear(c.slew_deg);
             base.prims.extend(up.prims.into_iter().map(|p| if mirror { p.mirrored_x() } else { p }));
@@ -324,6 +341,10 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     pick_and_carry::chassis_plan(c, &mut base);
                     pick_and_carry::upper_plan(c, &mut up);
                 }
+                Kind::Tower => {
+                    tower::chassis_plan(c, &mut base);
+                    tower::upper_plan(c, &mut up);
+                }
                 Kind::Generic => {
                     generic::chassis_plan(c, &mut base);
                     generic::upper_plan(&mut up);
@@ -336,6 +357,9 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                 depth: pose.frame.boom_depth * defaults::PLAN_BOOM_W,
             };
             boom_plan(c, boom, &pose, &m, &mut up);
+            if pose.frame.hang == Hang::Trolley {
+                tower::trolley_plan(pose.hang.x, &mut up);
+            }
             hook::plan(Vec2::new(pose.hook.x, 0.0), &mut up);
             let a = c.slew_deg.to_radians();
             base.prims.extend(up.prims.into_iter().map(|p| p.rotated(a)));
@@ -346,6 +370,8 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
 
 fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {
     match boom {
+        // A tower jib has no head sheave or foot pin: it runs out from the slewing unit.
+        Boom::Jib => return tower::jib(m, s),
         Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, pose.frame.boom_base, s),
         Boom::Lattice => {
             boom_lattice::aframe(&pose.frame.aframe, s);
@@ -361,6 +387,7 @@ fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut 
 
 fn boom_plan(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {
     match boom {
+        Boom::Jib => tower::jib(m, s),
         Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, pose.frame.boom_base, s),
         Boom::Lattice => {
             boom_lattice::aframe_plan(&pose.frame.aframe, s);

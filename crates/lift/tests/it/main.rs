@@ -12,10 +12,11 @@ use cadcraft_lift::{CraneType, LiftParams, View, build};
 use poses::{default_pose, second_pose, third_pose};
 
 /// Types with a third, type-specific pose snapshot (`_pose3`); each type task adds its type.
-const WITH_THIRD: [CraneType; 4] = [CraneType::TruckMounted, CraneType::RoughTerrain, CraneType::MiniSpider, CraneType::PickAndCarry];
+const WITH_THIRD: [CraneType; 5] =
+    [CraneType::TruckMounted, CraneType::RoughTerrain, CraneType::MiniSpider, CraneType::PickAndCarry, CraneType::Tower];
 
 /// Types with the second pose snapshot (`_pose2`): the ported four and each new type.
-const WITH_SECOND: [CraneType; 8] = [
+const WITH_SECOND: [CraneType; 9] = [
     CraneType::AllTerrain,
     CraneType::WheeledLattice,
     CraneType::CrawlerLattice,
@@ -24,6 +25,7 @@ const WITH_SECOND: [CraneType; 8] = [
     CraneType::RoughTerrain,
     CraneType::MiniSpider,
     CraneType::PickAndCarry,
+    CraneType::Tower,
 ];
 
 fn type_name(t: CraneType) -> String {

@@ -97,6 +97,7 @@ fn describe(app: &CadApp, h: Handle, id: GripId) -> Option<String> {
         ),
         GripId::JibOffset => crate::tf!("Jib offset: {deg}°", deg = format!("{:.1}", c.jib.map_or(0.0, |j| j.offset_deg))),
         GripId::HookDrop => crate::tf!("Hook drop: {len} m", len = format!("{:.1}", c.hook_drop_m)),
+        GripId::Trolley => crate::tf!("Trolley: {len} m", len = format!("{:.1}", c.boom.trolley_m)),
     };
     Some(format!("{text}\n{}", crate::tl!("Exact values: the Lift section of Properties")))
 }

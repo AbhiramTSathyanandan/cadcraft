@@ -501,3 +501,16 @@ fn size_rows_follow_the_type() {
     assert!(h.query_by_role_and_label(Role::TextInput, "Axles").is_none());
     assert!(h.query_by_label("Outriggers").is_none(), "a crawler has no outriggers");
 }
+
+// ---------- Task 4.3: the tower's trolley grip ----------
+
+#[test]
+fn tower_shows_a_trolley_grip_and_no_boom_angle_grip() {
+    use cadcraft_engine::doc::lift::GripId;
+    use cadcraft_ui_egui::lift_ui::grips::of_selection;
+    let mut h = harness();
+    place_selected(&mut h, json!({"type": "tower", "view": "elevation", "at": CRANE_AT}));
+    let ids: Vec<GripId> = of_selection(h.state_mut()).iter().map(|g| g.1).collect();
+    assert!(ids.contains(&GripId::Trolley), "a tower shows its trolley grip: {ids:?}");
+    assert!(!ids.contains(&GripId::BoomAngle), "a flat-top jib does not luff: {ids:?}");
+}

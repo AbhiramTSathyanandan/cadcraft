@@ -64,6 +64,14 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
                 c.boom.angle_deg = 0.0;
             }
         }
+        // The trolley near the tip, the counter-jib at full reach with all its ballast, slewed
+        // round so the counter-jib faces forward.
+        CraneType::Tower => {
+            c.boom.trolley_m = c.boom.length_m - 3.0;
+            c.counterweight.counter_jib_m = l.counter_jib.max;
+            c.counterweight.slabs = l.slabs.max;
+            c.slew_deg = if v == View::Plan { 135.0 } else { 180.0 };
+        }
         _ => return second_pose(t, v),
     }
     p

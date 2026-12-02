@@ -219,6 +219,8 @@ fn hostile_grip_params_never_panic() {
     let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
     let line = s.execute("line", &json!({"points": [[0, 0], [1, 1]]})).unwrap()["handles"][0].clone();
     let hx = h.hex();
+    let tower = place(&mut s, json!({"type": "tower", "view": "plan", "at": [0, 0]}));
+    let tx = tower.hex();
     for p in [
         json!({"handle": hx, "grip": "boomLength", "to": [f64::NAN, 0]}),
         json!({"handle": hx, "grip": "boomLength", "to": ["x", null]}),
@@ -227,6 +229,11 @@ fn hostile_grip_params_never_panic() {
         json!({"handle": hx, "grip": "slew", "value": "1e400"}),
         json!({"handle": hx, "grip": "slew", "value": f64::MAX}),
         json!({"handle": hx, "grip": "hookDrop", "value": -1e308}),
+        json!({"handle": tx, "grip": "trolley", "to": ["NaN", 0]}),
+        json!({"handle": tx, "grip": "trolley", "to": [f64::NAN, 0]}),
+        json!({"handle": tx, "grip": "trolley", "value": "1e400"}),
+        json!({"handle": tx, "grip": "trolley", "value": f64::MAX}),
+        json!({"handle": tx, "grip": "trolley", "to": [1e308, -1e308]}),
         json!({"handle": hx, "grip": "boomAngle", "to": [0, 0], "angleOnly": "yes"}),
         json!({"grip": "slew", "value": 1}),
         json!({"handle": line, "grip": "slew", "value": 1}),
@@ -241,6 +248,8 @@ fn hostile_grip_params_never_panic() {
     }
     let c = crane(&s, h);
     assert!(c.boom.length_m.is_finite() && c.boom.angle_deg.is_finite() && c.hook_drop_m.is_finite() && c.slew_deg.is_finite());
+    let tw = s.doc().unwrap().lift_of(tower).cloned().unwrap();
+    assert_eq!(tw.clone().clamped(), tw, "the tower holds values out of range");
     // Hostile answers to an interactive edit.
     s.start_lift_grip(h, GripId::BoomLength).unwrap();
     let _ = s.preview(Vec2::new(f64::NAN, f64::INFINITY));
@@ -310,17 +319,46 @@ fn radius_below_the_minimum_is_refused() {
 }
 
 #[test]
-fn fixed_angle_type_refuses_a_radius() {
+fn lift_radius_on_a_tower_moves_the_trolley() {
     let mut s = Session::new();
     let h = place(&mut s, json!({"type": "tower", "view": "elevation", "at": [0, 0]}));
     let p0 = crane(&s, h);
-    let e = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": 20})).unwrap_err().to_string();
-    assert!(e.contains("fixed") && e.contains("trolley"), "{e}");
-    assert_eq!(crane(&s, h), p0);
+    let r = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": 27})).unwrap();
+    let c = crane(&s, h);
+    assert!((c.boom.trolley_m - 27.0).abs() < 1e-6, "{r}");
+    assert_eq!(c.boom.angle_deg, p0.boom.angle_deg, "the jib does not luff");
+    assert!((radius(&mut s, h) - 27.0).abs() < 1e-6);
+    assert!((r["radiusM"].as_f64().unwrap_or(0.0) - 27.0).abs() < 1e-6, "{r}");
+    // Out along the jib beyond its tip: refused with the trolley's reach, nothing changed.
+    let e = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": 500})).unwrap_err().to_string();
+    assert!(e.contains("out of reach"), "{e}");
+    assert!((crane(&s, h).boom.trolley_m - 27.0).abs() < 1e-6);
     // Not a crane at all.
     let load = place(&mut s, json!({"type": "load", "view": "elevation", "at": [0, 0]}));
     let e = s.execute("lift.radius", &json!({"handle": load.hex(), "radiusM": 20})).unwrap_err().to_string();
     assert!(e.contains("not a crane"), "{e}");
+}
+
+#[test]
+fn lift_grip_trolley_is_one_undo_step() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "tower", "view": "elevation", "at": [0, 0]}));
+    let (p0, d0) = (crane(&s, h), depth(&s));
+    let r = s.execute("lift.grip", &json!({"handle": h.hex(), "grip": "trolley", "value": 33})).unwrap();
+    assert_eq!(r["params"]["boom"]["trolleyM"], json!(33.0), "{r}");
+    assert_eq!(depth(&s), d0 + 1);
+    // The interactive edit: a click where the trolley should go.
+    s.start_lift_grip(h, GripId::Trolley).unwrap();
+    let to = along_boom(&mut s, h, 0.5);
+    s.input(Input::Point(to)).unwrap();
+    assert_eq!(depth(&s), d0 + 2);
+    assert!((crane(&s, h).boom.trolley_m - 33.0).abs() > 0.1, "the click moved the trolley");
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(crane(&s, h), p0);
+    // A type without a trolley refuses the grip.
+    let at = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    assert!(s.execute("lift.grip", &json!({"handle": at.hex(), "grip": "trolley", "value": 5})).is_err());
 }
 
 #[test]
