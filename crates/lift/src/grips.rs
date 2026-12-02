@@ -1,0 +1,619 @@
+//! Lift object grips: where a crane's handles sit, what dragging one to a point does to the
+//! parameters, and the boom angle that gives an asked radius.
+//!
+//! Everything here is arithmetic on [`LiftParams`]: metres and degrees in the lift object's own
+//! frame, the one [`anchors`] reports in. Every result is clamped, and no input can make it
+//! fail: a cursor at a non-finite position changes nothing.
+
+use cadcraft_geom::Vec2;
+use serde::{Deserialize, Serialize};
+
+use crate::limits::limits;
+use crate::params::{CraneParams, LiftKind, LiftParams, View};
+use crate::recipe::{Pose, anchors, faces_rear};
+
+/// Which handle of a crane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GripId {
+    Slew,
+    BoomAngle,
+    BoomLength,
+    JibOffset,
+    HookDrop,
+}
+
+/// How a grip is drawn, so its kind does not rest on colour alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GripShape {
+    Round,
+    Square,
+    Arrow { dir: Vec2 },
+    Turn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiftGrip {
+    pub id: GripId,
+    pub at: Vec2,
+    pub shape: GripShape,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DragMods {
+    /// The boom tip changes the boom angle only, keeping its length.
+    pub angle_only: bool,
+}
+
+/// The radii a crane can reach by changing its boom angle alone, returned when an asked radius
+/// is refused.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reach {
+    pub min_m: f64,
+    pub max_m: f64,
+    /// The type's boom angle cannot change, so its radius cannot be set this way.
+    pub fixed_angle: bool,
+}
+
+impl Reach {
+    /// Why `asked_m` was refused, for a crane whose boom is `boom_m` long.
+    pub fn message(&self, asked_m: f64, boom_m: f64) -> String {
+        if self.fixed_angle {
+            return format!("This crane's boom angle is fixed, so its radius stays {:.2} m.", self.min_m);
+        }
+        format!("A radius of {asked_m:.2} m is out of reach: with a {boom_m:.2} m boom the radius can be {:.2} m to {:.2} m.", self.min_m, self.max_m)
+    }
+}
+
+/// A slack on the ends of the reach, so a radius computed from the reach itself is not refused
+/// for a rounding error.
+const REACH_TOL_M: f64 = 1e-9;
+/// A cursor this close to the point a direction is measured from gives no direction.
+const NO_DIRECTION_M: f64 = 1e-9;
+
+/// The grips of `p`, in the frame [`anchors`] uses. Only cranes have any.
+pub fn grips(p: &LiftParams) -> Vec<LiftGrip> {
+    let p = p.clone().clamped();
+    let LiftKind::Crane(c) = &p.kind else { return Vec::new() };
+    let a = anchors(&p);
+    let grip = |id, at, shape| LiftGrip { id, at, shape };
+    match p.view {
+        View::Elevation => {
+            let tail_x = if faces_rear(c.slew_deg) { a.tail_swing_m } else { -a.tail_swing_m };
+            let mut out = vec![
+                grip(GripId::Slew, Vec2::new(tail_x, a.boom_pivot.y), GripShape::Turn),
+                grip(GripId::BoomAngle, a.boom_pivot.mid(a.boom_tip), GripShape::Round),
+                grip(GripId::BoomLength, a.boom_tip, GripShape::Square),
+            ];
+            if c.jib.is_some() {
+                out.push(grip(GripId::JibOffset, a.jib_tip, GripShape::Round));
+            }
+            out.push(grip(GripId::HookDrop, a.hook, GripShape::Arrow { dir: Vec2::new(0.0, -1.0) }));
+            out
+        }
+        View::Plan => vec![
+            grip(GripId::Slew, Vec2::from_angle(c.slew_deg.to_radians()) * -a.tail_swing_m, GripShape::Turn),
+            grip(GripId::BoomLength, a.boom_tip, GripShape::Square),
+        ],
+    }
+}
+
+/// The parameters after grip `id` is dragged to `to`. Always clamped; a grip the object or the
+/// view does not have, and a cursor that is not a finite point, change nothing.
+pub fn drag(p: &LiftParams, id: GripId, to: Vec2, mods: DragMods) -> LiftParams {
+    let mut p = p.clone().clamped();
+    if !to.is_finite() {
+        return p;
+    }
+    let view = p.view;
+    if let LiftKind::Crane(c) = &mut p.kind {
+        match view {
+            View::Elevation => drag_elevation(c, id, to, mods),
+            View::Plan => drag_plan(c, id, to),
+        }
+    }
+    p.clamped()
+}
+
+/// The direction of `d` in degrees, in (−180, 180]; `None` when `d` is too short to have one.
+fn direction_deg(d: Vec2) -> Option<f64> {
+    let len = d.x.hypot(d.y);
+    (len > NO_DIRECTION_M).then(|| d.y.atan2(d.x).to_degrees())
+}
+
+/// `deg` folded into (−180, 180], so a clamp takes the nearer limit.
+fn fold_deg(deg: f64) -> f64 {
+    let r = deg.rem_euclid(360.0);
+    if r > 180.0 { r - 360.0 } else { r }
+}
+
+fn drag_elevation(c: &mut CraneParams, id: GripId, to: Vec2, mods: DragMods) {
+    if id == GripId::Slew {
+        c.slew_deg = if to.x < 0.0 { 180.0 } else { 0.0 };
+        return;
+    }
+    // Everything else is measured with the upper works facing +x.
+    let to = if faces_rear(c.slew_deg) { Vec2::new(-to.x, to.y) } else { to };
+    let pose = Pose::of(c);
+    match id {
+        GripId::Slew => {}
+        GripId::BoomAngle | GripId::BoomLength => {
+            let d = to - pose.frame.pivot;
+            if let Some(angle) = direction_deg(d) {
+                c.boom.angle_deg = angle;
+            }
+            if id == GripId::BoomLength && !mods.angle_only {
+                // A distance too large for a float is still "as long as the boom goes".
+                let len = d.x.hypot(d.y);
+                c.boom.length_m = if len.is_finite() { len } else { f64::MAX };
+            }
+        }
+        GripId::JibOffset => {
+            if let (Some(j), Some(dir)) = (c.jib.as_mut(), direction_deg(to - pose.tip)) {
+                j.offset_deg = fold_deg(c.boom.angle_deg - dir);
+            }
+        }
+        GripId::HookDrop => {
+            let drop = pose.jib_tip.y - to.y;
+            if drop.is_finite() {
+                c.hook_drop_m = drop;
+            }
+        }
+    }
+}
+
+fn drag_plan(c: &mut CraneParams, id: GripId, to: Vec2) {
+    let Some(bearing) = direction_deg(to) else { return };
+    match id {
+        GripId::Slew => c.slew_deg = bearing + 180.0,
+        GripId::BoomLength => {
+            c.slew_deg = bearing;
+            // A radius out of reach keeps the boom angle; the slew still follows the cursor.
+            if let Ok(angle) = angle_for_radius(c, to.x.hypot(to.y)) {
+                c.boom.angle_deg = angle;
+            }
+        }
+        GripId::BoomAngle | GripId::JibOffset | GripId::HookDrop => {}
+    }
+}
+
+/// The parameters after `value` is typed at grip `id`'s prompt: degrees for the angles, metres
+/// for the hook drop and the boom length, and in plan the radius for the boom tip. The result
+/// is clamped. Refused: a number that is not finite, an object that is not a crane, a jib
+/// offset without a jib, and a radius out of reach.
+pub fn set_value(p: &LiftParams, id: GripId, value: f64) -> Result<LiftParams, String> {
+    if !value.is_finite() {
+        return Err("Requires a number.".to_string());
+    }
+    let mut p = p.clone().clamped();
+    let view = p.view;
+    let LiftKind::Crane(c) = &mut p.kind else {
+        return Err("Only a crane has grips.".to_string());
+    };
+    match id {
+        GripId::Slew => c.slew_deg = value,
+        GripId::BoomAngle => c.boom.angle_deg = value,
+        GripId::BoomLength => match view {
+            View::Elevation => c.boom.length_m = value,
+            View::Plan => c.boom.angle_deg = angle_for_radius(c, value).map_err(|r| r.message(value, c.boom.length_m))?,
+        },
+        GripId::JibOffset => match c.jib.as_mut() {
+            Some(j) => j.offset_deg = value,
+            None => return Err("This crane has no jib.".to_string()),
+        },
+        GripId::HookDrop => c.hook_drop_m = value,
+    }
+    Ok(p.clamped())
+}
+
+/// The hook radius of a crane: the horizontal distance from the slew centre to the hook.
+/// `None` for anything that is not a crane.
+pub fn radius_m(p: &LiftParams) -> Option<f64> {
+    matches!(p.kind, LiftKind::Crane(_)).then(|| anchors(p).radius_m)
+}
+
+/// The hook radius `c` would have with its boom at `angle_deg`.
+fn radius_at(c: &CraneParams, angle_deg: f64) -> f64 {
+    let mut c = c.clone();
+    c.boom.angle_deg = angle_deg;
+    Pose::of(&c).hook.x.abs()
+}
+
+/// The boom angle, in degrees, that puts the hook of `c` at `radius_m` with its boom length,
+/// jib and chassis as they are. Refused with the reach when the type's boom angle is fixed or
+/// the radius lies outside what the type's angle range gives.
+pub fn angle_for_radius(c: &CraneParams, radius_m: f64) -> Result<f64, Reach> {
+    let c = c.clone().clamped();
+    let range = limits(c.crane_type).boom_angle;
+    if range.min >= range.max {
+        let now = radius_at(&c, range.min);
+        return Err(Reach { min_m: now, max_m: now, fixed_angle: true });
+    }
+    let (steep, flat) = (radius_at(&c, range.max), radius_at(&c, range.min));
+    let reach = Reach { min_m: steep.min(flat), max_m: steep.max(flat), fixed_angle: false };
+    if !radius_m.is_finite() || radius_m < reach.min_m - REACH_TOL_M || radius_m > reach.max_m + REACH_TOL_M {
+        return Err(reach);
+    }
+    let want = radius_m.clamp(reach.min_m, reach.max_m);
+    let miss = |angle: f64| radius_at(&c, angle) - want;
+
+    // Scan in 1° steps for two angles the radius lies between: with a jib the radius need not
+    // fall steadily as the boom rises, so the whole range is not a bracket by itself.
+    let mut lo = range.min;
+    let mut bracket = None;
+    while lo < range.max {
+        let hi = (lo + 1.0).min(range.max);
+        let (f_lo, f_hi) = (miss(lo), miss(hi));
+        if f_lo == 0.0 {
+            return Ok(lo);
+        }
+        if f_hi == 0.0 {
+            return Ok(hi);
+        }
+        if (f_lo < 0.0) != (f_hi < 0.0) {
+            bracket = Some((lo, hi, f_lo < 0.0));
+            break;
+        }
+        lo = hi;
+    }
+    let Some((mut lo, mut hi, lo_is_short)) = bracket else { return Err(reach) };
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0;
+        if (miss(mid) < 0.0) == lo_is_short {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok((lo + hi) / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build;
+    use crate::params::*;
+
+    const MM: f64 = 1e-3;
+
+    fn crane(p: &LiftParams) -> &CraneParams {
+        match &p.kind {
+            LiftKind::Crane(c) => c,
+            other => panic!("not a crane: {other:?}"),
+        }
+    }
+
+    fn with(t: CraneType, v: View, edit: impl FnOnce(&mut CraneParams)) -> LiftParams {
+        let mut p = LiftParams::default_for(t, v);
+        if let LiftKind::Crane(c) = &mut p.kind {
+            edit(c);
+        }
+        p.clamped()
+    }
+
+    /// A jib of the type's default kind and length, when the type takes one.
+    fn add_jib(c: &mut CraneParams) {
+        let l = limits(c.crane_type);
+        if let Some(&kind) = l.jib_kinds.first() {
+            c.jib = Some(JibParams { kind, length_m: l.jib_length.def, offset_deg: 15.0 });
+        }
+    }
+
+    fn grip(p: &LiftParams, id: GripId) -> Option<LiftGrip> {
+        grips(p).into_iter().find(|g| g.id == id)
+    }
+
+    /// Difference between two directions in degrees, folded into [0, 180].
+    fn angle_gap(a: f64, b: f64) -> f64 {
+        let d = (a - b).rem_euclid(360.0);
+        d.min(360.0 - d)
+    }
+
+    fn all_finite(c: &CraneParams) -> bool {
+        let mut v = vec![
+            c.chassis.length_m,
+            c.chassis.width_m,
+            c.chassis.track_gauge_m,
+            c.chassis.track_shoe_m,
+            c.chassis.mast_height_m,
+            c.chassis.articulation_deg,
+            c.outriggers.pad_m,
+            c.slew_deg,
+            c.boom.length_m,
+            c.boom.angle_deg,
+            c.boom.trolley_m,
+            c.counterweight.counter_jib_m,
+            c.hook_drop_m,
+        ];
+        if let Some(j) = c.jib {
+            v.extend([j.length_m, j.offset_deg]);
+        }
+        v.iter().all(|x| x.is_finite())
+    }
+
+    /// The reach of a crane, read from the refusal of a radius nobody can reach.
+    fn reach_of(c: &CraneParams) -> Reach {
+        match angle_for_radius(c, 1e9) {
+            Err(r) => r,
+            Ok(a) => panic!("a 1e9 m radius was reached at {a}°"),
+        }
+    }
+
+    #[test]
+    fn drag_boom_tip_sets_angle_and_length() {
+        for slew in [0.0, 180.0] {
+            let p = with(CraneType::AllTerrain, View::Elevation, |c| c.slew_deg = slew);
+            let a = anchors(&p);
+            // 50° up, towards whichever side the boom faces.
+            let dir = if faces_rear(slew) { 130f64 } else { 50f64 };
+            let to = a.boom_pivot + Vec2::from_angle(dir.to_radians()) * 40.0;
+            let q = drag(&p, GripId::BoomLength, to, DragMods::default());
+            let b = anchors(&q);
+            assert!(b.boom_tip.dist(to) < MM, "slew {slew}: tip {:?} vs cursor {to:?}", b.boom_tip);
+            assert_eq!(faces_rear(crane(&q).slew_deg), faces_rear(slew), "dragging the tip does not slew");
+        }
+    }
+
+    #[test]
+    fn drag_with_modifier_changes_angle_only() {
+        for slew in [0.0, 180.0] {
+            let p = with(CraneType::AllTerrain, View::Elevation, |c| c.slew_deg = slew);
+            let a = anchors(&p);
+            let dir = if faces_rear(slew) { 130f64 } else { 50f64 };
+            let to = a.boom_pivot + Vec2::from_angle(dir.to_radians()) * 70.0;
+            let q = drag(&p, GripId::BoomLength, to, DragMods { angle_only: true });
+            assert_eq!(crane(&q).boom.length_m, crane(&p).boom.length_m);
+            assert!((crane(&q).boom.angle_deg - 50.0).abs() < 1e-6);
+            let b = anchors(&q);
+            let (tip, ray) = (b.boom_tip - b.boom_pivot, to - b.boom_pivot);
+            assert!(tip.cross(ray).abs() < MM * ray.len() && tip.dot(ray) > 0.0, "the tip lies on the ray pivot→cursor");
+        }
+    }
+
+    #[test]
+    fn drag_is_clamped() {
+        let ids = [GripId::Slew, GripId::BoomAngle, GripId::BoomLength, GripId::JibOffset, GripId::HookDrop];
+        for t in CraneType::ALL {
+            for v in [View::Elevation, View::Plan] {
+                for slew in [0.0, 180.0] {
+                    let p = with(t, v, |c| {
+                        c.slew_deg = slew;
+                        add_jib(c);
+                    });
+                    let a = anchors(&p);
+                    let targets = [
+                        a.boom_pivot - Vec2::new(30.0, 0.0),
+                        a.boom_pivot + Vec2::new(30.0, 0.0),
+                        a.boom_pivot - Vec2::new(0.0, 30.0),
+                        Vec2::new(1e6, 1e6),
+                        Vec2::new(-1e6, 1e6),
+                        a.boom_pivot,
+                        a.boom_tip,
+                        Vec2::ZERO,
+                        Vec2::new(f64::NAN, 3.0),
+                        Vec2::new(4.0, f64::INFINITY),
+                        Vec2::new(f64::NEG_INFINITY, f64::NAN),
+                        Vec2::new(f64::MAX, f64::MIN),
+                    ];
+                    for id in ids {
+                        for to in targets {
+                            for angle_only in [false, true] {
+                                let q = drag(&p, id, to, DragMods { angle_only });
+                                let why = format!("{t:?} {v:?} slew {slew} {id:?} to {to:?} angle_only {angle_only}");
+                                assert_eq!(q, q.clone().clamped(), "{why}");
+                                assert!(all_finite(crane(&q)), "{why}");
+                                assert!(!build(&q).is_empty(), "{why}");
+                                let r = limits(t).boom_angle;
+                                let ang = crane(&q).boom.angle_deg;
+                                assert!(ang >= r.min && ang <= r.max, "{why}");
+                            }
+                        }
+                    }
+                }
+            }
+            let p = with(t, View::Elevation, add_jib);
+            let a = anchors(&p);
+            let up = drag(&p, GripId::HookDrop, a.jib_tip + Vec2::new(0.0, 10.0), DragMods::default());
+            assert_eq!(crane(&up).hook_drop_m, 0.0, "{t:?}: dragged above the tip");
+            // Clamping holds the drop to the boom tip's height above its foot (Task 2.1), so the
+            // hook goes as low as that allows and no lower however far down the cursor is.
+            let down = drag(&p, GripId::HookDrop, Vec2::new(a.hook.x, -50.0), DragMods::default());
+            let lowest = with(t, View::Elevation, |c| {
+                add_jib(c);
+                c.hook_drop_m = f64::MAX;
+            });
+            assert_eq!(crane(&down).hook_drop_m, crane(&lowest).hook_drop_m, "{t:?}: dragged below ground");
+            assert!(anchors(&down).hook.y >= 0.0 && anchors(&down).hook.y <= a.hook.y, "{t:?}: dragged below ground");
+        }
+    }
+
+    #[test]
+    fn every_crane_grip_sits_on_its_anchor() {
+        for t in CraneType::ALL {
+            for (v, slews) in [(View::Elevation, [0.0, 180.0]), (View::Plan, [0.0, 135.0])] {
+                for slew in slews {
+                    for jib in [false, true] {
+                        let p = with(t, v, |c| {
+                            c.slew_deg = slew;
+                            if jib {
+                                add_jib(c);
+                            }
+                        });
+                        let a = anchors(&p);
+                        let has_jib = crane(&p).jib.is_some();
+                        let why = format!("{t:?} {v:?} slew {slew} jib {has_jib}");
+                        let gs = grips(&p);
+                        let at = |id| gs.iter().find(|g| g.id == id).map(|g| g.at);
+                        let on = |id, want: Vec2| match at(id) {
+                            Some(got) => assert!(got.dist(want) < MM, "{why} {id:?}: {got:?} vs {want:?}"),
+                            None => panic!("{why}: no {id:?} grip"),
+                        };
+                        on(GripId::BoomLength, a.boom_tip);
+                        let slew_at = at(GripId::Slew).unwrap_or_else(|| panic!("{why}: no slew grip"));
+                        assert!((slew_at.len() - a.tail_swing_m).abs() < MM || v == View::Elevation, "{why}");
+                        match v {
+                            View::Elevation => {
+                                on(GripId::HookDrop, a.hook);
+                                on(GripId::BoomAngle, a.boom_pivot.mid(a.boom_tip));
+                                assert_eq!(at(GripId::JibOffset).is_some(), has_jib, "{why}");
+                                if has_jib {
+                                    on(GripId::JibOffset, a.jib_tip);
+                                }
+                                assert!((slew_at.y - a.boom_pivot.y).abs() < MM, "{why}");
+                                assert!((slew_at.x.abs() - a.tail_swing_m).abs() < MM, "{why}");
+                                // The tail is on the side away from the boom.
+                                assert!(slew_at.x * (a.boom_tip.x - a.boom_pivot.x) < 0.0, "{why}");
+                            }
+                            View::Plan => {
+                                assert!(at(GripId::BoomAngle).is_none() && at(GripId::HookDrop).is_none(), "{why}");
+                                assert!(angle_gap(slew_at.angle().to_degrees(), slew + 180.0) < 1e-6, "{why}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plan_slew_grip_turns_the_boom_towards_the_cursor() {
+        let p = LiftParams::default_for(CraneType::CrawlerLattice, View::Plan);
+        for bearing in [30.0f64, 200.0, -75.0] {
+            let to = Vec2::from_angle(bearing.to_radians()) * 12.0;
+            let q = drag(&p, GripId::Slew, to, DragMods::default());
+            let tail = grip(&q, GripId::Slew).map(|g| g.at).unwrap_or(Vec2::ZERO);
+            assert!(angle_gap(tail.angle().to_degrees(), bearing) < 1e-6, "the tail follows the cursor to {bearing}°");
+            let tip = anchors(&q).boom_tip;
+            assert!(angle_gap(tip.angle().to_degrees(), bearing + 180.0) < 1e-6, "the boom points away from it");
+        }
+    }
+
+    #[test]
+    fn elevation_slew_grip_has_two_positions() {
+        for slew in [0.0, 180.0] {
+            let p = with(CraneType::AllTerrain, View::Elevation, |c| c.slew_deg = slew);
+            let back = drag(&p, GripId::Slew, Vec2::new(-5.0, 2.0), DragMods::default());
+            assert!(faces_rear(crane(&back).slew_deg));
+            let front = drag(&p, GripId::Slew, Vec2::new(5.0, 2.0), DragMods::default());
+            assert!(!faces_rear(crane(&front).slew_deg));
+        }
+    }
+
+    #[test]
+    fn angle_for_radius_round_trips() {
+        let mut tried = 0;
+        for t in CraneType::ALL {
+            let r = limits(t).boom_angle;
+            if r.min >= r.max {
+                continue;
+            }
+            for jib in [false, true] {
+                let p = with(t, View::Elevation, |c| {
+                    if jib {
+                        add_jib(c);
+                    }
+                });
+                let c = crane(&p);
+                let reach = reach_of(c);
+                assert!(!reach.fixed_angle && reach.min_m < reach.max_m, "{t:?}: {reach:?}");
+                for i in 0..=6 {
+                    let asked = reach.min_m + (reach.max_m - reach.min_m) * f64::from(i) / 6.0;
+                    let angle = match angle_for_radius(c, asked) {
+                        Ok(a) => a,
+                        Err(e) => panic!("{t:?} jib {jib}: {asked} m refused: {e:?}"),
+                    };
+                    assert!(angle >= r.min && angle <= r.max, "{t:?}: {angle}° outside the type's range");
+                    let mut q = p.clone();
+                    if let LiftKind::Crane(c) = &mut q.kind {
+                        c.boom.angle_deg = angle;
+                    }
+                    let got = radius_m(&q).unwrap_or(f64::NAN);
+                    assert!((got - asked).abs() < MM, "{t:?} jib {jib}: asked {asked}, got {got}");
+                    tried += 1;
+                }
+            }
+        }
+        assert!(tried > 0);
+    }
+
+    #[test]
+    fn radius_out_of_reach_is_an_error_naming_the_range() {
+        let p = LiftParams::default_for(CraneType::AllTerrain, View::Elevation);
+        let c = crane(&p);
+        let reach = reach_of(c);
+        assert!(reach.min_m > 0.0);
+        for asked in [reach.max_m + 5.0, reach.min_m * 0.5] {
+            let Err(e) = angle_for_radius(c, asked) else { panic!("{asked} m was accepted") };
+            let msg = e.message(asked, c.boom.length_m);
+            for n in [asked, e.min_m, e.max_m] {
+                assert!(msg.contains(&format!("{n:.2}")), "{msg:?} does not name {n:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_angle_types_refuse_a_radius() {
+        let mut found = false;
+        for t in CraneType::ALL {
+            let r = limits(t).boom_angle;
+            if r.min < r.max {
+                continue;
+            }
+            found = true;
+            let p = LiftParams::default_for(t, View::Elevation);
+            let now = radius_m(&p).unwrap_or(f64::NAN);
+            match angle_for_radius(crane(&p), now) {
+                Err(e) => {
+                    assert!(e.fixed_angle, "{t:?}");
+                    assert!(!e.message(now, crane(&p).boom.length_m).is_empty());
+                }
+                Ok(a) => panic!("{t:?}: a fixed boom angle solved to {a}"),
+            }
+        }
+        assert!(found, "some type has a fixed boom angle");
+    }
+
+    #[test]
+    fn set_value_takes_metres_and_degrees_and_refuses_non_finite() {
+        let p = LiftParams::default_for(CraneType::AllTerrain, View::Elevation);
+        let q = set_value(&p, GripId::BoomAngle, 42.0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(crane(&q).boom.angle_deg, 42.0);
+        let q = set_value(&p, GripId::BoomLength, 55.0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(crane(&q).boom.length_m, 55.0, "in elevation the tip value is the boom length");
+        let q = set_value(&p, GripId::HookDrop, 7.5).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(crane(&q).hook_drop_m, 7.5);
+        let q = set_value(&p, GripId::Slew, 135.0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(crane(&q).slew_deg, 135.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for id in [GripId::Slew, GripId::BoomAngle, GripId::BoomLength, GripId::JibOffset, GripId::HookDrop] {
+                assert!(set_value(&p, id, bad).is_err(), "{id:?} {bad}");
+            }
+        }
+        assert!(set_value(&p, GripId::JibOffset, 10.0).is_err(), "no jib, no jib offset");
+
+        // In plan the tip value is the radius.
+        let plan = LiftParams::default_for(CraneType::AllTerrain, View::Plan);
+        let reach = reach_of(crane(&plan));
+        let asked = (reach.min_m + reach.max_m) / 2.0;
+        let q = set_value(&plan, GripId::BoomLength, asked).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(crane(&q).boom.length_m, crane(&plan).boom.length_m);
+        assert!((radius_m(&q).unwrap_or(f64::NAN) - asked).abs() < MM);
+        let far = reach.max_m + 10.0;
+        let msg = set_value(&plan, GripId::BoomLength, far).err().unwrap_or_default();
+        assert!(msg.contains(&format!("{far:.2}")), "{msg:?}");
+    }
+
+    #[test]
+    fn non_cranes_have_no_grips() {
+        let kinds = [LiftKind::Load(LoadParams::default()), LiftKind::Rigging(RiggingParams::default()), LiftKind::Site(SiteParams::default())];
+        for kind in kinds {
+            for view in [View::Elevation, View::Plan] {
+                let p = LiftParams { version: LIFT_VERSION, view, kind: kind.clone() };
+                assert!(grips(&p).is_empty());
+                assert_eq!(radius_m(&p), None);
+                assert_eq!(drag(&p, GripId::BoomLength, Vec2::new(3.0, 4.0), DragMods::default()), p.clone().clamped());
+                assert!(set_value(&p, GripId::BoomAngle, 30.0).is_err());
+            }
+        }
+    }
+}

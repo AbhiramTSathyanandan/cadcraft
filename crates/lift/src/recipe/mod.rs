@@ -82,8 +82,13 @@ pub fn anchors(p: &LiftParams) -> Anchors {
 
 /// In elevation the upper works face the chassis rear (−x) when the slew is between 90° and
 /// 270° inclusive. No foreshortening is drawn.
-pub(crate) fn faces_rear(slew_deg: f64) -> bool {
+pub fn faces_rear(slew_deg: f64) -> bool {
     (90.0..=270.0).contains(&slew_deg)
+}
+
+/// A type drawn by the placeholder recipe (`generic`) until it gets its own.
+pub fn is_placeholder(t: CraneType) -> bool {
+    family(t).0 == Chassis::Generic
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -140,7 +145,7 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
-    fn of(c: &CraneParams) -> Pose {
+    pub(crate) fn of(c: &CraneParams) -> Pose {
         let frame = match family(c.crane_type).0 {
             Chassis::Carrier => carrier::frame(c),
             Chassis::Crawler => crawler::frame(c),
