@@ -18,7 +18,11 @@ pub(crate) fn sections(length: f64, n: u32, base_len: f64) -> Vec<(f64, f64)> {
     let mut out = vec![(d::TELE_BUTT, base)];
     for i in 1..n {
         let end = base + (length - base) * f64::from(i) / steps;
-        let len = (base * d::TELE_MAX).min((length - base) / steps + base * d::TELE_OVERLAP);
+        let step = (length - base) / steps;
+        // A section is never longer than the one it slides in, unless the boom is longer than its
+        // sections can reach (a short-based boom drawn at a long length): then each section is
+        // stretched to overlap the next, so the boom is drawn whole rather than in pieces.
+        let len = (base * d::TELE_MAX).min(step + base * d::TELE_OVERLAP).max(step + d::TELE_MIN_OVERLAP);
         out.push(((end - len).max(0.5), end));
     }
     out

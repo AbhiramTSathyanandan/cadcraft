@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="209.82" height="103.46" viewBox="0 0 209.82 103.46" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="51.73" x2="209.82" y2="51.73" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="149.56" y1="0.00" x2="149.56" y2="103.46" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="Carbody" points="121.56,59.23 177.56,59.23 177.56,44.23 121.56,44.23"/>
+<polygon data-piece="Track" points="128.56,48.23 170.56,48.23 170.56,44.23 128.56,44.23"/>
+<polygon data-piece="Track" points="128.56,59.23 170.56,59.23 170.56,55.23 128.56,55.23"/>
+</g>
+<g data-part="outrigger">
+<line data-piece="Leg" x1="174.56" y1="44.23" x2="186.82" y2="23.00"/>
+<polygon data-piece="OutriggerPad" points="183.82,26.00 189.82,26.00 189.82,20.00 183.82,20.00"/>
+<line data-piece="Leg" x1="174.56" y1="59.23" x2="186.82" y2="80.46"/>
+<polygon data-piece="OutriggerPad" points="183.82,83.46 189.82,83.46 189.82,77.46 183.82,77.46"/>
+<line data-piece="Leg" x1="124.56" y1="44.23" x2="112.31" y2="23.00"/>
+<polygon data-piece="OutriggerPad" points="109.31,26.00 115.31,26.00 115.31,20.00 109.31,20.00"/>
+<line data-piece="Leg" x1="124.56" y1="59.23" x2="112.31" y2="80.46"/>
+<polygon data-piece="OutriggerPad" points="109.31,83.46 115.31,83.46 115.31,77.46 109.31,77.46"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="167.56,45.73 139.56,45.73 139.56,57.73 167.56,57.73"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="175.96,54.13 123.99,54.13 123.99,49.33 175.96,49.33"/>
+<polygon data-piece="BoomSection" points="138.54,53.92 99.75,53.92 99.75,49.55 138.54,49.55"/>
+<polygon data-piece="BoomSection" points="114.30,53.70 75.50,53.70 75.50,49.76 114.30,49.76"/>
+<polygon data-piece="BoomSection" points="90.05,53.48 51.25,53.48 51.25,49.98 90.05,49.98"/>
+<polygon data-piece="BoomSection" points="65.80,53.27 27.00,53.27 27.00,50.20 65.80,50.20"/>
+</g>
+<g data-part="hook">
+<circle data-piece="HookBlock" cx="27.00" cy="51.73" r="7.00"/>
+</g>
+</svg>

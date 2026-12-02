@@ -268,14 +268,17 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::MiniSpider => Limits {
-            track_mats: true,
-            chassis_length: Range::new(1.0, 4.0, 2.0),
-            chassis_width: Range::new(0.5, 2.0, 0.8),
-            track_gauge: Range::new(0.5, 2.0, 1.0),
+            // `mats` on the spider means mats under the leg pads only: on its legs its tracks are
+            // lifted clear, so no track mats. Maeda MC285C-3 (published): body length and width.
+            track_mats: false,
+            chassis_length: Range::new(1.5, 4.0, crate::recipe::defaults::SPIDER_LEN),
+            chassis_width: Range::new(0.6, 2.0, crate::recipe::defaults::SPIDER_W),
+            track_gauge: Range::new(0.4, 1.6, crate::recipe::defaults::SPIDER_GAUGE),
             track_shoe: Range::new(0.1, 0.5, 0.2),
             boom_length: Range::new(2.0, 20.0, 8.0),
             boom_angle: Range::new(0.0, 85.0, 45.0),
-            boom_sections: Steps::new(1, 6, 3),
+            // Five sections (estimated): three 2.4 m sections cannot reach the 8 m default.
+            boom_sections: Steps::new(1, 6, 5),
             jib_kinds: &[FixedFly],
             jib_length: Range::new(1.0, 6.0, 2.0),
             jib_offset: offset,

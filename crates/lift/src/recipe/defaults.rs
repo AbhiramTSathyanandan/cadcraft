@@ -209,6 +209,9 @@ pub const TELE_SLIM: f64 = 0.09;
 /// longest a telescope may be, as a share of the base.
 pub const TELE_OVERLAP: f64 = 0.35;
 pub const TELE_MAX: f64 = 0.95;
+/// The least overlap of a section in the one before it, when the boom is longer than its
+/// sections can reach (Craneye).
+pub const TELE_MIN_OVERLAP: f64 = 0.3;
 /// Craneye: with more than one section, the base never exceeds this share of the boom, so a
 /// short boom still shows its telescopes.
 pub const TELE_BASE_SHARE: f64 = 0.6;
@@ -342,6 +345,46 @@ pub const RT_CAB_H: f64 = 1.5;
 pub const RT_OR_TRANS: f64 = 6.147;
 pub const RT_OR_LONG: f64 = 5.4;
 
+// ── mini crawler (spider), from published figures of the Maeda MC285C-3 ──
+//
+// From `research-proportions.md` (manufacturer pages read on 2026-12-02, nothing downloaded):
+// "published" figures were printed on maeda-minicranes.com (MC285C-3) or jekko-cranes.com; the
+// rest are ours. Proportions only.
+
+/// Stowed body length, width and height (2.80 x 0.75 x 1.47, published: MC285C-3).
+pub const SPIDER_LEN: f64 = 2.8;
+pub const SPIDER_W: f64 = 0.75;
+pub const SPIDER_H: f64 = 1.47;
+/// Track gauge centre to centre (0.55) and shoe (0.2): estimated from the published 975 x 200 mm
+/// track figure read as length x width, two tracks inside the 0.75 m body.
+pub const SPIDER_GAUGE: f64 = 0.55;
+/// Track length as a share of the body (estimated) and track height (estimated).
+pub const SPIDER_TRACK_SHARE: f64 = 0.75;
+pub const SPIDER_TRACK_H: f64 = 0.35;
+/// Top of the body, where the legs hinge (estimated).
+pub const SPIDER_DECK: f64 = 0.85;
+/// How far the legs lift the tracks clear of the ground when they are down (estimated).
+pub const SPIDER_LIFT: f64 = 0.1;
+/// The turret on the body: rear and front edge, half width, top (estimated).
+pub const SPIDER_TURRET_REAR: f64 = -0.9;
+pub const SPIDER_TURRET_FRONT: f64 = 0.5;
+pub const SPIDER_TURRET_HALF_W: f64 = 0.3;
+pub const SPIDER_TURRET_TOP: f64 = 1.2;
+/// Boom foot: at the turret rear, high enough that the stowed boom's top is the published stowed
+/// height (1.47 less half the boom depth).
+pub const SPIDER_PIVOT_X: f64 = -0.8;
+pub const SPIDER_BOOM_DEPTH: f64 = 0.3;
+pub const SPIDER_PIVOT_H: f64 = SPIDER_H - SPIDER_BOOM_DEPTH / 2.0;
+/// Retracted boom (2.4, estimated: it stows along the 2.8 m body).
+pub const SPIDER_BOOM_BASE: f64 = 2.4;
+/// Leg hinges: this far in from each body end, at the body sides (estimated).
+pub const SPIDER_HINGE_IN: f64 = 0.15;
+/// Leg splay off the body axis and full reach of a pad from the slew centre: chosen so the pads
+/// fully out are 4.78 m apart across the machine, the published MC285C-3 lateral span (4.782),
+/// and about as far apart along it (published front 4.718: the footprint is near square).
+pub const SPIDER_SPLAY_DEG: f64 = 60.0;
+pub const SPIDER_REACH: f64 = 3.40;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -378,7 +421,15 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("truck_mounted", Source::Brochure { document: TRUCK_DOC, page: "2 (Maße · Dimensions)" }),
     ("tower", Source::Provisional(PLACEHOLDER)),
     ("mobile_tower", Source::Provisional(PLACEHOLDER)),
-    ("mini_spider", Source::Provisional(PLACEHOLDER)),
+    (
+        "mini_spider",
+        Source::Provisional(
+            "Maeda MC285C-3 from published web figures (maeda-minicranes.com): body 2.80 x 0.75 x 1.47 stowed, leg \
+             span 4.78 across - published; track size from a 975 x 200 mm figure (ambiguous), track height, body, \
+             turret, boom foot, retracted boom 2.4, leg hinges and the 60 deg splay - estimated. No brochure page \
+             read; replace when a spider brochure arrives",
+        ),
+    ),
     ("pick_and_carry", Source::Provisional(PLACEHOLDER)),
     ("jib.fixed_fly", Source::Provisional("not drawn yet")),
     ("jib.luffing", Source::Provisional("not drawn yet")),

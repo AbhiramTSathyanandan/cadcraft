@@ -46,6 +46,14 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
             c.outriggers.position = OutriggerPosition::Full;
             c.outriggers.mats = true;
         }
+        // Legs half out on mats, the boom high and at full length with the fly jib on.
+        CraneType::MiniSpider => {
+            c.outriggers.position = OutriggerPosition::Half;
+            c.outriggers.mats = true;
+            c.boom.angle_deg = 75.0;
+            c.boom.length_m = l.boom_length.max;
+            c.jib = Some(JibParams { kind: JibKind::FixedFly, length_m: l.jib_length.def, offset_deg: l.jib_offset.def });
+        }
         _ => return second_pose(t, v),
     }
     p

@@ -859,8 +859,16 @@ fn half_is_between_retracted_and_full() {
         let at = |pos: O| {
             let p = crane(t, View::Plan, |c| c.outriggers.position = pos).clamped();
             let LiftKind::Crane(c) = p.kind.clone() else { return (0.0_f64, 0.0_f64) };
-            let span = super::outrigger_style(&c).map_or(f64::NAN, |s| super::outriggers::span(&c, &s));
-            let drawn = pad_centres(&build(&p)).iter().map(|q| q.y.abs()).fold(0.0, f64::max) * 2.0;
+            let style = super::outrigger_style(&c);
+            let span = style.map_or(f64::NAN, |s| super::outriggers::span(&c, &s));
+            let pads = pad_centres(&build(&p));
+            // Box styles measure pad to pad across the machine; legs, a pad's distance from the
+            // slew centre.
+            let drawn = if matches!(style, Some(super::outriggers::Style::SpiderLegs { .. })) {
+                pads.iter().map(|q| q.len()).fold(0.0, f64::max)
+            } else {
+                pads.iter().map(|q| q.y.abs()).fold(0.0, f64::max) * 2.0
+            };
             (span, drawn)
         };
         let (full, half, retracted) = (at(O::Full), at(O::Half), at(O::Retracted));
@@ -1166,4 +1174,81 @@ fn rough_terrain_wheels_are_larger_than_all_terrain_wheels() {
     let rt = wheel_r(&build(&LiftParams::default_for(CraneType::RoughTerrain, View::Elevation)));
     let at = wheel_r(&build(&LiftParams::default_for(CraneType::AllTerrain, View::Elevation)));
     assert!(rt > at, "rough-terrain tyre {rt} vs all-terrain {at}");
+}
+
+// ---------- Task 4.5: mini crawler (spider) ----------
+
+/// The body rectangle of a spider in plan: the extent of its `Carbody`.
+fn spider_body(plan: &[Prim]) -> (Vec2, Vec2) {
+    plan.iter().filter(|q| q.piece() == Piece::Carbody).map(extent).next().unwrap_or_default()
+}
+
+#[test]
+fn must_show_mini_spider() {
+    let t = CraneType::MiniSpider;
+    let plan = build(&crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Full));
+    let (lo, hi) = spider_body(&plan);
+    assert!(hi.x > lo.x && hi.y > lo.y, "a body in plan");
+    assert_eq!(count(&plan, Piece::Leg), 4, "four legs");
+    let pads = pad_centres(&plan);
+    assert_eq!(pads.len(), 4, "four pads");
+    for q in &pads {
+        assert!(q.x.abs() > hi.x.max(-lo.x) && q.y.abs() > hi.y.max(-lo.y), "long legs: the pad {q:?} is outside the body {lo:?}..{hi:?}");
+    }
+    let width = hi.y - lo.y;
+    let foot = pads.iter().map(|q| q.y).fold(f64::MIN, f64::max) - pads.iter().map(|q| q.y).fold(f64::MAX, f64::min);
+    assert!(foot >= 2.0 * width, "the pad footprint {foot} is at least twice the body width {width}");
+    let tracks: Vec<(Vec2, Vec2)> = plan.iter().filter(|q| q.piece() == Piece::Track).map(extent).collect();
+    assert_eq!(tracks.len(), 2, "two tracks");
+    for (tlo, thi) in tracks {
+        assert!(tlo.y >= lo.y - 1e-9 && thi.y <= hi.y + 1e-9, "the track {tlo:?}..{thi:?} is inside the body width");
+    }
+    let e = build(&LiftParams::default_for(t, View::Elevation));
+    assert!(count(&e, Piece::BoomSection) > 0, "a telescopic boom");
+    assert!(count(&e, Piece::Track) > 0, "tracks in elevation");
+    assert_eq!(count(&e, Piece::CraneCab) + count(&e, Piece::DriverCab), 0, "no cab: remote operation");
+}
+
+#[test]
+fn spider_legs_fold_in_when_retracted() {
+    let t = CraneType::MiniSpider;
+    let plan = build(&crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Retracted));
+    let (lo, hi) = spider_body(&plan);
+    let pads = pad_centres(&plan);
+    assert_eq!(pads.len(), 4);
+    for q in pads {
+        assert!(q.x >= lo.x - 0.2 && q.x <= hi.x + 0.2 && q.y >= lo.y - 0.2 && q.y <= hi.y + 0.2, "a folded pad {q:?} is beside the body");
+    }
+    let e = build(&crane(t, View::Elevation, |c| c.outriggers.position = OutriggerPosition::Retracted));
+    let low = e.iter().filter(|q| q.piece() == Piece::OutriggerPad).map(Prim::min_y).fold(f64::MAX, f64::min);
+    assert!(low > 0.0, "folded pads are off the ground: {low}");
+}
+
+#[test]
+fn spider_boom_is_short_against_its_legs() {
+    // The default boom against the farthest pad at Full, both from the slew centre. (The plan's
+    // "< 5 x body length" does not tell the two apart: the all-terrain's 40 m boom is 3.3 x its
+    // 12 m carrier.)
+    let ratio = |t: CraneType| {
+        let p = crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Full);
+        let LiftKind::Crane(c) = &p.kind else { return f64::NAN };
+        let reach = pad_centres(&build(&p)).iter().map(|q| q.len()).fold(0.0, f64::max);
+        c.boom.length_m / reach
+    };
+    let (spider, at) = (ratio(CraneType::MiniSpider), ratio(CraneType::AllTerrain));
+    assert!(spider < 3.0, "the spider's boom is short against its legs: {spider}");
+    assert!(at > 3.0, "the relation tells a spider from an all-terrain: {at}");
+}
+
+#[test]
+fn telescopic_sections_overlap_even_beyond_their_reach() {
+    // A 2.4 m base cannot reach 20 m in three sections; the boom is still drawn whole.
+    for (length, n) in [(20.0, 3), (8.0, 3), (8.0, 5), (40.0, 5)] {
+        let s = super::boom_telescopic::sections(length, n, 2.4);
+        for w in s.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            assert!(b.0 < a.1, "{length} m in {n}: section {b:?} starts after {a:?} ends");
+        }
+        assert!((s.last().map_or(0.0, |q| q.1) - length).abs() < 1e-9);
+    }
 }

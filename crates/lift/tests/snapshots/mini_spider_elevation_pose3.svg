@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="191.14" height="489.41" viewBox="0 0 191.14 489.41" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="469.41" x2="191.14" y2="469.41" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="66.26" y1="0.00" x2="66.26" y2="489.41" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<line data-piece="Track" x1="48.76" y1="460.41" x2="83.76" y2="460.41"/>
+<line data-piece="Track" x1="48.76" y1="467.41" x2="83.76" y2="467.41"/>
+<path data-piece="Track" d="M 83.76,467.41 A 3.50 3.50 0 0 0 83.76,460.41"/>
+<path data-piece="Track" d="M 48.76,460.41 A 3.50 3.50 0 0 0 48.76,467.41"/>
+<circle data-piece="TrackWheel" cx="48.76" cy="463.91" r="2.66"/>
+<circle data-piece="TrackWheel" cx="83.76" cy="463.91" r="2.66"/>
+<polygon data-piece="Carbody" points="38.26,462.51 94.26,462.51 94.26,450.41 38.26,450.41"/>
+</g>
+<g data-part="outrigger">
+<polygon data-piece="Mat" points="94.52,469.41 112.52,469.41 112.52,468.21 94.52,468.21"/>
+<line data-piece="Leg" x1="91.26" y1="450.41" x2="103.52" y2="465.81"/>
+<polygon data-piece="OutriggerPad" points="100.52,468.21 106.52,468.21 106.52,465.81 100.52,465.81"/>
+<polygon data-piece="Mat" points="20.00,469.41 38.00,469.41 38.00,468.21 20.00,468.21"/>
+<line data-piece="Leg" x1="41.26" y1="450.41" x2="29.00" y2="465.81"/>
+<polygon data-piece="OutriggerPad" points="26.00,468.21 32.00,468.21 32.00,465.81 26.00,465.81"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="48.26,450.41 76.26,450.41 76.26,443.41 48.26,443.41"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="44.25,451.82 59.78,393.87 65.58,395.42 50.05,453.37"/>
+<polygon data-piece="BoomSection" points="58.49,399.73 82.82,308.93 88.09,310.35 63.77,401.15"/>
+<polygon data-piece="BoomSection" points="81.53,314.80 105.86,224.00 110.61,225.28 86.28,316.07"/>
+<polygon data-piece="BoomSection" points="104.57,229.87 128.89,139.07 133.13,140.21 108.80,231.00"/>
+<polygon data-piece="BoomSection" points="127.60,144.94 151.93,54.14 155.64,55.13 131.31,145.93"/>
+<circle data-piece="BoomHead" cx="153.79" cy="54.64" r="6.40"/>
+<circle data-piece="FootPin" cx="50.26" cy="441.01" r="3.60"/>
+</g>
+<g data-part="hook">
+<line data-piece="HoistLine" x1="162.34" y1="20.00" x2="160.54" y2="66.00"/>
+<line data-piece="HoistLine" x1="163.54" y1="20.00" x2="162.94" y2="66.00"/>
+<line data-piece="HoistLine" x1="164.74" y1="20.00" x2="165.34" y2="66.00"/>
+<line data-piece="HoistLine" x1="165.94" y1="20.00" x2="167.74" y2="66.00"/>
+<polygon data-piece="HookBlock" points="157.14,86.00 171.14,86.00 171.14,66.00 157.14,66.00"/>
+<line data-piece="Hook" x1="168.14" y1="86.00" x2="168.14" y2="92.00"/>
+<path data-piece="Hook" d="M 160.14,92.00 A 4.00 4.00 0 0 0 168.14,92.00"/>
+<line data-piece="Hook" x1="160.14" y1="92.00" x2="160.14" y2="89.60"/>
+</g>
+</svg>

@@ -129,6 +129,7 @@ Phase 3 (posing and the tool sections).
 - `crates/ui-egui/tests/accessibility_names.rs`: new test `lift_section_fields_are_labelled_and_reachable_by_keyboard` (Task 3.3b).
 - `ATTRIBUTION.md`: rows for the four new truck-mounted snapshots (`truck_mounted_{elevation,plan}_pose{2,3}.svg`) (Task 4.2; `cargo xtask assets`).
 - `ATTRIBUTION.md`: rows for the four new rough-terrain snapshots (`rough_terrain_{elevation,plan}_pose{2,3}.svg`) (Task 4.1; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new mini crawler (spider) snapshots (`mini_spider_{elevation,plan}_pose{2,3}.svg`) (Task 4.5; `cargo xtask assets`).
 
 ## Build facts
 

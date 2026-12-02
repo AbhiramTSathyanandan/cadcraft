@@ -24,7 +24,6 @@ pub(crate) enum Style {
     BoxWithFrontJack { stations: [f64; 2], full_span: f64, front_jack_x: f64 },
     /// Four legs hinged at the body corners, splayed `splay_deg` off the body axis in plan, the
     /// pads `reach_full` from the slew centre fully out.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the mini crawler recipe (Task 4.5) is its first user"))]
     SpiderLegs { corners: [Vec2; 4], splay_deg: f64, reach_full: f64 },
 }
 
