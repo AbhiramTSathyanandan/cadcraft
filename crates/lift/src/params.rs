@@ -415,7 +415,8 @@ impl CraneParams {
             o.position = l.outriggers.first().copied().unwrap_or_default();
         }
         o.pad_m = l.pad.fix(o.pad_m);
-        o.mats = o.mats && o.position != crate::OutriggerPosition::None;
+        // Mats go under deployed pads, or under the tracks of a type that takes track mats.
+        o.mats = o.mats && (o.position != crate::OutriggerPosition::None || l.track_mats);
 
         // Slew is an angle that wraps, not a value that can be out of range: it is folded into
         // [0, 360). `rem_euclid` of a tiny negative rounds up to exactly 360, so that maps to 0.

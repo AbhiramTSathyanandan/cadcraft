@@ -19,6 +19,7 @@ pub(crate) mod defaults;
 mod generic;
 mod hook;
 mod objects;
+pub(crate) mod outriggers;
 
 use cadcraft_geom::Vec2;
 
@@ -134,6 +135,16 @@ fn boom_of(k: Kind) -> Boom {
     match k {
         Kind::Carrier(b) | Kind::Crawler(b) => b,
         _ => Boom::Line,
+    }
+}
+
+/// The outriggers or legs of `c`'s type, when they are drawn by `outriggers.rs`. Only the tests
+/// ask by type today (each recipe calls its own style); the review sheet and Properties will.
+#[cfg(test)]
+pub(crate) fn outrigger_style(c: &CraneParams) -> Option<outriggers::Style> {
+    match kind(c.crane_type) {
+        Kind::Carrier(_) => Some(carrier::style(c)),
+        _ => None,
     }
 }
 

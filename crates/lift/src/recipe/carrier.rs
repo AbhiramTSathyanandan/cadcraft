@@ -8,8 +8,9 @@
 use cadcraft_geom::Vec2;
 
 use super::defaults::{self as d, AT};
+use super::outriggers::{self, Style};
 use super::{AFrame, Frame, counterweight_plan, slabs_elevation, tail_swing};
-use crate::params::{CraneParams, OutriggerPosition};
+use crate::params::CraneParams;
 use crate::prim::{Part, Piece, Sink};
 
 /// Superstructure base height (the deck) and top.
@@ -68,14 +69,10 @@ fn tyre_r(c: &CraneParams) -> f64 {
     AT.tyre_r.min(pitch * 0.48)
 }
 
-fn on_outriggers(c: &CraneParams) -> bool {
-    matches!(c.outriggers.position, OutriggerPosition::Full | OutriggerPosition::Half)
-}
-
 /// Outrigger beam positions along x, front then rear: the ERP's, scaled with the carrier
 /// length, and moved into the gap between two wheels when a jack would cut through a tyre
 /// (the sheet fills its shapes, so the overlap is hidden there; in a line drawing it is not).
-fn outrigger_xs(c: &CraneParams) -> [f64; 2] {
+pub(crate) fn outrigger_xs(c: &CraneParams) -> [f64; 2] {
     let k = c.chassis.length_m / AT.carrier_l;
     let (front, _) = ends(c);
     let r = tyre_r(c);
@@ -97,21 +94,16 @@ fn outrigger_xs(c: &CraneParams) -> [f64; 2] {
     [clear(AT.or_front * k), clear(-AT.or_rear * k)]
 }
 
-/// Pad centre to pad centre across the carrier.
-pub(crate) fn outrigger_span(c: &CraneParams) -> f64 {
-    let w = c.chassis.width_m;
-    match c.outriggers.position {
-        OutriggerPosition::Full => AT.or_trans.max(w),
-        OutriggerPosition::Half => (AT.or_trans.max(w) + w) / 2.0,
-        OutriggerPosition::Retracted | OutriggerPosition::None => w,
-    }
+/// The carrier's outriggers: box beams at the ERP's stations, the ERP's transverse base.
+pub(crate) fn style(c: &CraneParams) -> Style {
+    Style::Box { stations: outrigger_xs(c), full_span: AT.or_trans }
 }
 
 pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
     let (front, rear) = ends(c);
     let deck = AT.deck_h;
     let r = tyre_r(c);
-    let lift = if on_outriggers(c) { d::WHEEL_LIFT } else { 0.0 };
+    let lift = if outriggers::on_outriggers(c) { d::WHEEL_LIFT } else { 0.0 };
     s.part(Part::Chassis).rect(Piece::CarrierBody, rear, lift + r * d::BODY_UNDER_TYRE, front, deck);
     for a in axles_from_front(c) {
         let centre = Vec2::new(front - a, r + lift);
@@ -125,31 +117,7 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
         Vec2::new(front - d::DRIVER_CAB_L, deck),
     ];
     s.poly(Piece::DriverCab, cab, true);
-    outriggers_elevation(c, s);
-}
-
-fn outriggers_elevation(c: &CraneParams, s: &mut Sink) {
-    if c.outriggers.position == OutriggerPosition::None {
-        return;
-    }
-    let pad = c.outriggers.pad_m;
-    let jack_top = AT.deck_h - 0.2;
-    s.part(Part::Outrigger);
-    for x in outrigger_xs(c) {
-        let pad_y = if on_outriggers(c) {
-            if c.outriggers.mats {
-                let o = pad / 2.0 + d::MAT_OVERHANG;
-                s.rect(Piece::Mat, x - o, 0.0, x + o, d::MAT_T);
-                d::MAT_T
-            } else {
-                0.0
-            }
-        } else {
-            d::JACK_STOWED_CLEARANCE
-        };
-        s.rect(Piece::OutriggerPad, x - pad / 2.0, pad_y, x + pad / 2.0, pad_y + d::PAD_T);
-        s.rect(Piece::OutriggerJack, x - d::JACK_HALF_W, pad_y + d::PAD_T, x + d::JACK_HALF_W, jack_top);
-    }
+    outriggers::elevation(c, &style(c), AT.deck_h, s);
 }
 
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
@@ -175,29 +143,7 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
         s.rect(Piece::Wheel, x - r, hw - tw, x + r, hw).rect(Piece::Wheel, x - r, -hw, x + r, -hw + tw);
     }
     s.rect(Piece::DriverCab, front - d::DRIVER_CAB_L, -hw + 0.1, front - 0.1, hw - 0.1);
-    outriggers_plan(c, s);
-}
-
-fn outriggers_plan(c: &CraneParams, s: &mut Sink) {
-    if c.outriggers.position == OutriggerPosition::None {
-        return;
-    }
-    let hw = c.chassis.width_m / 2.0;
-    let reach = outrigger_span(c) / 2.0;
-    let pad = c.outriggers.pad_m / 2.0;
-    let b = d::PLAN_BEAM_HALF_W;
-    s.part(Part::Outrigger);
-    for x in outrigger_xs(c) {
-        for side in [1.0, -1.0] {
-            let y = side * reach;
-            s.rect(Piece::OutriggerBeam, x - b, side * (hw - 0.3), x + b, side * (reach - pad).max(hw));
-            if c.outriggers.mats && on_outriggers(c) {
-                let o = pad + d::MAT_OVERHANG;
-                s.rect(Piece::Mat, x - o, y - o, x + o, y + o);
-            }
-            s.rect(Piece::OutriggerPad, x - pad, y - pad, x + pad, y + pad);
-        }
-    }
+    outriggers::plan(c, &style(c), c.chassis.width_m / 2.0, s);
 }
 
 pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {

@@ -97,6 +97,9 @@ pub struct Limits {
     /// The upper works slew. False for a type whose boom is fixed to its carrier (pick-and-carry,
     /// Task 4.6); such a type offers no slew grip.
     pub slews: bool,
+    /// Mats may be laid under the tracks (Phase 4 Open question 11): the `mats` switch then
+    /// stands for track mats, with no outriggers.
+    pub track_mats: bool,
 }
 
 use JibKind::{FixedFly, Luffing, SwingAway};
@@ -134,6 +137,7 @@ fn base() -> Limits {
         hook_drop: Range::new(0.0, f64::MAX, 4.0),
         mast_adds_tip_height: false,
         slews: true,
+        track_mats: false,
     }
 }
 
@@ -189,6 +193,7 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::CrawlerLattice => Limits {
+            track_mats: true,
             chassis_length: Range::new(4.0, 20.0, 9.0),
             track_gauge: Range::new(3.0, 12.0, 7.0),
             track_shoe: Range::new(0.6, 2.5, 1.2),
@@ -205,6 +210,7 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::CrawlerTelescopic => Limits {
+            track_mats: true,
             chassis_length: Range::new(3.0, 12.0, 9.0),
             track_gauge: Range::new(2.0, 8.0, 7.0),
             track_shoe: Range::new(0.5, 1.5, 1.2),
@@ -260,6 +266,7 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::MiniSpider => Limits {
+            track_mats: true,
             chassis_length: Range::new(1.0, 4.0, 2.0),
             chassis_width: Range::new(0.5, 2.0, 0.8),
             track_gauge: Range::new(0.5, 2.0, 1.0),

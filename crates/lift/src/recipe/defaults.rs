@@ -271,8 +271,12 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("superlift.tray", Source::Provisional("not drawn yet")),
     ("superlift.wagon", Source::Provisional("not drawn yet")),
     ("outriggers.box", Source::Erp("LiftPlanSheet.tsx CarrierBase (carrier outriggers, ported in Phase 2)")),
-    ("outriggers.front_jack", Source::Provisional("not drawn yet")),
-    ("outriggers.legs", Source::Provisional("not drawn yet")),
+    (
+        "outriggers.front_jack",
+        Source::Provisional("Craneye: a single centreline jack drawn as the side jacks are; its station comes with the truck-mounted recipe"),
+    ),
+    ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
+    ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
 ];
 
 /// The PROVENANCE key of a crane type: its snake_case name (`all_terrain`).

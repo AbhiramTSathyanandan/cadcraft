@@ -10,13 +10,19 @@ use super::{AFrame, Frame, counterweight_plan, slabs_elevation, tail_swing};
 use crate::params::CraneParams;
 use crate::prim::{Part, Piece, Sink};
 
-/// Superstructure base height: the top of the carbody.
-fn house_base() -> f64 {
-    CR.track_h + d::CARBODY_H
+/// How far the machine stands above the ground: the thickness of the mats under its tracks,
+/// when it stands on mats.
+fn lift(c: &CraneParams) -> f64 {
+    if c.outriggers.mats { d::MAT_T } else { 0.0 }
 }
 
-fn house_top() -> f64 {
-    house_base() + d::CRAWLER_HOUSE_H
+/// Superstructure base height: the top of the carbody.
+fn house_base(c: &CraneParams) -> f64 {
+    lift(c) + CR.track_h + d::CARBODY_H
+}
+
+fn house_top(c: &CraneParams) -> f64 {
+    house_base(c) + d::CRAWLER_HOUSE_H
 }
 
 fn cw_front() -> f64 {
@@ -26,13 +32,13 @@ fn cw_front() -> f64 {
 pub(crate) fn frame(c: &CraneParams) -> Frame {
     let tail = tail_swing(cw_front(), d::PLAN_HOUSE_HALF_W, (c.counterweight.slabs > 0).then_some(CR.tail));
     Frame {
-        pivot: Vec2::new(CR.pivot_x, CR.pivot_h),
+        pivot: Vec2::new(CR.pivot_x, CR.pivot_h + lift(c)),
         boom_depth: CR.boom_depth,
         tail,
         aframe: AFrame {
-            front_foot: Vec2::new(d::CRAWLER_AFRAME_FOOT, house_top()),
-            back_foot: Vec2::new(cw_front(), house_top()),
-            apex: Vec2::new(-CR.tail * d::AFRAME_BACK, house_base() + d::CRAWLER_AFRAME_H),
+            front_foot: Vec2::new(d::CRAWLER_AFRAME_FOOT, house_top(c)),
+            back_foot: Vec2::new(cw_front(), house_top(c)),
+            apex: Vec2::new(-CR.tail * d::AFRAME_BACK, house_base(c) + d::CRAWLER_AFRAME_H),
         },
         hang: super::Hang::JibTip,
     }
@@ -47,21 +53,26 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
     let half = c.chassis.length_m / 2.0;
     let h = CR.track_h;
     let r = h / 2.0;
+    let y0 = lift(c);
     let (x0, x1) = (-half + r, half - r);
+    if c.outriggers.mats {
+        // One mat under the near track, longer than it at both ends; the track rests on it.
+        s.part(Part::Outrigger).rect(Piece::Mat, -half - d::MAT_OVERHANG, 0.0, half + d::MAT_OVERHANG, d::MAT_T);
+    }
     s.part(Part::Chassis)
-        .line(Piece::Track, Vec2::new(x0, h), Vec2::new(x1, h))
-        .line(Piece::Track, Vec2::new(x0, 0.0), Vec2::new(x1, 0.0))
-        .arc(Piece::Track, Vec2::new(x1, r), r, -FRAC_PI_2, FRAC_PI_2)
-        .arc(Piece::Track, Vec2::new(x0, r), r, FRAC_PI_2, FRAC_PI_2 + PI);
+        .line(Piece::Track, Vec2::new(x0, y0 + h), Vec2::new(x1, y0 + h))
+        .line(Piece::Track, Vec2::new(x0, y0), Vec2::new(x1, y0))
+        .arc(Piece::Track, Vec2::new(x1, y0 + r), r, -FRAC_PI_2, FRAC_PI_2)
+        .arc(Piece::Track, Vec2::new(x0, y0 + r), r, FRAC_PI_2, FRAC_PI_2 + PI);
     for x in [x0, x1] {
-        s.circle(Piece::TrackWheel, Vec2::new(x, r), h * d::TRACK_WHEEL_RATIO);
+        s.circle(Piece::TrackWheel, Vec2::new(x, y0 + r), h * d::TRACK_WHEEL_RATIO);
     }
     let cb = carbody_half(c);
-    s.rect(Piece::Carbody, -cb, h, cb, house_base());
+    s.rect(Piece::Carbody, -cb, y0 + h, cb, house_base(c));
 }
 
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
-    let (base, top) = (house_base(), house_top());
+    let (base, top) = (house_base(c), house_top(c));
     s.part(Part::Superstructure).rect(Piece::House, cw_front(), base, d::CRAWLER_HOUSE_FRONT, top).poly(Piece::CraneCab, cab(base), true);
     slabs_elevation(s, c.counterweight.slabs, d::CRAWLER_CW_SLABS, -CR.tail, d::CRAWLER_CW_DEPTH, base, d::CRAWLER_CW_H);
 }
@@ -83,6 +94,14 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
     let half = c.chassis.length_m / 2.0;
     let g = c.chassis.track_gauge_m / 2.0;
     let w = c.chassis.track_shoe_m / 2.0;
+    if c.outriggers.mats {
+        // A mat under each track, larger than the track all round.
+        let o = d::MAT_OVERHANG;
+        s.part(Part::Outrigger);
+        for y in [g, -g] {
+            s.rect(Piece::Mat, -half - o, y - w - o, half + o, y + w + o);
+        }
+    }
     s.part(Part::Chassis);
     for y in [g, -g] {
         s.rect(Piece::Track, -half, y - w, half, y + w);

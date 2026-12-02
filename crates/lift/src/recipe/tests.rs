@@ -3,7 +3,7 @@ use cadcraft_geom::Vec2;
 use super::defaults::{AT, CR};
 use super::*;
 use crate::params::*;
-use crate::prim::{Part, Piece, Prim};
+use crate::prim::{Part, Piece, Prim, Sink};
 
 const PORTED: [CraneType; 4] = [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic];
 const MM: f64 = 1e-3;
@@ -176,6 +176,13 @@ fn plan_outrigger_span_matches_params() {
         assert!((full.unwrap_or(0.0) * 2.0 - AT.or_trans).abs() < MM, "{t:?}: full span is the ERP's transverse base");
         let half = span(O::Half).0.unwrap_or(0.0) * 2.0;
         let retracted = span(O::Retracted).0.unwrap_or(0.0) * 2.0;
+        // The drawn pads are where `outriggers::span` says.
+        for (pos, drawn) in [(O::Full, full.unwrap_or(0.0) * 2.0), (O::Half, half), (O::Retracted, retracted)] {
+            let p = crane(t, View::Plan, |c| c.outriggers.position = pos).clamped();
+            let LiftKind::Crane(c) = &p.kind else { continue };
+            let said = super::outrigger_style(c).map(|s| super::outriggers::span(c, &s));
+            assert!(said.is_some_and(|s| (s - drawn).abs() < MM), "{t:?} {pos:?}: span {said:?} vs drawn {drawn}");
+        }
         assert!(AT.or_trans > half && half > retracted, "{t:?}: full > half > retracted");
         assert!((retracted - w).abs() < MM, "{t:?}: retracted pads sit at the carrier sides");
         assert!(of_part(&span(O::None).1, Part::Outrigger).is_empty(), "{t:?}: None draws no outriggers");
@@ -808,4 +815,208 @@ fn every_type_and_part_family_names_where_its_proportions_come_from() {
     unique.sort_unstable();
     unique.dedup();
     assert_eq!(unique.len(), keys.len(), "an entry is listed twice");
+}
+
+// ---------- Task 4.9: outriggers, legs and tracks ----------
+
+/// The types whose outriggers or legs are drawn by `outriggers.rs`.
+fn with_outriggers() -> Vec<CraneType> {
+    CraneType::ALL
+        .into_iter()
+        .filter(|t| {
+            let c = CraneParams::default_for(*t);
+            super::outrigger_style(&c).is_some()
+        })
+        .collect()
+}
+
+/// Pad centres of a build, in the order drawn.
+fn pad_centres(prims: &[Prim]) -> Vec<Vec2> {
+    prims
+        .iter()
+        .filter(|p| p.piece() == Piece::OutriggerPad)
+        .map(|p| {
+            let pts = p.points();
+            pts.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / pts.len().max(1) as f64)
+        })
+        .collect()
+}
+
+#[test]
+fn half_is_between_retracted_and_full() {
+    use OutriggerPosition as O;
+    let types = with_outriggers();
+    assert!(!types.is_empty());
+    for t in types {
+        let at = |pos: O| {
+            let p = crane(t, View::Plan, |c| c.outriggers.position = pos).clamped();
+            let LiftKind::Crane(c) = p.kind.clone() else { return (0.0_f64, 0.0_f64) };
+            let span = super::outrigger_style(&c).map_or(f64::NAN, |s| super::outriggers::span(&c, &s));
+            let drawn = pad_centres(&build(&p)).iter().map(|q| q.y.abs()).fold(0.0, f64::max) * 2.0;
+            (span, drawn)
+        };
+        let (full, half, retracted) = (at(O::Full), at(O::Half), at(O::Retracted));
+        assert!(retracted.0 < half.0 && half.0 < full.0, "{t:?}: {retracted:?} {half:?} {full:?}");
+        assert!(((retracted.0 + full.0) / 2.0 - half.0).abs() < MM, "{t:?}: half is not the midpoint");
+        for (span, drawn) in [full, half, retracted] {
+            assert!((span - drawn).abs() < MM, "{t:?}: span {span} vs drawn pads {drawn}");
+        }
+    }
+}
+
+#[test]
+fn retracted_pads_clear_the_ground() {
+    use OutriggerPosition as O;
+    for t in with_outriggers() {
+        for mats in [false, true] {
+            for pos in [O::Retracted, O::Half, O::Full] {
+                let p = crane(t, View::Elevation, |c| {
+                    c.outriggers.position = pos;
+                    c.outriggers.mats = mats;
+                });
+                let lows: Vec<f64> = build(&p).iter().filter(|q| q.piece() == Piece::OutriggerPad).map(Prim::min_y).collect();
+                assert!(!lows.is_empty(), "{t:?} {pos:?}: no pads");
+                for y in lows {
+                    match pos {
+                        O::Retracted => assert!(y > 0.0, "{t:?}: a retracted pad touches the ground"),
+                        _ => {
+                            let ground = if mats { defaults::MAT_T } else { 0.0 };
+                            assert!((y - ground).abs() < 1e-9, "{t:?} {pos:?} mats {mats}: pad at {y}, ground at {ground}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mats_only_under_deployed_pads() {
+    use OutriggerPosition as O;
+    for t in with_outriggers() {
+        for v in [View::Elevation, View::Plan] {
+            for pos in [O::Retracted, O::Half, O::Full] {
+                for mats in [false, true] {
+                    let p = crane(t, v, |c| {
+                        c.outriggers.position = pos;
+                        c.outriggers.mats = mats;
+                    });
+                    let prims = build(&p);
+                    let grounded = if pos == O::Retracted { 0 } else { count(&prims, Piece::OutriggerPad) };
+                    let want = if mats { grounded } else { 0 };
+                    assert_eq!(count(&prims, Piece::Mat), want, "{t:?} {v:?} {pos:?} mats {mats}");
+                }
+            }
+        }
+    }
+}
+
+/// The corners of a rectangle polyline: (min, max).
+fn extent(p: &Prim) -> (Vec2, Vec2) {
+    let pts = outline(p);
+    let lo = pts.iter().fold(Vec2::new(f64::MAX, f64::MAX), |a, q| Vec2::new(a.x.min(q.x), a.y.min(q.y)));
+    let hi = pts.iter().fold(Vec2::new(f64::MIN, f64::MIN), |a, q| Vec2::new(a.x.max(q.x), a.y.max(q.y)));
+    (lo, hi)
+}
+
+#[test]
+fn crawler_mats_lie_under_the_tracks() {
+    for t in [CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
+        let plan = build(&crane(t, View::Plan, |c| c.outriggers.mats = true));
+        let mats: Vec<(Vec2, Vec2)> = plan.iter().filter(|q| q.piece() == Piece::Mat).map(extent).collect();
+        let tracks: Vec<(Vec2, Vec2)> = plan.iter().filter(|q| q.piece() == Piece::Track).map(extent).collect();
+        assert_eq!(mats.len(), 2, "{t:?}: one mat under each track");
+        for (tlo, thi) in &tracks {
+            assert!(
+                mats.iter().any(|(lo, hi)| lo.x < tlo.x && lo.y < tlo.y && hi.x > thi.x && hi.y > thi.y),
+                "{t:?}: no mat holds the track {tlo:?}..{thi:?}"
+            );
+        }
+        let elev = build(&crane(t, View::Elevation, |c| c.outriggers.mats = true));
+        let mat: Vec<(Vec2, Vec2)> = elev.iter().filter(|q| q.piece() == Piece::Mat).map(extent).collect();
+        assert_eq!(mat.len(), 1, "{t:?}: the near track's mat");
+        let (lo, hi) = mat[0];
+        assert!(lo.y.abs() < 1e-9 && (hi.y - defaults::MAT_T).abs() < 1e-9, "{t:?}: mat from {} to {}", lo.y, hi.y);
+        let track_low = elev.iter().filter(|q| q.piece() == Piece::Track).map(Prim::min_y).fold(f64::MAX, f64::min);
+        assert!((track_low - defaults::MAT_T).abs() < 1e-9, "{t:?}: the track rests on the mat, not at {track_low}");
+        let track_x = elev.iter().filter(|q| q.piece() == Piece::Track).flat_map(outline).map(|q| q.x);
+        let (tx0, tx1) = track_x.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        assert!(lo.x < tx0 && hi.x > tx1, "{t:?}: the mat is longer than the track");
+        // Without mats nothing moves.
+        let bare = build(&crane(t, View::Elevation, |c| c.outriggers.mats = false));
+        assert_eq!(count(&bare, Piece::Mat), 0);
+        assert!(bare.iter().filter(|q| q.piece() == Piece::Track).map(Prim::min_y).fold(f64::MAX, f64::min).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn style_box_with_front_jack_adds_one_centre_jack() {
+    use super::outriggers::{self, Style};
+    use OutriggerPosition as O;
+    let mut c = CraneParams::default_for(CraneType::AllTerrain);
+    let boxed = Style::Box { stations: [3.0, -3.0], full_span: 7.0 };
+    let jacked = Style::BoxWithFrontJack { stations: [3.0, -3.0], full_span: 7.0, front_jack_x: 5.0 };
+    for pos in [O::Retracted, O::Half, O::Full] {
+        c.outriggers.position = pos;
+        c.outriggers.mats = true;
+        for (elevation, name) in [(true, "elevation"), (false, "plan")] {
+            let draw = |st: &Style| {
+                let mut s = Sink::new(Part::Outrigger);
+                if elevation {
+                    outriggers::elevation(&c, st, 1.7, &mut s);
+                } else {
+                    outriggers::plan(&c, st, 1.25, &mut s);
+                }
+                s.prims
+            };
+            let (a, b) = (draw(&boxed), draw(&jacked));
+            assert_eq!(count(&a, Piece::FrontJack), 0, "{pos:?} {name}");
+            assert_eq!(count(&b, Piece::FrontJack), 1, "{pos:?} {name}: one front jack");
+            assert_eq!(count(&b, Piece::OutriggerPad), count(&a, Piece::OutriggerPad) + 1, "{pos:?} {name}: the jack has its pad");
+            let jack = b.iter().find(|q| q.piece() == Piece::FrontJack).map(extent);
+            let (lo, hi) = jack.unwrap_or_default();
+            assert!(lo.x < 5.0 && hi.x > 5.0, "{pos:?} {name}: the jack is at its station");
+            if !elevation {
+                assert!(lo.y < 0.0 && hi.y > 0.0, "{pos:?}: the jack is on the centreline");
+            }
+        }
+        assert!((outriggers::span(&c, &boxed) - outriggers::span(&c, &jacked)).abs() < 1e-12, "the front jack does not widen the base");
+    }
+}
+
+#[test]
+fn spider_legs_reach_grows_with_position() {
+    use super::outriggers::{self, Style};
+    use OutriggerPosition as O;
+    let corners = [Vec2::new(1.0, 0.5), Vec2::new(1.0, -0.5), Vec2::new(-1.0, 0.5), Vec2::new(-1.0, -0.5)];
+    let legs = Style::SpiderLegs { corners, splay_deg: 35.0, reach_full: 4.0 };
+    let mut c = CraneParams::default_for(CraneType::MiniSpider);
+    let mut reaches = Vec::new();
+    for pos in [O::Retracted, O::Half, O::Full] {
+        c.outriggers.position = pos;
+        c.outriggers.mats = true;
+        reaches.push(outriggers::span(&c, &legs));
+        // Plan: four legs, four pads, each pad that far from the slew centre.
+        let mut s = Sink::new(Part::Outrigger);
+        outriggers::plan(&c, &legs, 0.5, &mut s);
+        assert_eq!(count(&s.prims, Piece::Leg), 4, "{pos:?}");
+        let pads = pad_centres(&s.prims);
+        assert_eq!(pads.len(), 4, "{pos:?}");
+        for q in &pads {
+            assert!((q.len() - outriggers::span(&c, &legs)).abs() < MM, "{pos:?}: pad at {} from the centre", q.len());
+        }
+        assert_eq!(count(&s.prims, Piece::Mat), if pos == O::Retracted { 0 } else { 4 }, "{pos:?}: mats only under deployed pads");
+        // Elevation: the two near legs, down from their hinges to their pads.
+        let mut e = Sink::new(Part::Outrigger);
+        outriggers::elevation(&c, &legs, 0.8, &mut e);
+        assert_eq!(count(&e.prims, Piece::Leg), 2, "{pos:?}");
+        let low = e.prims.iter().filter(|q| q.piece() == Piece::OutriggerPad).map(Prim::min_y).fold(f64::MAX, f64::min);
+        if pos == O::Retracted {
+            assert!(low > 0.0, "a retracted leg's pad is off the ground");
+        } else {
+            assert!((low - defaults::MAT_T).abs() < 1e-9, "{pos:?}: the pad stands on its mat");
+        }
+    }
+    assert!(reaches[0] < reaches[1] && reaches[1] < reaches[2], "{reaches:?}");
+    assert!((reaches[2] - 4.0).abs() < 1e-9 && ((reaches[0] + reaches[2]) / 2.0 - reaches[1]).abs() < 1e-9, "{reaches:?}");
 }

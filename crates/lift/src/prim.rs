@@ -57,6 +57,10 @@ pub enum Piece {
     OutriggerJack,
     OutriggerPad,
     Mat,
+    /// The truck-mounted crane's single front support jack.
+    FrontJack,
+    /// A spider leg, hinge to pad.
+    Leg,
     // superstructure
     House,
     CraneCab,
