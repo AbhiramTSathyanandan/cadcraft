@@ -145,6 +145,8 @@ Phase 3 (posing and the tool sections).
 | `crates/ui-egui/src/lib.rs` | `pub mod desktop_session;` | Register the module. |
 | `crates/ui-egui/src/dialogs.rs` | About: `desktop_session::about_ui(ui)`; version line shows `brand::VERSION` with `CADCraft <upstream version>` beneath | Stage and account line; Craneye CAD's own version. |
 | `crates/ui-egui/src/chrome.rs` | Start page version line shows `brand::VERSION` | Same version everywhere. |
+| `crates/ui-egui/src/chrome.rs` | Start page buttons come from `brand::START_ACTIONS` (New blank drawing, Open...); the buttons and the Recent rows get accessible names (`widget_info`) | Craneye Start wording; New (imperial) and the sample drawing stay in the menus; buttons reachable by name (AGENTS.md rule 21). |
+| `crates/ui-egui/tests/it/main.rs` | `mod start_page;` | Register the new test module. |
 
 ## Build facts
 

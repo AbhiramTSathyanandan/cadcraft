@@ -7,6 +7,9 @@ pub const APP_NAME: &str = "Craneye CAD";
 pub const BUNDLE_ID: &str = "com.craneye.cad";
 /// Craneye CAD's own version, shown in About. The upstream CADCraft version it is built on is shown beneath it.
 pub const VERSION: &str = "0.1.0";
+/// The Start page's actions: (English label, action `start_page` understands). "New" is metric
+/// (MEASUREINIT); imperial drawings and the sample drawing stay in the menus and OPTIONS.
+pub const START_ACTIONS: &[(&str, &str)] = &[("New blank drawing", "new"), ("Open...", "open")];
 /// The credit line the About dialog carries; the only place the upstream team is named in the UI.
 pub const BASED_ON: &str = "Based on CADCraft by the ArtCraft team";
 /// Whether the update check, its menu item, its dialog and its preference exist. Off: this fork is

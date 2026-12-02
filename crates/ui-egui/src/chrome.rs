@@ -531,10 +531,11 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     );
     let mut y = left.top() + 140.0;
     let mut action = None;
-    // craneye: "New" is metric (MEASUREINIT), so the second choice is imperial (was "New (metric)").
-    for (label, cmd) in [("Open...", "open"), ("New", "new"), ("New (imperial)", "new.imperial"), ("Open sample drawing", "sample")] {
+    // craneye: Start actions from brand.rs (New blank drawing, Open), each named for assistive tech.
+    for &(label, cmd) in crate::brand::START_ACTIONS {
         let br = Rect::from_min_size(pos2(left.left() + 34.0, y), vec2(220.0, 34.0));
         let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::t(label))); // craneye: accessible name
         crate::skin::nav_pill(&p, br.expand2(vec2(4.0, 1.0)), resp.hovered()); // craneye: was a 1 px outline
         p.text(pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), crate::theme::body(), b.text); // craneye: b
         if resp.clicked() {
@@ -558,6 +559,7 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     for (i, path) in app.ui.recent_files.iter().enumerate() {
         let row = Rect::from_min_size(pos2(main.left(), y), vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0), 42.0));
         let resp = ui.interact(row, ui.scope_id().with(("recent", i)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::menus::file_name(path))); // craneye: accessible name
         if resp.hovered() {
             p.rect_filled(row, 2.0, t.control_hover.gamma_multiply(0.5));
         }
