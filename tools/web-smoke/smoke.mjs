@@ -526,6 +526,7 @@ async function main() {
       const saved = await x("document.bytes", { format: "dxf" });
       const dxf = b64ToText(saved.data);
       assert(dxf.includes("LIFT"), "the saved DXF carries no LIFT parameters");
+      if (process.env.SMOKE_SAVE_LIFT_DXF) fs.writeFileSync(process.env.SMOKE_SAVE_LIFT_DXF, dxf);
       // Pose it again without saving, so only the reopened file can bring the saved angle back.
       const unsaved = target === 35 ? 50 : 20;
       await x("lift.set", { handle, params: { boom: { angleDeg: unsaved } } });
@@ -552,13 +553,24 @@ async function main() {
         let got = [];
         for (let i = 0; i < 200; i++) {
           const r = await ev(`__cmd('drawing.inspect', {entities: true, limit: 500})`);
-          got = ((r.ok && r.result.entities) || []).map((e) => e.type.toUpperCase()).sort();
+          got = ((r.ok && r.result.entities) || []).map((e) => e.type.toUpperCase().replace("BLOCK REFERENCE", "INSERT")).sort();
           if (got.length === kinds.length) break;
           await sleep(150);
         }
         assert(JSON.stringify(got) === JSON.stringify(kinds), `file has ${kinds.join(",")}; editor shows ${got.join(",")}`);
         const r = await ev(`__cmd('engine.execute', {command: 'document.bytes', params: {format: 'dxf'}}, 60000)`);
         assert(r.ok === true && b64ToText(r.result.data).includes("ENTITIES"), JSON.stringify(r).slice(0, 300));
+        // A crane an earlier build saved must still be a crane: lift.inspect answers for its reference.
+        if (old.includes("LIFT")) {
+          const ins = await ev(`__cmd('drawing.inspect', {entities: true, limit: 500})`);
+          const refs = ((ins.ok && ins.result.entities) || []).filter((e) => /insert|reference/i.test(e.type));
+          let lifts = 0;
+          for (const e of refs) {
+            const q = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle: e.handle } })})`);
+            if (q.ok === true) lifts++;
+          }
+          assert(lifts > 0, `the file carries LIFT data but none of its ${refs.length} block references answers lift.inspect`);
+        }
         return `${kinds.length} entities: ${[...new Set(kinds)].join(", ")}`;
       });
     }
