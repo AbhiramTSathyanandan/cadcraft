@@ -1,6 +1,6 @@
 [package]
 name = "cadcraft-lift"
-description = "Craneye CAD lift objects: parameters, limits and range clamping"
+description = "Craneye CAD lift objects: parameters, limits, clamping and drawing recipes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

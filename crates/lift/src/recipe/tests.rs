@@ -1,0 +1,564 @@
+use cadcraft_geom::Vec2;
+
+use super::defaults::{AT, CR};
+use super::*;
+use crate::params::*;
+use crate::prim::{Part, Piece, Prim};
+
+const PORTED: [CraneType; 4] = [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic];
+const MM: f64 = 1e-3;
+
+fn crane(t: CraneType, v: View, edit: impl FnOnce(&mut CraneParams)) -> LiftParams {
+    let mut p = LiftParams::default_for(t, v);
+    if let LiftKind::Crane(c) = &mut p.kind {
+        edit(c);
+    }
+    p
+}
+
+fn count(prims: &[Prim], piece: Piece) -> usize {
+    prims.iter().filter(|p| p.piece() == piece).count()
+}
+
+fn of_part(prims: &[Prim], part: Part) -> Vec<Prim> {
+    prims.iter().filter(|p| p.part() == part).cloned().collect()
+}
+
+fn near(a: Vec2, b: Vec2, tol: f64) -> bool {
+    a.dist(b) <= tol
+}
+
+/// Every vertex, circle edge and arc point a primitive draws.
+fn outline(p: &Prim) -> Vec<Vec2> {
+    match p {
+        Prim::Circle { c, r, .. } => (0..16).map(|i| *c + Vec2::from_angle(f64::from(i) * std::f64::consts::TAU / 16.0) * *r).collect(),
+        Prim::Arc { c, r, start, end, .. } => (0..=8).map(|i| *c + Vec2::from_angle(start + (end - start) * f64::from(i) / 8.0) * *r).collect(),
+        _ => p.points(),
+    }
+}
+
+#[test]
+fn boom_tip_matches_trig() {
+    for t in PORTED {
+        for v in [View::Elevation, View::Plan] {
+            for (len, ang) in [(20.0, 0.0), (30.0, 33.0), (45.0, 60.0), (60.0, 85.0)] {
+                let p = crane(t, v, |c| {
+                    c.boom.length_m = len;
+                    c.boom.angle_deg = ang;
+                });
+                let a = anchors(&p);
+                let LiftKind::Crane(c) = &p.clone().clamped().kind else { continue };
+                let (l, r) = (c.boom.length_m, c.boom.angle_deg.to_radians());
+                let want = match v {
+                    View::Elevation => a.boom_pivot + Vec2::new(l * r.cos(), l * r.sin()),
+                    View::Plan => a.boom_pivot + Vec2::new(l * r.cos(), 0.0),
+                };
+                assert!(near(a.boom_tip, want, MM), "{t:?} {v:?} {len} {ang}: tip {:?} want {want:?}", a.boom_tip);
+                assert_eq!(a.jib_tip, a.boom_tip, "no jib: the jib tip is the boom tip");
+
+                // The drawn boom starts at the pivot and ends at the tip.
+                let boom = of_part(&build(&p), Part::Boom);
+                let pts: Vec<Vec2> = boom.iter().flat_map(outline).collect();
+                let depth = CR.boom_depth.max(AT.boom_depth);
+                assert!(pts.iter().any(|q| near(*q, a.boom_pivot, depth)), "{t:?} {v:?}: boom does not start at the pivot");
+                assert!(pts.iter().any(|q| near(*q, a.boom_tip, depth)), "{t:?} {v:?}: boom does not reach the tip");
+                let reach = pts.iter().map(|q| q.dist(a.boom_pivot)).fold(0.0, f64::max);
+                assert!(reach <= a.boom_pivot.dist(a.boom_tip) + depth, "{t:?} {v:?}: boom drawn past its tip");
+            }
+        }
+    }
+}
+
+#[test]
+fn jib_tip_is_reported_by_trig_and_carries_the_hook() {
+    let p = crane(CraneType::AllTerrain, View::Elevation, |c| {
+        c.boom.angle_deg = 60.0;
+        c.jib = Some(JibParams { kind: JibKind::FixedFly, length_m: 12.0, offset_deg: 20.0 });
+    });
+    let a = anchors(&p);
+    let want = a.boom_tip + Vec2::from_angle(40f64.to_radians()) * 12.0;
+    assert!(near(a.jib_tip, want, MM), "{:?} want {want:?}", a.jib_tip);
+    assert!((a.hook.x - a.jib_tip.x).abs() < MM);
+    assert!((a.radius_m - a.hook.x.abs()).abs() < MM);
+}
+
+#[test]
+fn hook_hangs_vertical_below_tip() {
+    for t in PORTED {
+        for slew in [0.0, 180.0] {
+            for ang in (0..=85).step_by(5) {
+                let p = crane(t, View::Elevation, |c| {
+                    c.boom.angle_deg = f64::from(ang);
+                    c.slew_deg = slew;
+                });
+                let a = anchors(&p);
+                let LiftKind::Crane(c) = &p.clone().clamped().kind else { continue };
+                assert!((a.hook.x - a.boom_tip.x).abs() < MM, "{t:?} {ang}°: hook not under the tip");
+                let want_y = (a.boom_tip.y - c.hook_drop_m).max(0.0);
+                assert!((a.hook.y - want_y).abs() < MM, "{t:?} {ang}°: hook at {} want {want_y}", a.hook.y);
+                assert!(a.hook.y >= 0.0);
+                assert!((a.radius_m - a.hook.x.abs()).abs() < MM);
+
+                let prims = build(&p);
+                let hook = of_part(&prims, Part::Hook);
+                for q in &hook {
+                    for v in q.points() {
+                        assert!((v.x - a.hook.x).abs() <= AT.boom_depth, "{t:?} {ang}°: {:?} strays from the hoist line", q.piece());
+                        assert!(v.y >= a.hook.y - MM && v.y <= a.boom_tip.y + MM, "{t:?} {ang}°: hook part outside tip..hook");
+                    }
+                }
+                assert!(hook.iter().any(|q| q.piece() == Piece::Hook && (q.min_y() - a.hook.y).abs() < MM), "{t:?}: hook point");
+            }
+        }
+    }
+}
+
+#[test]
+fn slew_180_mirrors_superstructure_not_chassis() {
+    let upper = [Part::Superstructure, Part::Counterweight, Part::Boom, Part::Jib, Part::Hook];
+    for t in PORTED {
+        let at = |slew: f64| build(&crane(t, View::Elevation, |c| c.slew_deg = slew));
+        let front = at(0.0);
+        for (slew, mirrored) in [(180.0, true), (90.0, true), (270.0, true), (89.0, false), (271.0, false)] {
+            let other = at(slew);
+            let fixed = |ps: &[Prim]| ps.iter().filter(|p| !upper.contains(&p.part())).cloned().collect::<Vec<_>>();
+            let moved = |ps: &[Prim]| ps.iter().filter(|p| upper.contains(&p.part())).cloned().collect::<Vec<_>>();
+            assert_eq!(fixed(&other), fixed(&front), "{t:?} slew {slew}: the chassis moved");
+            let want: Vec<Prim> = if mirrored { moved(&front).into_iter().map(Prim::mirrored_x).collect() } else { moved(&front) };
+            assert_eq!(moved(&other), want, "{t:?} slew {slew}: upper works mirrored={mirrored} expected");
+        }
+        let a0 = anchors(&crane(t, View::Elevation, |_| {}));
+        let a1 = anchors(&crane(t, View::Elevation, |c| c.slew_deg = 180.0));
+        assert!(a0.boom_tip.x * a1.boom_tip.x < 0.0 || a0.boom_tip.x.abs() < MM, "{t:?}: the tip changes side");
+    }
+}
+
+#[test]
+fn plan_slew_rotates_the_upper_works_about_the_slew_centre() {
+    for t in PORTED {
+        let a0 = anchors(&crane(t, View::Plan, |_| {}));
+        let a = anchors(&crane(t, View::Plan, |c| c.slew_deg = 90.0));
+        assert!(near(a.hook, a0.hook.rotate(std::f64::consts::FRAC_PI_2), MM), "{t:?}");
+        assert!((a.radius_m - a0.radius_m).abs() < MM);
+        assert!((a.hook.len() - a.radius_m).abs() < MM, "{t:?}: plan radius is the hook's distance from the slew centre");
+    }
+}
+
+/// Pad centre y of the outrigger pads, furthest out.
+fn pad_reach(prims: &[Prim]) -> Option<f64> {
+    prims
+        .iter()
+        .filter(|p| p.piece() == Piece::OutriggerPad)
+        .map(|p| {
+            let pts = p.points();
+            pts.iter().map(|q| q.y).sum::<f64>() / pts.len() as f64
+        })
+        .map(f64::abs)
+        .reduce(f64::max)
+}
+
+#[test]
+fn plan_outrigger_span_matches_params() {
+    use OutriggerPosition as O;
+    for t in [CraneType::AllTerrain, CraneType::WheeledLattice] {
+        let span = |pos: O| {
+            let p = crane(t, View::Plan, |c| c.outriggers.position = pos);
+            let prims = build(&p);
+            (pad_reach(&prims), prims)
+        };
+        let width = |p: &LiftParams| match &p.kind {
+            LiftKind::Crane(c) => c.chassis.width_m,
+            _ => 0.0,
+        };
+        let w = width(&LiftParams::default_for(t, View::Plan));
+        let (full, prims) = span(O::Full);
+        assert_eq!(count(&prims, Piece::OutriggerPad), 4, "{t:?}: four pads");
+        assert!((full.unwrap_or(0.0) * 2.0 - AT.or_trans).abs() < MM, "{t:?}: full span is the ERP's transverse base");
+        let half = span(O::Half).0.unwrap_or(0.0) * 2.0;
+        let retracted = span(O::Retracted).0.unwrap_or(0.0) * 2.0;
+        assert!(AT.or_trans > half && half > retracted, "{t:?}: full > half > retracted");
+        assert!((retracted - w).abs() < MM, "{t:?}: retracted pads sit at the carrier sides");
+        assert!(of_part(&span(O::None).1, Part::Outrigger).is_empty(), "{t:?}: None draws no outriggers");
+
+        // pad size follows the parameter
+        let p = crane(t, View::Plan, |c| c.outriggers.pad_m = 1.2);
+        let pad = build(&p).into_iter().find(|q| q.piece() == Piece::OutriggerPad).map(|q| {
+            let xs: Vec<f64> = q.points().iter().map(|v| v.x).collect();
+            xs.iter().copied().fold(f64::MIN, f64::max) - xs.iter().copied().fold(f64::MAX, f64::min)
+        });
+        assert!((pad.unwrap_or(0.0) - 1.2).abs() < MM, "{t:?}: pad {pad:?}");
+    }
+    for t in [CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
+        for v in [View::Plan, View::Elevation] {
+            assert!(of_part(&build(&LiftParams::default_for(t, v)), Part::Outrigger).is_empty(), "{t:?}: crawlers have none");
+        }
+    }
+}
+
+#[test]
+fn axle_count_draws_that_many_wheels() {
+    for t in [CraneType::AllTerrain, CraneType::WheeledLattice] {
+        let l = crate::limits(t).axles;
+        for n in l.min..=l.max {
+            for len in [crate::limits(t).chassis_length.min, 12.0] {
+                let e = build(&crane(t, View::Elevation, |c| {
+                    c.chassis.axles = n;
+                    c.chassis.length_m = len;
+                }));
+                assert_eq!(count(&e, Piece::Wheel) as u32, n, "{t:?} elevation {n} axles");
+                let p = build(&crane(t, View::Plan, |c| c.chassis.axles = n));
+                assert_eq!(count(&p, Piece::Wheel) as u32, 2 * n, "{t:?} plan {n} axles");
+                // every wheel under the carrier body, none overlapping the next
+                let body = e.iter().find(|q| q.piece() == Piece::CarrierBody).map(Prim::points).unwrap_or_default();
+                let (x0, x1) = body.iter().fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.x), b.max(q.x)));
+                let mut xs: Vec<(f64, f64)> = e
+                    .iter()
+                    .filter_map(|q| match q {
+                        Prim::Circle { c, r, piece: Piece::Wheel, .. } => Some((c.x, *r)),
+                        _ => None,
+                    })
+                    .collect();
+                xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (x, r) in &xs {
+                    assert!(*x - r >= x0 - MM && *x + r <= x1 + MM, "{t:?} {n} axles on {len} m: wheel outside the carrier");
+                }
+                for w in xs.windows(2) {
+                    assert!(w[1].0 - w[0].0 >= w[0].1 * 2.0 - MM, "{t:?} {n} axles on {len} m: wheels overlap");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lattice_boom_has_pendant_lines_and_telescopic_has_none() {
+    for v in [View::Elevation, View::Plan] {
+        for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice] {
+            let p = build(&LiftParams::default_for(t, v));
+            assert!(count(&p, Piece::Pendant) > 0, "{t:?} {v:?}: pendants");
+            assert!(count(&p, Piece::Chord) >= 2 && count(&p, Piece::Lacing) > 0, "{t:?} {v:?}: chords and lacing");
+            assert_eq!(count(&p, Piece::BoomSection), 0, "{t:?} {v:?}");
+        }
+        for t in [CraneType::AllTerrain, CraneType::CrawlerTelescopic] {
+            let p = build(&LiftParams::default_for(t, v));
+            assert_eq!(count(&p, Piece::Pendant), 0, "{t:?} {v:?}");
+            assert_eq!(count(&p, Piece::Chord) + count(&p, Piece::Lacing), 0, "{t:?} {v:?}");
+        }
+    }
+    // pendants run from the mast top to the boom head
+    let p = LiftParams::default_for(CraneType::CrawlerLattice, View::Elevation);
+    let a = anchors(&p);
+    let prims = build(&p);
+    let pend = prims.iter().find(|q| q.piece() == Piece::Pendant).map(Prim::points).unwrap_or_default();
+    let apex = prims
+        .iter()
+        .filter(|q| q.piece() == Piece::AFrame)
+        .flat_map(Prim::points)
+        .fold(Vec2::new(0.0, f64::MIN), |m, q| if q.y > m.y { q } else { m });
+    assert!(pend.iter().any(|q| near(*q, apex, MM)), "pendant from the A-frame apex");
+    assert!(pend.iter().any(|q| near(*q, a.boom_tip, CR.boom_depth)), "pendant to the boom head");
+}
+
+#[test]
+fn telescopic_boom_draws_its_sections_nested_to_the_tip() {
+    for t in [CraneType::AllTerrain, CraneType::CrawlerTelescopic] {
+        let l = crate::limits(t).boom_sections;
+        for n in l.min..=l.max {
+            for len in [crate::limits(t).boom_length.min, 40.0] {
+                let p = crane(t, View::Elevation, |c| {
+                    c.boom.sections = n;
+                    c.boom.length_m = len;
+                });
+                let prims = build(&p);
+                assert_eq!(count(&prims, Piece::BoomSection) as u32, n, "{t:?} {n} sections");
+                let a = anchors(&p);
+                let far = prims.iter().filter(|q| q.piece() == Piece::BoomSection).flat_map(Prim::points);
+                let reach = far.map(|q| (q - a.boom_pivot).dot((a.boom_tip - a.boom_pivot).normalized())).fold(f64::MIN, f64::max);
+                assert!((reach - a.boom_pivot.dist(a.boom_tip)).abs() < MM, "{t:?} {n} sections on {len} m: reach {reach}");
+            }
+        }
+    }
+}
+
+#[test]
+fn defaults_match_erp_class_defaults() -> Result<(), String> {
+    // Deliberate ruling (Task 2.2 addendum): the source of truth is drawing.ts in the ERP's
+    // backend repository, which is not part of this one. Where that repository is not
+    // checked out beside this one the comparison cannot run; the test says so and passes.
+    let Some(src) = erp_drawing_ts()? else { return Ok(()) };
+    for (name, ours) in [("AT", AT.fields().to_vec()), ("CR", CR.fields().to_vec())] {
+        let theirs = parse_ts_const(&src, name);
+        assert!(!theirs.is_empty(), "const {name} not found in drawing.ts");
+        let mut ours_sorted: Vec<_> = ours.iter().map(|(k, _)| *k).collect();
+        let mut theirs_sorted: Vec<_> = theirs.iter().map(|(k, _)| k.as_str()).collect();
+        ours_sorted.sort_unstable();
+        theirs_sorted.sort_unstable();
+        assert_eq!(ours_sorted, theirs_sorted, "{name}: field names differ");
+        for (k, v) in &theirs {
+            let mine = ours.iter().find(|(o, _)| o == k).map(|(_, x)| *x);
+            assert_eq!(mine, Some(*v), "{name}.{k}: drawing.ts says {v}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn type_defaults_draw_the_erp_class_default_crane() {
+    // limits.rs holds the defaults; the four ported types must start from the ERP's class
+    // default crane, or `default_for` draws a different machine from the lift-plan sheet.
+    for t in [CraneType::AllTerrain, CraneType::WheeledLattice] {
+        let LiftKind::Crane(c) = LiftParams::default_for(t, View::Elevation).kind else { continue };
+        assert_eq!((c.chassis.length_m, c.chassis.width_m, c.outriggers.pad_m), (AT.carrier_l, AT.carrier_w, AT.pad), "{t:?}");
+        assert_eq!(c.chassis.axles, 5, "{t:?}: drawing.ts draws five axles when none are measured");
+    }
+    for t in [CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
+        let LiftKind::Crane(c) = LiftParams::default_for(t, View::Elevation).kind else { continue };
+        assert_eq!((c.chassis.length_m, c.chassis.track_gauge_m, c.chassis.track_shoe_m), (CR.track_l, CR.gauge, CR.shoe), "{t:?}");
+    }
+}
+
+fn erp_drawing_ts() -> Result<Option<String>, String> {
+    let backend = match std::env::var_os("CRANEYE_ERP_BACKEND") {
+        Some(b) => std::path::PathBuf::from(b),
+        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..").join("backend"),
+    };
+    if !backend.join(".git").exists() {
+        println!("defaults_match_erp_class_defaults skipped: no ERP backend repository at {}", backend.display());
+        return Ok(None);
+    }
+    // The repository is there, so from here on a failure is a real one (the file moved, or
+    // git is missing), not a reason to skip.
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&backend)
+        .args(["show", "origin/development:apps/api/src/lib/lift-plan-v2/drawing.ts"])
+        .output();
+    let out = match out {
+        Ok(o) if o.status.success() => o.stdout,
+        Ok(o) => return Err(format!("git show drawing.ts failed in {}: {}", backend.display(), String::from_utf8_lossy(&o.stderr))),
+        Err(e) => return Err(format!("could not run git in {}: {e}", backend.display())),
+    };
+    Ok(Some(String::from_utf8_lossy(&out).into_owned()))
+}
+
+/// The numeric fields of `const NAME = { key: number, ... }` in a TypeScript source.
+fn parse_ts_const(src: &str, name: &str) -> Vec<(String, f64)> {
+    let Some(start) = src.find(&format!("const {name} = {{")) else { return Vec::new() };
+    let body = &src[start..];
+    let body = &body[body.find('{').unwrap_or(0) + 1..body.find('}').unwrap_or(body.len())];
+    body.split([',', '\n'])
+        .filter_map(|kv| {
+            let (k, v) = kv.split_once(':')?;
+            Some((k.trim().to_string(), v.trim().parse::<f64>().ok()?))
+        })
+        .collect()
+}
+
+fn has(prims: &[Prim], piece: Piece, part: Part) -> bool {
+    prims.iter().any(|p| p.piece() == piece && p.part() == part)
+}
+
+#[test]
+fn must_show_all_terrain() {
+    let e = build(&LiftParams::default_for(CraneType::AllTerrain, View::Elevation));
+    for (piece, part) in [
+        (Piece::CarrierBody, Part::Chassis),
+        (Piece::DriverCab, Part::Chassis),
+        (Piece::Wheel, Part::Chassis),
+        (Piece::House, Part::Superstructure),
+        (Piece::CraneCab, Part::Superstructure),
+        (Piece::BoomSection, Part::Boom),
+        (Piece::OutriggerJack, Part::Outrigger),
+        (Piece::OutriggerPad, Part::Outrigger),
+        (Piece::Slab, Part::Counterweight),
+        (Piece::HookBlock, Part::Hook),
+        (Piece::HoistLine, Part::Hook),
+    ] {
+        assert!(has(&e, piece, part), "all-terrain elevation lacks {piece:?}");
+    }
+    // driver cab at the front, crane cab on the superstructure above the deck
+    let cab_x = e.iter().filter(|p| p.piece() == Piece::DriverCab).flat_map(Prim::points).map(|v| v.x).fold(f64::MIN, f64::max);
+    let body_x = e.iter().filter(|p| p.piece() == Piece::CarrierBody).flat_map(Prim::points).map(|v| v.x).fold(f64::MIN, f64::max);
+    assert!((cab_x - body_x).abs() < MM, "driver cab at the carrier front");
+    let p = build(&LiftParams::default_for(CraneType::AllTerrain, View::Plan));
+    assert_eq!(count(&p, Piece::OutriggerBeam), 4);
+    assert_eq!(count(&p, Piece::OutriggerPad), 4);
+}
+
+#[test]
+fn must_show_wheeled_lattice() {
+    let e = build(&LiftParams::default_for(CraneType::WheeledLattice, View::Elevation));
+    for (piece, part) in [
+        (Piece::CarrierBody, Part::Chassis),
+        (Piece::Wheel, Part::Chassis),
+        (Piece::OutriggerPad, Part::Outrigger),
+        (Piece::Chord, Part::Boom),
+        (Piece::Lacing, Part::Boom),
+        (Piece::AFrame, Part::Superstructure),
+        (Piece::Pendant, Part::Boom),
+        (Piece::HookBlock, Part::Hook),
+    ] {
+        assert!(has(&e, piece, part), "wheeled lattice elevation lacks {piece:?}");
+    }
+}
+
+#[test]
+fn must_show_crawler_lattice() {
+    let e = build(&LiftParams::default_for(CraneType::CrawlerLattice, View::Elevation));
+    assert_eq!(count(&e, Piece::Track), 4, "one track outline: two runs and two ends");
+    assert_eq!(count(&e, Piece::TrackWheel), 2, "idler and sprocket");
+    for (piece, part) in [
+        (Piece::Carbody, Part::Chassis),
+        (Piece::Chord, Part::Boom),
+        (Piece::Pendant, Part::Boom),
+        (Piece::AFrame, Part::Superstructure),
+        (Piece::Slab, Part::Counterweight),
+    ] {
+        assert!(has(&e, piece, part), "crawler lattice elevation lacks {piece:?}");
+    }
+    let p = build(&LiftParams::default_for(CraneType::CrawlerLattice, View::Plan));
+    assert_eq!(count(&p, Piece::Track), 2, "two tracks in plan");
+    let ys: Vec<f64> = p
+        .iter()
+        .filter(|q| q.piece() == Piece::Track)
+        .map(|q| {
+            let pts = q.points();
+            pts.iter().map(|v| v.y).sum::<f64>() / pts.len() as f64
+        })
+        .collect();
+    assert!((ys.iter().copied().fold(f64::MIN, f64::max) - ys.iter().copied().fold(f64::MAX, f64::min) - CR.gauge).abs() < MM);
+    // counterweight at the rear: behind the slew centre when facing front
+    let cw = of_part(&e, Part::Counterweight);
+    assert!(cw.iter().flat_map(Prim::points).all(|v| v.x < 0.0));
+}
+
+#[test]
+fn must_show_crawler_telescopic() {
+    for v in [View::Elevation, View::Plan] {
+        let e = build(&LiftParams::default_for(CraneType::CrawlerTelescopic, v));
+        assert!(count(&e, Piece::Track) > 0, "{v:?}");
+        assert!(count(&e, Piece::BoomSection) > 0, "{v:?}");
+        assert_eq!(count(&e, Piece::Pendant) + count(&e, Piece::AFrame), 0, "{v:?}");
+        assert!(of_part(&e, Part::Outrigger).is_empty(), "{v:?}");
+    }
+}
+
+#[test]
+fn nothing_is_drawn_below_ground_in_elevation() {
+    for t in CraneType::ALL {
+        for slew in [0.0, 180.0] {
+            for ang in [0.0, 30.0, 85.0] {
+                for pos in [OutriggerPosition::Full, OutriggerPosition::Retracted, OutriggerPosition::None] {
+                    let p = crane(t, View::Elevation, |c| {
+                        c.slew_deg = slew;
+                        c.boom.angle_deg = ang;
+                        c.outriggers.position = pos;
+                        c.outriggers.mats = true;
+                        c.hook_drop_m = 1e6;
+                    });
+                    for q in build(&p) {
+                        assert!(q.min_y() >= -MM, "{t:?} {slew} {ang} {pos:?}: {:?} below ground ({})", q.piece(), q.min_y());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wheels_touch_the_ground_only_off_outriggers() {
+    use OutriggerPosition as O;
+    for (pos, on_ground) in [(O::Full, false), (O::Half, false), (O::Retracted, true), (O::None, true)] {
+        let e = build(&crane(CraneType::AllTerrain, View::Elevation, |c| c.outriggers.position = pos));
+        let low = e.iter().filter(|q| q.piece() == Piece::Wheel).map(Prim::min_y).fold(f64::MAX, f64::min);
+        assert_eq!(low.abs() < MM, on_ground, "{pos:?}: wheel bottom at {low}");
+        if !on_ground {
+            let pads = e.iter().filter(|q| q.piece() == Piece::OutriggerPad).map(Prim::min_y).fold(f64::MAX, f64::min);
+            assert!(pads.abs() < MM, "{pos:?}: pads stand on the ground");
+        }
+    }
+}
+
+#[test]
+fn tail_swing_reaches_the_back_of_the_counterweight() {
+    for t in PORTED {
+        let p = LiftParams::default_for(t, View::Plan);
+        let a = anchors(&p);
+        let prims = build(&p);
+        let far = prims
+            .iter()
+            .filter(|q| matches!(q.part(), Part::Superstructure | Part::Counterweight))
+            .flat_map(outline)
+            .map(Vec2::len)
+            .fold(0.0, f64::max);
+        assert!((far - a.tail_swing_m).abs() < 0.05, "{t:?}: farthest {far} vs tail {}", a.tail_swing_m);
+        let none = anchors(&crane(t, View::Plan, |c| c.counterweight.slabs = 0));
+        assert!(none.tail_swing_m < a.tail_swing_m, "{t:?}: no slabs, shorter tail");
+    }
+}
+
+#[test]
+fn build_is_total_and_deterministic_for_every_kind() {
+    let wild = |t: CraneType, v: View| {
+        crane(t, v, |c| {
+            c.chassis.length_m = f64::NAN;
+            c.chassis.width_m = 1e9;
+            c.chassis.axles = 40;
+            c.boom.length_m = f64::INFINITY;
+            c.boom.angle_deg = -50.0;
+            c.boom.sections = 99;
+            c.slew_deg = -1e20;
+            c.counterweight.slabs = 99;
+            c.jib = Some(JibParams { kind: JibKind::Luffing, length_m: 1e9, offset_deg: 1e9 });
+            c.hook_drop_m = f64::NAN;
+        })
+    };
+    let mut all: Vec<LiftParams> = Vec::new();
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            all.push(LiftParams::default_for(t, v));
+            all.push(wild(t, v));
+        }
+    }
+    for v in [View::Elevation, View::Plan] {
+        for shape in [LoadShape::Box, LoadShape::VesselHorizontal, LoadShape::VesselVertical, LoadShape::Beam, LoadShape::Module] {
+            all.push(LiftParams {
+                version: LIFT_VERSION,
+                view: v,
+                kind: LiftKind::Load(LoadParams { shape, width_m: f64::NAN, ..LoadParams::default() }),
+            });
+        }
+        for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::Shackle, RiggingKind::SpreaderBeam, RiggingKind::LiftingBeam] {
+            all.push(LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(RiggingParams { kind, length_m: 0.1, spread_m: 50.0 }) });
+        }
+        for kind in [SiteKind::Building, SiteKind::PipeRack, SiteKind::Tank, SiteKind::Fence, SiteKind::Road, SiteKind::GroundLine] {
+            all.push(LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(SiteParams { kind, ..SiteParams::default() }) });
+        }
+    }
+    for p in &all {
+        let prims = build(p);
+        assert!(!prims.is_empty(), "{p:?} draws nothing");
+        assert_eq!(prims, build(p), "{p:?} not deterministic");
+        for q in &prims {
+            assert!(outline(q).iter().all(|v| v.x.is_finite() && v.y.is_finite()), "{p:?}: non-finite {q:?}");
+        }
+        let a = anchors(p);
+        assert!(a.radius_m.is_finite() && a.tail_swing_m.is_finite());
+    }
+}
+
+#[test]
+fn placeholder_types_still_draw_chassis_boom_and_hook() {
+    for t in CraneType::ALL.into_iter().filter(|t| !PORTED.contains(t)) {
+        for v in [View::Elevation, View::Plan] {
+            let p = LiftParams::default_for(t, v);
+            let prims = build(&p);
+            let a = anchors(&p);
+            for part in [Part::Chassis, Part::Superstructure, Part::Boom, Part::Hook] {
+                assert!(!of_part(&prims, part).is_empty(), "{t:?} {v:?} lacks {part:?}");
+            }
+            let line = prims.iter().find(|q| q.piece() == Piece::BoomLine).map(Prim::points).unwrap_or_default();
+            assert!(line.iter().any(|q| near(*q, a.boom_pivot, MM)) && line.iter().any(|q| near(*q, a.boom_tip, MM)), "{t:?} {v:?}");
+        }
+    }
+}

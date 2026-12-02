@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="417.00" height="608.02" viewBox="0 0 417.00 608.02" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="588.02" x2="417.00" y2="588.02" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="90.00" y1="0.00" x2="90.00" y2="608.02" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="Outline" points="20.00,588.02 160.00,588.02 160.00,558.02 20.00,558.02"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="60.00,558.02 120.00,558.02 120.00,534.02 60.00,534.02"/>
+</g>
+<g data-part="boom">
+<line data-piece="BoomLine" x1="90.00" y1="546.02" x2="390.00" y2="26.40"/>
+<circle data-piece="BoomHead" cx="390.00" cy="26.40" r="6.40"/>
+<circle data-piece="FootPin" cx="90.00" cy="546.02" r="3.60"/>
+</g>
+<g data-part="hook">
+<line data-piece="HoistLine" x1="388.20" y1="30.40" x2="386.40" y2="76.40"/>
+<line data-piece="HoistLine" x1="389.40" y1="30.40" x2="388.80" y2="76.40"/>
+<line data-piece="HoistLine" x1="390.60" y1="30.40" x2="391.20" y2="76.40"/>
+<line data-piece="HoistLine" x1="391.80" y1="30.40" x2="393.60" y2="76.40"/>
+<polygon data-piece="HookBlock" points="383.00,96.40 397.00,96.40 397.00,76.40 383.00,76.40"/>
+<line data-piece="Hook" x1="394.00" y1="96.40" x2="394.00" y2="102.40"/>
+<path data-piece="Hook" d="M 386.00,102.40 A 4.00 4.00 0 0 0 394.00,102.40"/>
+<line data-piece="Hook" x1="386.00" y1="102.40" x2="386.00" y2="100.00"/>
+</g>
+</svg>

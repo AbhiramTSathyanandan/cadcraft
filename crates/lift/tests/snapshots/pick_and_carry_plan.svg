@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="270.21" height="80.00" viewBox="0 0 270.21 80.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="40.00" x2="270.21" y2="40.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="70.00" y1="0.00" x2="70.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="Outline" points="20.00,60.00 120.00,60.00 120.00,20.00 20.00,20.00"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="40.00,60.00 100.00,60.00 100.00,20.00 40.00,20.00"/>
+</g>
+<g data-part="boom">
+<line data-piece="BoomLine" x1="70.00" y1="40.00" x2="243.21" y2="40.00"/>
+</g>
+<g data-part="hook">
+<circle data-piece="HookBlock" cx="243.21" cy="40.00" r="7.00"/>
+</g>
+</svg>

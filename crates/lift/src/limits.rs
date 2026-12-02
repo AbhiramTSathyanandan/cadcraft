@@ -1,8 +1,12 @@
 //! The one table of minimums, maximums and defaults for every crane type.
 //!
 //! PROVISIONAL: these are sensible engineering ranges, not brochure data. They are to be
-//! reviewed and tuned against manufacturer dimension pages. A field a type does not take is a
-//! fixed range (`min == max == def`), so clamping resets it.
+//! reviewed and tuned against manufacturer dimension pages. The defaults of the four types the
+//! ERP's lift-plan sheet draws (all-terrain, wheeled lattice, crawler lattice, crawler
+//! telescopic) follow its class defaults (`recipe/defaults.rs`: carrier length 12, width 2.55,
+//! pad 0.6, five axles; track length 9, gauge 7, shoe 1.2), so `default_for` draws the
+//! sheet's crane. A field a type does not take is a fixed range (`min == max == def`), so
+//! clamping resets it.
 
 use crate::params::{CraneType, JibKind, OutriggerPosition};
 
@@ -137,8 +141,8 @@ pub fn limits(t: CraneType) -> Limits {
     match t {
         CraneType::AllTerrain => Limits {
             chassis_length: Range::new(6.0, 20.0, 12.0),
-            chassis_width: Range::new(2.2, 3.2, 2.75),
-            axles: Steps::new(2, 9, 4),
+            chassis_width: Range::new(2.2, 3.2, 2.55),
+            axles: Steps::new(2, 9, 5),
             boom_length: Range::new(8.0, 120.0, 40.0),
             boom_sections: Steps::new(1, 9, 5),
             jib_kinds: &[FixedFly, SwingAway, Luffing],
@@ -149,7 +153,7 @@ pub fn limits(t: CraneType) -> Limits {
             superlift_mast: Range::new(5.0, 40.0, 15.0),
             superlift_radius: Range::new(3.0, 30.0, 12.0),
             outriggers: ALL_OUTRIGGERS,
-            pad: Range::new(0.4, 1.5, 0.8),
+            pad: Range::new(0.4, 1.5, 0.6),
             ..b
         },
         CraneType::RoughTerrain => Limits {
@@ -182,7 +186,7 @@ pub fn limits(t: CraneType) -> Limits {
         },
         CraneType::CrawlerLattice => Limits {
             chassis_length: Range::new(4.0, 20.0, 9.0),
-            track_gauge: Range::new(3.0, 12.0, 6.0),
+            track_gauge: Range::new(3.0, 12.0, 7.0),
             track_shoe: Range::new(0.6, 2.5, 1.2),
             boom_length: Range::new(10.0, 200.0, 60.0),
             boom_angle: Range::new(0.0, 85.0, 75.0),
@@ -197,9 +201,9 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::CrawlerTelescopic => Limits {
-            chassis_length: Range::new(3.0, 12.0, 6.0),
-            track_gauge: Range::new(2.0, 8.0, 3.5),
-            track_shoe: Range::new(0.5, 1.5, 0.8),
+            chassis_length: Range::new(3.0, 12.0, 9.0),
+            track_gauge: Range::new(2.0, 8.0, 7.0),
+            track_shoe: Range::new(0.5, 1.5, 1.2),
             boom_length: Range::new(6.0, 60.0, 25.0),
             boom_sections: Steps::new(2, 8, 4),
             jib_kinds: &[SwingAway],
@@ -210,8 +214,8 @@ pub fn limits(t: CraneType) -> Limits {
         },
         CraneType::WheeledLattice => Limits {
             chassis_length: Range::new(6.0, 20.0, 12.0),
-            chassis_width: Range::new(2.5, 4.0, 3.0),
-            axles: Steps::new(4, 9, 6),
+            chassis_width: Range::new(2.5, 4.0, 2.55),
+            axles: Steps::new(4, 9, 5),
             boom_length: Range::new(10.0, 150.0, 50.0),
             boom_angle: Range::new(0.0, 85.0, 70.0),
             jib_kinds: &[FixedFly, Luffing],
@@ -222,7 +226,7 @@ pub fn limits(t: CraneType) -> Limits {
             superlift_mast: Range::new(6.0, 50.0, 18.0),
             superlift_radius: Range::new(4.0, 35.0, 14.0),
             outriggers: ALL_OUTRIGGERS,
-            pad: Range::new(0.4, 1.5, 0.8),
+            pad: Range::new(0.4, 1.5, 0.6),
             ..b
         },
         CraneType::Tower => Limits {

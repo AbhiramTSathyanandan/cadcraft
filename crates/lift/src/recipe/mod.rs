@@ -1,0 +1,298 @@
+//! Recipes: a lift object's parameters turned into drawn primitives.
+//!
+//! A crane is a chassis recipe (`carrier`, `crawler`) plus a boom recipe (`boom_telescopic`,
+//! `boom_lattice`) plus the `hook`, as in the ERP's lift-plan sheet where what the crane stands
+//! on and what its boom is made of are independent. The six types without their own recipe yet
+//! are drawn by `generic`.
+//!
+//! Coordinates are metres. Elevation: origin at the slew centre on the ground, +x the chassis
+//! front, +y up. Plan: origin at the slew centre, +x the chassis front, +y the crane's left.
+//! The upper works (superstructure, counterweight, boom, hook) are built facing +x and then
+//! placed: mirrored in elevation when the slew points them backwards, rotated by the slew in
+//! plan. The chassis is never moved.
+
+mod boom_lattice;
+mod boom_telescopic;
+mod carrier;
+mod crawler;
+pub(crate) mod defaults;
+mod generic;
+mod hook;
+mod objects;
+
+use cadcraft_geom::Vec2;
+
+use crate::params::{CraneParams, CraneType, LiftKind, LiftParams, View};
+use crate::prim::{Part, Piece, Prim, Sink};
+
+/// The points a lift object can be dimensioned or attached by, in the object's own view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchors {
+    pub slew_centre: Vec2,
+    pub boom_pivot: Vec2,
+    pub boom_tip: Vec2,
+    /// The boom tip when there is no jib.
+    pub jib_tip: Vec2,
+    pub hook: Vec2,
+    /// Horizontal distance from the slew centre to the hook.
+    pub radius_m: f64,
+    /// Distance from the slew centre to the rearmost point of the superstructure or
+    /// counterweight.
+    pub tail_swing_m: f64,
+}
+
+/// The primitives that draw `p`. Total for any input (the parameters are clamped first) and
+/// deterministic: the same parameters give the same primitives in the same order.
+pub fn build(p: &LiftParams) -> Vec<Prim> {
+    let p = p.clone().clamped();
+    match &p.kind {
+        LiftKind::Crane(c) => build_crane(c, p.view),
+        LiftKind::Load(l) => objects::load(l, p.view),
+        LiftKind::Rigging(r) => objects::rigging(r, p.view),
+        LiftKind::Site(s) => objects::site(s, p.view),
+    }
+}
+
+/// The anchor points of `p` in its view. Loads, rigging and site objects anchor at their
+/// origin.
+pub fn anchors(p: &LiftParams) -> Anchors {
+    let p = p.clone().clamped();
+    let LiftKind::Crane(c) = &p.kind else {
+        let o = Vec2::ZERO;
+        return Anchors { slew_centre: o, boom_pivot: o, boom_tip: o, jib_tip: o, hook: o, radius_m: 0.0, tail_swing_m: 0.0 };
+    };
+    let pose = Pose::of(c);
+    let place = |v: Vec2| -> Vec2 {
+        match p.view {
+            View::Elevation if faces_rear(c.slew_deg) => Vec2::new(-v.x, v.y),
+            View::Elevation => v,
+            View::Plan => Vec2::new(v.x, 0.0).rotate(c.slew_deg.to_radians()),
+        }
+    };
+    Anchors {
+        slew_centre: Vec2::ZERO,
+        boom_pivot: place(pose.frame.pivot),
+        boom_tip: place(pose.tip),
+        jib_tip: place(pose.jib_tip),
+        hook: place(pose.hook),
+        radius_m: pose.hook.x.abs(),
+        tail_swing_m: pose.frame.tail,
+    }
+}
+
+/// In elevation the upper works face the chassis rear (−x) when the slew is between 90° and
+/// 270° inclusive. No foreshortening is drawn.
+pub(crate) fn faces_rear(slew_deg: f64) -> bool {
+    (90.0..=270.0).contains(&slew_deg)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chassis {
+    Carrier,
+    Crawler,
+    Generic,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Boom {
+    Telescopic,
+    Lattice,
+    Line,
+}
+
+fn family(t: CraneType) -> (Chassis, Boom) {
+    match t {
+        CraneType::AllTerrain => (Chassis::Carrier, Boom::Telescopic),
+        CraneType::WheeledLattice => (Chassis::Carrier, Boom::Lattice),
+        CraneType::CrawlerLattice => (Chassis::Crawler, Boom::Lattice),
+        CraneType::CrawlerTelescopic => (Chassis::Crawler, Boom::Telescopic),
+        _ => (Chassis::Generic, Boom::Line),
+    }
+}
+
+/// What a chassis gives the upper works, facing +x in elevation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Frame {
+    /// Boom foot pin.
+    pub pivot: Vec2,
+    pub boom_depth: f64,
+    /// Rearmost point of the upper works behind the slew centre (a positive distance).
+    pub tail: f64,
+    /// The mast a lattice boom's pendants run from.
+    pub aframe: AFrame,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AFrame {
+    pub front_foot: Vec2,
+    pub back_foot: Vec2,
+    pub apex: Vec2,
+}
+
+/// The boom posed by the parameters, facing +x in elevation.
+pub(crate) struct Pose {
+    pub frame: Frame,
+    pub dir: Vec2,
+    pub tip: Vec2,
+    pub jib_tip: Vec2,
+    pub hook: Vec2,
+}
+
+impl Pose {
+    fn of(c: &CraneParams) -> Pose {
+        let frame = match family(c.crane_type).0 {
+            Chassis::Carrier => carrier::frame(c),
+            Chassis::Crawler => crawler::frame(c),
+            Chassis::Generic => generic::frame(c),
+        };
+        let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
+        let tip = frame.pivot + dir * c.boom.length_m;
+        let jib_tip = match c.jib {
+            Some(j) => tip + Vec2::from_angle((c.boom.angle_deg - j.offset_deg).to_radians()) * j.length_m,
+            None => tip,
+        };
+        let hook = Vec2::new(jib_tip.x, (jib_tip.y - c.hook_drop_m).max(0.0));
+        Pose { frame, dir, tip, jib_tip, hook }
+    }
+}
+
+/// A straight member to draw: `at(t)` is the point `t` metres along it from the foot. In plan
+/// `axis` is the horizontal projection of the boom direction, so the same recipe draws both
+/// views and every point lands where the projection puts it.
+pub(crate) struct Member {
+    pub foot: Vec2,
+    pub axis: Vec2,
+    pub length: f64,
+    pub depth: f64,
+}
+
+impl Member {
+    pub fn at(&self, t: f64, off: f64) -> Vec2 {
+        self.foot + self.axis * t + self.axis.normalized().perp() * off
+    }
+
+    /// A rectangle of `depth` centred on the member from `t0` to `t1`.
+    pub fn band(&self, t0: f64, t1: f64, depth: f64) -> Vec<Vec2> {
+        let h = depth / 2.0;
+        vec![self.at(t0, h), self.at(t1, h), self.at(t1, -h), self.at(t0, -h)]
+    }
+}
+
+fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
+    let pose = Pose::of(c);
+    let (chassis, boom) = family(c.crane_type);
+    let mut base = Sink::new(Part::Chassis);
+    let mut up = Sink::new(Part::Superstructure);
+    match view {
+        View::Elevation => {
+            match chassis {
+                Chassis::Carrier => {
+                    carrier::chassis_elevation(c, &mut base);
+                    carrier::upper_elevation(c, &pose.frame, &mut up);
+                }
+                Chassis::Crawler => {
+                    crawler::chassis_elevation(c, &mut base);
+                    crawler::upper_elevation(c, &pose.frame, &mut up);
+                }
+                Chassis::Generic => {
+                    generic::chassis_elevation(c, &mut base);
+                    generic::upper_elevation(&pose.frame, &mut up);
+                }
+            }
+            let m = Member { foot: pose.frame.pivot, axis: pose.dir, length: c.boom.length_m, depth: pose.frame.boom_depth };
+            boom_elevation(c, boom, &pose, &m, &mut up);
+            hook::elevation(pose.jib_tip, pose.hook, &mut up);
+            let mirror = faces_rear(c.slew_deg);
+            base.prims.extend(up.prims.into_iter().map(|p| if mirror { p.mirrored_x() } else { p }));
+        }
+        View::Plan => {
+            match chassis {
+                Chassis::Carrier => {
+                    carrier::chassis_plan(c, &mut base);
+                    carrier::upper_plan(c, &pose.frame, &mut up);
+                }
+                Chassis::Crawler => {
+                    crawler::chassis_plan(c, &mut base);
+                    crawler::upper_plan(c, &pose.frame, &mut up);
+                }
+                Chassis::Generic => {
+                    generic::chassis_plan(c, &mut base);
+                    generic::upper_plan(&pose.frame, &mut up);
+                }
+            }
+            let m = Member {
+                foot: Vec2::new(pose.frame.pivot.x, 0.0),
+                axis: Vec2::new(pose.dir.x, 0.0),
+                length: c.boom.length_m,
+                depth: pose.frame.boom_depth * defaults::PLAN_BOOM_W,
+            };
+            boom_plan(c, boom, &pose, &m, &mut up);
+            hook::plan(Vec2::new(pose.hook.x, 0.0), &mut up);
+            let a = c.slew_deg.to_radians();
+            base.prims.extend(up.prims.into_iter().map(|p| p.rotated(a)));
+        }
+    }
+    base.prims
+}
+
+fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {
+    match boom {
+        Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, s),
+        Boom::Lattice => {
+            s.part(Part::Superstructure);
+            boom_lattice::aframe(&pose.frame.aframe, s);
+            boom_lattice::draw(m, s);
+            boom_lattice::pendants(pose.frame.aframe.apex, m, s);
+        }
+        Boom::Line => {
+            s.part(Part::Boom).line(Piece::BoomLine, m.foot, m.at(m.length, 0.0));
+        }
+    }
+    s.part(Part::Boom).circle(Piece::BoomHead, m.at(m.length, 0.0), defaults::HEAD_R).circle(Piece::FootPin, m.foot, defaults::FOOT_R);
+}
+
+fn boom_plan(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {
+    match boom {
+        Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, s),
+        Boom::Lattice => {
+            boom_lattice::draw(m, s);
+            boom_lattice::pendants(Vec2::new(pose.frame.aframe.apex.x, 0.0), m, s);
+        }
+        Boom::Line => {
+            s.part(Part::Boom).line(Piece::BoomLine, m.foot, m.at(m.length, 0.0));
+        }
+    }
+}
+
+/// A stack of `n` counterweight slabs, `depth` deep from `x_rear`, standing on `base`. The
+/// sheet's block (`full_h` tall) is `per_block` slabs; more slabs grow the stack up to twice
+/// that, by thinning the slabs.
+pub(crate) fn slabs_elevation(s: &mut Sink, n: u32, per_block: u32, x_rear: f64, depth: f64, base: f64, full_h: f64) {
+    if n == 0 {
+        return;
+    }
+    let th = (full_h / f64::from(per_block.max(1))).min(2.0 * full_h / f64::from(n));
+    s.part(Part::Counterweight);
+    for i in 0..n {
+        let y = base + th * f64::from(i);
+        s.rect(Piece::Slab, x_rear, y, x_rear + depth, y + th);
+    }
+}
+
+/// The counterweight in plan: from `front` back to the tail-swing arc, `half_w` either side.
+pub(crate) fn counterweight_plan(s: &mut Sink, front: f64, tail: f64, half_w: f64) {
+    let half_w = half_w.min(tail * 0.95);
+    let phi = (half_w / tail).asin();
+    let back = -(tail * phi.cos());
+    let pts = vec![Vec2::new(back, half_w), Vec2::new(front, half_w), Vec2::new(front, -half_w), Vec2::new(back, -half_w)];
+    s.part(Part::Counterweight).poly(Piece::Slab, pts, false).arc(
+        Piece::Slab,
+        Vec2::ZERO,
+        tail,
+        std::f64::consts::PI - phi,
+        std::f64::consts::PI + phi,
+    );
+}
+
+#[cfg(test)]
+mod tests;

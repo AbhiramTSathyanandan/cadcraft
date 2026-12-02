@@ -1,0 +1,234 @@
+//! The proportions the four ported crane types are drawn with, copied from the ERP's lift-plan
+//! sheet so the editor and the sheet draw the same crane.
+//!
+//! The class-default tables `AT` (wheeled carrier) and `CR` (crawler) are copied verbatim from
+//! `backend/apps/api/src/lib/lift-plan-v2/drawing.ts` at `origin/development` (74c6bb3), lines
+//! 15-40; `defaults_match_erp_class_defaults` compares them with that file. The remaining
+//! numbers come from the code of the same file and from the SVG sheet
+//! `erp-webapp/apps/web/src/components/lift-plan-v2/LiftPlanSheet.tsx` (0a87e457); each
+//! names its source. Numbers marked "Craneye" have no ERP counterpart (the sheet does not
+//! draw that piece) and are our own proportions.
+//!
+//! All metres. Shapes only: nothing here is a capacity, weight or model figure.
+
+/// `const AT` in drawing.ts: a wheeled carrier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarrierDefaults {
+    /// Boom foot pin, from the slew centre along the boom direction (negative: behind it).
+    pub pivot_x: f64,
+    /// Boom foot pin height above ground.
+    pub pivot_h: f64,
+    pub boom_depth: f64,
+    pub tyre_r: f64,
+    pub deck_h: f64,
+    pub carrier_w: f64,
+    /// Tail swing: slew centre to the back of the counterweight.
+    pub tail: f64,
+    pub carrier_l: f64,
+    /// Retracted (base section) length of a telescopic boom.
+    pub boom_base: f64,
+    pub or_front: f64,
+    pub or_rear: f64,
+    /// Outrigger transverse base, fully extended.
+    pub or_trans: f64,
+    pub pad: f64,
+}
+
+pub const AT: CarrierDefaults = CarrierDefaults {
+    pivot_x: -1.4,
+    pivot_h: 2.9,
+    boom_depth: 0.9,
+    tyre_r: 0.68,
+    deck_h: 1.7,
+    carrier_w: 2.55,
+    tail: 4.2,
+    carrier_l: 12.0,
+    boom_base: 11.0,
+    or_front: 4.5,
+    or_rear: 3.0,
+    or_trans: 7.0,
+    pad: 0.6,
+};
+
+/// `const CR` in drawing.ts: a crawler.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrawlerDefaults {
+    /// Boom foot pin, in front of the slew centre.
+    pub pivot_x: f64,
+    pub pivot_h: f64,
+    pub boom_depth: f64,
+    pub track_h: f64,
+    pub track_l: f64,
+    pub gauge: f64,
+    pub shoe: f64,
+    pub tail: f64,
+}
+
+pub const CR: CrawlerDefaults =
+    CrawlerDefaults { pivot_x: 1.5, pivot_h: 3.2, boom_depth: 2.2, track_h: 1.6, track_l: 9.0, gauge: 7.0, shoe: 1.2, tail: 7.0 };
+
+#[cfg(test)]
+impl CarrierDefaults {
+    /// Every field under its name in drawing.ts, for the comparison test.
+    pub fn fields(&self) -> [(&'static str, f64); 13] {
+        [
+            ("pivotX", self.pivot_x),
+            ("pivotH", self.pivot_h),
+            ("boomDepth", self.boom_depth),
+            ("tyreR", self.tyre_r),
+            ("deckH", self.deck_h),
+            ("carrierW", self.carrier_w),
+            ("tail", self.tail),
+            ("carrierL", self.carrier_l),
+            ("boomBase", self.boom_base),
+            ("orFront", self.or_front),
+            ("orRear", self.or_rear),
+            ("orTrans", self.or_trans),
+            ("pad", self.pad),
+        ]
+    }
+}
+
+#[cfg(test)]
+impl CrawlerDefaults {
+    /// Every field under its name in drawing.ts, for the comparison test.
+    pub fn fields(&self) -> [(&'static str, f64); 8] {
+        [
+            ("pivotX", self.pivot_x),
+            ("pivotH", self.pivot_h),
+            ("boomDepth", self.boom_depth),
+            ("trackH", self.track_h),
+            ("trackL", self.track_l),
+            ("gauge", self.gauge),
+            ("shoe", self.shoe),
+            ("tail", self.tail),
+        ]
+    }
+}
+
+// ── carrier, from the code of drawing.ts ──
+
+/// Slew centre from the carrier front, as a share of the carrier length (drawing.ts line 143).
+pub const SLEW_FROM_FRONT: f64 = 0.66;
+/// First axle from the front and the axle pitch when none are measured (drawing.ts line 115).
+pub const AXLE_FIRST: f64 = 2.4;
+pub const AXLE_PITCH: f64 = 1.8;
+/// Craneye: the last axle stays at least this far from the carrier's rear end, so a long axle
+/// count on a short carrier closes the pitch up instead of running off the back.
+pub const AXLE_REAR_MARGIN: f64 = 1.0;
+
+// ── carrier, from CarrierBase in LiftPlanSheet.tsx (lines 701-766) ──
+
+/// Wheels lifted off the ground when the crane stands on its outriggers.
+pub const WHEEL_LIFT: f64 = 0.15;
+/// Body underside: tyre radius times this above the wheel lift.
+pub const BODY_UNDER_TYRE: f64 = 0.9;
+pub const HUB_RATIO: f64 = 0.45;
+/// Superstructure top above the deck (`ssH = deckH + 1.1`).
+pub const CARRIER_HOUSE_H: f64 = 1.1;
+/// House front, from the slew centre (`x = -2.2 + 3.4`).
+pub const CARRIER_HOUSE_FRONT: f64 = 1.2;
+/// Counterweight block: depth and height at the default slab count.
+pub const CARRIER_CW_DEPTH: f64 = 1.4;
+pub const CARRIER_CW_H: f64 = 1.5;
+/// Craneye: the sheet's block is one piece; we split it into the all-terrain's default four slabs.
+pub const CARRIER_CW_SLABS: u32 = 4;
+/// Crane cab on the superstructure: x from, x to, height.
+pub const CRANE_CAB_X0: f64 = -0.2;
+pub const CRANE_CAB_X1: f64 = 1.1;
+pub const CRANE_CAB_H: f64 = 1.6;
+/// Driver cab at the carrier front: length, roof height, nose rake.
+pub const DRIVER_CAB_L: f64 = 2.1;
+pub const DRIVER_CAB_H: f64 = 1.55;
+pub const DRIVER_CAB_NOSE_H: f64 = 1.25;
+pub const DRIVER_CAB_RAKE: f64 = 0.4;
+/// Outrigger jack half-width, pad thickness, mat thickness and overhang.
+pub const JACK_HALF_W: f64 = 0.18;
+pub const PAD_T: f64 = 0.12;
+pub const MAT_T: f64 = 0.06;
+pub const MAT_OVERHANG: f64 = 0.3;
+/// Craneye: a retracted jack stops this far above the ground.
+pub const JACK_STOWED_CLEARANCE: f64 = 0.45;
+
+// ── crawler, from CrawlerBase in LiftPlanSheet.tsx (lines 768-828) ──
+
+/// Idler and sprocket radius, as a share of the track height.
+pub const TRACK_WHEEL_RATIO: f64 = 0.38;
+/// Carbody half length and height (`x = -2.5 .. 2.5`, `ssH = H + 1.0`).
+pub const CARBODY_HALF_L: f64 = 2.5;
+pub const CARBODY_H: f64 = 1.0;
+/// House height and front.
+pub const CRAWLER_HOUSE_H: f64 = 1.6;
+pub const CRAWLER_HOUSE_FRONT: f64 = 2.0;
+/// Craneye: the sheet draws no crawler cab; ours stands at the house front, this long and tall,
+/// with a raked windscreen.
+pub const CRAWLER_CAB_L: f64 = 1.3;
+pub const CRAWLER_CAB_H: f64 = 2.1;
+pub const CRAWLER_CAB_RAKE: f64 = 0.45;
+/// Counterweight stack depth and height at the default slab count.
+pub const CRAWLER_CW_DEPTH: f64 = 2.4;
+pub const CRAWLER_CW_H: f64 = 4.0;
+/// Craneye: split into the crawler lattice's default six slabs.
+pub const CRAWLER_CW_SLABS: u32 = 6;
+/// A-frame apex: back from the slew centre as a share of the tail, and height above the house
+/// base (`-tail * 0.55`, `ssH + 8`).
+pub const AFRAME_BACK: f64 = 0.55;
+pub const CRAWLER_AFRAME_H: f64 = 8.0;
+/// Front A-frame leg foot (`x = -0.5`).
+pub const CRAWLER_AFRAME_FOOT: f64 = -0.5;
+
+// ── carrier lattice rig: the sheet draws no mast on a wheeled crane ──
+
+/// Craneye: A-frame apex height above the carrier house base, and front leg foot.
+pub const CARRIER_AFRAME_H: f64 = 4.6;
+pub const CARRIER_AFRAME_FOOT: f64 = -0.9;
+
+// ── plan view, from Plan in LiftPlanSheet.tsx (lines 955-1100) ──
+
+/// House front and half-width in plan (`HOUSE_FRONT_M`, `±1.4`).
+pub const PLAN_HOUSE_FRONT: f64 = 1.6;
+pub const PLAN_HOUSE_HALF_W: f64 = 1.4;
+/// Boom width in plan as a share of its depth.
+pub const PLAN_BOOM_W: f64 = 0.8;
+/// Craneye: crane cab in plan, beside the boom on the left.
+pub const PLAN_CAB_Y0: f64 = 0.55;
+/// Craneye: wheel width in plan, as a share of the tyre radius.
+pub const PLAN_TYRE_W: f64 = 0.75;
+/// Craneye: outrigger beam half-width in plan.
+pub const PLAN_BEAM_HALF_W: f64 = 0.18;
+
+// ── booms, from BoomMembers / LatticeMember and sheet-geometry.ts ──
+
+/// Base section starts this far behind the foot pin (`telescopeSections`).
+pub const TELE_BUTT: f64 = -0.6;
+/// Each telescope this much slimmer than the one it slides in.
+pub const TELE_SLIM: f64 = 0.09;
+/// Overlap of a telescope inside the previous one, as a share of the base length, and the
+/// longest a telescope may be, as a share of the base.
+pub const TELE_OVERLAP: f64 = 0.35;
+pub const TELE_MAX: f64 = 0.95;
+/// Craneye: with more than one section, the base never exceeds this share of the boom, so a
+/// short boom still shows its telescopes.
+pub const TELE_BASE_SHARE: f64 = 0.6;
+/// Lattice taper length at the butt and head, and the depth there as a share of full depth.
+pub const LATTICE_TAPER: f64 = 2.0;
+pub const LATTICE_END_DEPTH: f64 = 0.4;
+/// Chord points along a lattice member, and the lacing pitch (`max(depth, len / 24)`).
+pub const LATTICE_STEPS: usize = 48;
+pub const LATTICE_PITCH_DIV: f64 = 24.0;
+/// Boom head sheave and foot pin radii.
+pub const HEAD_R: f64 = 0.32;
+pub const FOOT_R: f64 = 0.18;
+
+// ── hook, from Elevation in LiftPlanSheet.tsx (lines 388-403) ──
+
+/// Hook block width and height; its top stands this far above the hook point.
+pub const BLOCK_W: f64 = 0.7;
+pub const BLOCK_H: f64 = 1.0;
+pub const BLOCK_TOP: f64 = 1.5;
+/// Hoist falls: count, spread between them, and how far below the tip they start.
+pub const FALLS: usize = 4;
+pub const FALL_SPREAD: f64 = 0.12;
+pub const FALL_DROP: f64 = 0.2;
+/// Craneye: the hook's throat radius.
+pub const HOOK_R: f64 = 0.2;
