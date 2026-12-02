@@ -18,6 +18,10 @@ use crate::{Block, Common, DocError, Drawing, Entity, EntityKind, EntityStore, H
 /// Drawing units per metre for an `INSUNITS` value: inches (1), feet (2), millimetres (4),
 /// centimetres (5) and metres (6). A unitless drawing (0) and any other unit are drawn in
 /// millimetres.
+///
+/// The drawing's `INSUNITS` is read again on every regeneration ([`Drawing::set_lift`]), so a
+/// lift object placed before the drawing's units were changed is redrawn at the new scale on
+/// its next edit.
 pub fn metres_scale(insunits: i64) -> f64 {
     match insunits {
         1 => 1.0 / 0.0254,
@@ -26,6 +30,35 @@ pub fn metres_scale(insunits: i64) -> f64 {
         6 => 1.0,
         _ => 1000.0,
     }
+}
+
+/// The entity kind a primitive is drawn as.
+fn prim_kind(p: &Prim) -> &'static str {
+    match p {
+        Prim::Line { .. } => "LINE",
+        Prim::Polyline { .. } => "LWPOLYLINE",
+        Prim::Circle { .. } => "CIRCLE",
+        Prim::Arc { .. } => "ARC",
+    }
+}
+
+/// Whether `entities` (a lift block's, in any order) are what the recipe draws for `p`: as many
+/// entities of each kind as it has primitives of that kind. A file whose lift block another
+/// program redrew fails this, and keeping the parameters would let the next edit throw that
+/// geometry away, so the reader keeps such a block as a plain block (as arrays do with
+/// `ArrayParams::sync_names`).
+pub fn block_matches<'a>(p: &LiftParams, entities: impl Iterator<Item = &'a Entity>) -> bool {
+    let mut want = std::collections::BTreeMap::<&str, usize>::new();
+    for prim in build(p) {
+        *want.entry(prim_kind(&prim)).or_default() += 1;
+    }
+    let total: usize = want.values().sum();
+    let mut got = std::collections::BTreeMap::<&str, usize>::new();
+    // One more than the recipe draws is enough to tell a mismatch from a hostile block's size.
+    for e in entities.take(total.saturating_add(1)) {
+        *got.entry(e.kind.dxf_name()).or_default() += 1;
+    }
+    got == want
 }
 
 /// `v` when finite, else 0.
@@ -323,20 +356,29 @@ mod tests {
     }
 
     #[test]
-    fn undo_restores_previous_params_in_one_step() {
-        // Undo keeps a snapshot of the whole drawing (a clone) before each step: the parameters
-        // and the geometry both live in the drawing, and an edit never reaches into a snapshot.
+    fn edit_leaves_an_earlier_snapshot_of_the_drawing_unchanged() {
+        // Undo keeps a clone of the whole drawing from before each command. What this guards is
+        // the document's half of that: the parameters and the block entities both live in the
+        // drawing, an edit replaces them, and it never reaches into a clone taken earlier. (The
+        // command-level one-step undo test belongs with the command that edits a lift.)
         let mut d = Drawing::new_metric();
         let h = d.place_lift(crane(), Vec3::ZERO, 0.0);
         let snapshot = d.clone();
         let (p0, g0) = (d.lift_of(h).cloned(), geometry(&d, h));
         d.set_lift(h, longer_boom(&crane())).unwrap();
-        assert_ne!(d.lift_of(h).cloned(), p0);
+        // The edit changed both halves of the live drawing…
+        assert_ne!(d.lift_of(h).cloned(), p0, "the edit did not change the parameters");
+        let g1 = geometry(&d, h);
+        assert_ne!(
+            g1.iter().map(|e| &e.kind).collect::<Vec<_>>(),
+            g0.iter().map(|e| &e.kind).collect::<Vec<_>>(),
+            "the edit did not redraw the block"
+        );
+        // …and neither half of the snapshot.
         assert_eq!(snapshot.lift_of(h).cloned(), p0, "the edit changed the snapshot's parameters");
-        assert_eq!(geometry(&snapshot, h), g0, "the edit changed the snapshot's geometry");
-        // One step back restores both.
+        assert_eq!(geometry(&snapshot, h), g0, "the edit changed the snapshot's block entities");
+        // Going back to the snapshot gives both halves back together.
         d = snapshot;
-        assert_eq!(d.lift_of(h).cloned(), p0);
-        assert_eq!(geometry(&d, h), g0);
+        assert_eq!((d.lift_of(h).cloned(), geometry(&d, h)), (p0, g0));
     }
 }

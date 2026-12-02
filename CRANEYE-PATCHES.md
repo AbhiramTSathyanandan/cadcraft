@@ -16,10 +16,15 @@ that Craneye adds are not listed here. Each patched line in source carries a
 - `crates/io/src/dxf_read.rs`: `Rx::block_lifts` and `Rx::lifts_unread`, and one read note when lift parameters could not be read (Task 2.3; a damaged lift opens as a plain block with a warning).
 - `crates/io/src/dxf_read/tables.rs`: reads the `LIFT` list from BLOCK_RECORDs, beside `read_array` (Task 2.3).
 - `crates/io/src/dxf_read/document.rs`: puts the read parameters on the block, or counts them as unreadable, beside the array's (Task 2.3).
-- `crates/io/tests/it/main.rs`: `mod lift_roundtrip;` (Task 2.3; the DXF tests of lift objects, new file).
+- `crates/io/tests/it/main.rs`: `mod lift_roundtrip;`, above the `#[cfg]` that gates `low_handseed` (Task 2.3; the DXF tests of lift objects, new file).
+- `crates/engine/tests/it/main.rs`: `mod lift_copy;` (Task 2.3; the copy tests of lift objects, new file).
 - `crates/io/tests/it/roundtrip/compare.rs`, `crates/engine/src/spatial.rs` (test), `crates/engine/tests/it/pick_text.rs`: the new `Block::lift` field in exhaustive `Block` literals and patterns (Task 2.3; they list every field).
 - `crates/engine/src/cmd/modify/transform.rs`: `edit_entities` calls `Drawing::unshare_lift` on every copy it makes (Task 2.3; COPY, MIRROR, ROTATE, SCALE and grip copies give a copied lift object its own block; arrays share theirs).
 - `xtask/src/layers.rs`: registers `lift` at L0 after `geom` (Task 2.3; `cadcraft-doc` now depends on it and the layer check needs the crate placed).
+- `crates/io/src/dxf_ext.rs` (Task 2.3 fix round 1): the array's JSON-list xdata encoding is now `json_list_xdata(label, json)` and its reading `json_list_text(xdata, label)` (with `xdata_list_opt`, which tells a missing list from an empty one); `array_xdata`/`read_array`/`xdata_list` call them, and lift objects use the same helpers, so a fix to the encoding reaches both.
+- `crates/engine/src/cmd/gripcmds.rs`: `stretch_grips` calls `Drawing::unshare_lift` on each copy it makes (Task 2.3 fix round 1; stretch-mode grip Copy builds its copies without `edit_entities`).
+- `crates/doc/src/dynblock/apply.rs`: dynamic block variants reset `lift` as they reset `array` (Task 2.3 fix round 1; a variant is not a lift block).
+- `crates/io/src/dxf_read/document.rs` (Task 2.3 fix round 1): the read parameters are kept only when the block's entities still match what the recipe draws (`lift::block_matches`); otherwise a plain block and the same read note.
 
 ## Build facts
 

@@ -134,3 +134,45 @@ fn dxf_with_corrupt_params_opens_as_plain_block_with_warning() {
         assert_eq!(lift_notes(&back).len(), 1, "{bad}: {:?}", back.read_notes);
     }
 }
+
+#[test]
+fn dxf_with_edited_geometry_opens_as_plain_block_with_warning() {
+    // Another program changed the lift block's geometry but kept CADCraft's xdata: the parameters
+    // no longer describe what is drawn, so the edit is kept and the object opens as a plain block
+    // (a later parameter edit would otherwise silently throw that geometry away).
+    type Edit = fn(&mut cadcraft_doc::EntityStore);
+    let edits: [(&str, Edit); 3] = [
+        ("an entity removed", |st| {
+            let h = st.iter().next().unwrap().handle;
+            st.remove(h);
+        }),
+        ("an entity added", |st| {
+            let e = (**st.iter().next().unwrap()).clone();
+            st.push(cadcraft_doc::Entity { handle: Handle(0xFFFF_0000), ..e });
+        }),
+        ("a line turned into a circle", |st| {
+            let h = st.iter().find(|e| matches!(e.kind, EntityKind::Line(_))).unwrap().handle;
+            st.modify(h, |e| e.kind = EntityKind::Circle(cadcraft_doc::Circle { center: Vec3::ZERO, radius: 1.0 }));
+        }),
+    ];
+    for (what, edit) in edits {
+        let (mut d, h) = drawing();
+        let EntityKind::Insert(i) = &d.entity(h).unwrap().kind else { panic!() };
+        let name = i.block.clone();
+        let mut b = (**d.block(&name).unwrap()).clone();
+        edit(&mut b.entities);
+        let n = b.entities.len();
+        d.blocks.insert(name, std::sync::Arc::new(b));
+        let text = write_dxf(&d).replace("\r\n", "\n");
+        assert!(text.contains(LIST), "{what}: lift xdata missing");
+        let back = read_dxf(text.as_bytes()).unwrap();
+        let r = reference(&back);
+        assert!(back.lift_of(r).is_none(), "{what}");
+        assert_eq!(drawn(&back, r), n, "{what}: the edited geometry was not kept");
+        assert_eq!(lift_notes(&back).len(), 1, "{what}: {:?}", back.read_notes);
+    }
+    // The geometry as drawn still reads as a lift object.
+    let (d, _) = drawing();
+    let back = read_dxf(write_dxf(&d).as_bytes()).unwrap();
+    assert!(back.lift_of(reference(&back)).is_some());
+}

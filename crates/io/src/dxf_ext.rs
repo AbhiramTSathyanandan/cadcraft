@@ -462,22 +462,27 @@ pub(crate) fn xdata<'a>(tags: &'a [Tag], app: &str) -> &'a [Tag] {
 
 /// The groups inside `1000 <name>` `1002 {` … `1002 }` of an xdata run (nested braces kept).
 pub(crate) fn xdata_list<'a>(x: &'a [Tag], name: &str) -> &'a [Tag] {
-    let Some(at) = x.iter().position(|t| t.code == 1000 && t.str().trim().eq_ignore_ascii_case(name)) else { return &[] };
-    let Some(open) = x.get(at + 1).filter(|t| t.code == 1002 && t.str().trim() == "{") else { return &[] };
-    let _ = open;
+    xdata_list_opt(x, name).unwrap_or(&[]) // craneye: the search moved to `xdata_list_opt`
+}
+
+// craneye: `xdata_list` that tells a missing list (`None`) from an empty one, for lift objects.
+/// [`xdata_list`], `None` when the run has no `1000 <name>` `1002 {` list at all.
+pub(crate) fn xdata_list_opt<'a>(x: &'a [Tag], name: &str) -> Option<&'a [Tag]> {
+    let at = x.iter().position(|t| t.code == 1000 && t.str().trim().eq_ignore_ascii_case(name))?;
+    x.get(at + 1).filter(|t| t.code == 1002 && t.str().trim() == "{")?;
     let body = x.get(at + 2..).unwrap_or(&[]);
     let mut depth = 0usize;
     for (i, t) in body.iter().enumerate() {
         if t.code == 1002 {
             match t.str().trim() {
                 "{" => depth += 1,
-                "}" if depth == 0 => return body.get(..i).unwrap_or(&[]),
+                "}" if depth == 0 => return Some(body.get(..i).unwrap_or(&[])),
                 "}" => depth -= 1,
                 _ => {}
             }
         }
     }
-    body
+    Some(body)
 }
 
 /// Owner handle of a record: the first 330 outside `102 {…}` groups.
@@ -831,8 +836,15 @@ fn json_chunks(json: &str) -> Vec<String> {
 /// characters are written as `\U+XXXX` escapes, `1002 }`.
 pub(crate) fn array_xdata(p: &ArrayParams) -> Vec<Tag> {
     let Ok(json) = serde_json::to_string(p) else { return Vec::new() };
-    let safe = json_chunks(&json).concat();
-    let mut v = vec![Tag::s(1000, "ARRAY"), Tag::s(1002, "{")];
+    json_list_xdata("ARRAY", &json) // craneye: the encoding moved to `json_list_xdata`
+}
+
+// craneye: the array's JSON-list encoding as a helper, shared with lift objects (dxf_ext/lift.rs).
+/// JSON text as an xdata list: `1000 <label>`, `1002 {`, the text in `1000` strings short enough
+/// for the 255-byte limit even when characters are written as `\U+XXXX` escapes, `1002 }`.
+pub(crate) fn json_list_xdata(label: &str, json: &str) -> Vec<Tag> {
+    let safe = json_chunks(json).concat();
+    let mut v = vec![Tag::s(1000, label), Tag::s(1002, "{")];
     let (mut cur, mut cost) = (String::new(), 0usize);
     for c in safe.chars() {
         let n = if c.is_ascii() { 1 } else { 7 * c.len_utf16() };
@@ -853,11 +865,7 @@ pub(crate) fn array_xdata(p: &ArrayParams) -> Vec<Tag> {
 /// The array parameters written by [`array_xdata`]; `None` for other records and for
 /// parameters that are not usable.
 pub(crate) fn read_array(tags: &[Tag]) -> Option<ArrayParams> {
-    let list = xdata_list(xdata(tags, APP), "ARRAY");
-    let mut text = String::new();
-    for t in list.iter().take(MAX_XDATA_ITEMS).filter(|t| t.code == 1000) {
-        text.push_str(&t.str());
-    }
+    let text = json_list_text(xdata(tags, APP), "ARRAY")?; // craneye: moved to `json_list_text`
     let p: ArrayParams = serde_json::from_str(&text).ok()?;
     p.is_valid().then_some(p)
 }
@@ -865,6 +873,17 @@ pub(crate) fn read_array(tags: &[Tag]) -> Option<ArrayParams> {
 // craneye: lift object parameters, kept like the array's (dxf_ext/lift.rs).
 mod lift;
 pub(crate) use lift::{lift_xdata, read_lift};
+
+// craneye: the array's JSON-list reading as a helper, shared with lift objects.
+/// The JSON text of a list written by [`json_list_xdata`] in the xdata run `x`; `None` when the
+/// run has no such list.
+pub(crate) fn json_list_text(x: &[Tag], label: &str) -> Option<String> {
+    let mut text = String::new();
+    for t in xdata_list_opt(x, label)?.iter().take(MAX_XDATA_ITEMS).filter(|t| t.code == 1000) {
+        text.push_str(&t.str());
+    }
+    Some(text)
+}
 
 /// The saved layer states stored in the `CADCRAFT_LAYERSTATES` XRECORD.
 #[derive(Serialize, Deserialize)]

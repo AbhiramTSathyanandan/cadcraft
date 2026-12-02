@@ -72,7 +72,7 @@ struct Rx {
     /// Upper-case block name → associative array parameters from its BLOCK_RECORD.
     block_arrays: HashMap<String, cadcraft_doc::ArrayParams>,
     // craneye: lift object parameters from BLOCK_RECORDs (an error when unreadable), and how
-    // many lift blocks opened as plain blocks because of that.
+    // many lift blocks opened as plain blocks (unreadable, or not matching their geometry).
     block_lifts: HashMap<String, std::result::Result<cadcraft_doc::lift::LiftParams, String>>,
     lifts_unread: usize,
     /// LAYER record handle (upper case) → layer name (VIEWPORT group 331/341 frozen layers).
@@ -340,11 +340,14 @@ fn read_budgeted(bytes: &[u8], mut table_cells_left: usize, curve_points: usize,
             "DXF: {n} {which} more boundary curve points than CADCraft reads from one file; past that, elliptic and spline edges were read coarsely."
         ));
     }
-    // craneye: lift objects whose parameters could not be read open as plain blocks; say so.
+    // craneye: lift objects whose parameters could not be read, or no longer match their
+    // geometry, open as plain blocks; say so.
     if rx.lifts_unread > 0 {
         let n = rx.lifts_unread;
-        let which = if n == 1 { "lift object's parameters" } else { "lift objects' parameters" };
-        d.read_notes.push(format!("DXF: {n} {which} could not be read (damaged, or written by a newer version); opened as plain blocks."));
+        let which = if n == 1 { "1 lift object opened as a plain block".to_string() } else { format!("{n} lift objects opened as plain blocks") };
+        d.read_notes.push(format!(
+            "DXF: {which}: the parameters were damaged, written by a newer version, or no longer match the geometry another program changed."
+        ));
     }
     d.skipped_records = skipped;
     // Every record is placed now, and an object holding a reserved handle keeps it from new
