@@ -47,3 +47,38 @@ fn imperial_chosen_since_is_kept() {
     b.start("new");
     assert_eq!(insunits(&mut b), json!(1));
 }
+
+/// The rectangles of the floating windows shown, a few frames after opening `dialog` in an app
+/// with a drawing, in a 1200×800 window; and the screen.
+fn windows_after(dialog: &str) -> (Vec<egui::Rect>, egui::Rect) {
+    let mut a = app();
+    a.run("new", json!({})).unwrap();
+    a.ui.start_tab = false;
+    a.ui.dialog = Some(dialog.into());
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1200.0, 800.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            a,
+        );
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let rects = ctx
+        .memory(|m| m.layer_ids().filter(|l| l.order == egui::Order::Middle && m.areas().is_visible(l)).filter_map(|l| m.area_rect(l.id)).collect());
+    (rects, ctx.content_rect())
+}
+
+#[test]
+fn a_dialog_opens_centred_below_the_title_bar() {
+    let (rects, screen) = windows_after("units");
+    assert_eq!(rects.len(), 1, "one floating window: {rects:?}");
+    let r = rects[0];
+    // egui's own place for it was 16 px from the top left, over the title bar and toolbar.
+    assert!(r.top() > screen.top() + 48.0, "{r:?} covers the title bar");
+    assert!((r.center().x - screen.center().x).abs() < screen.width() * 0.15, "{r:?} is not centred in {screen:?}");
+    assert!((r.center().y - screen.center().y).abs() < screen.height() * 0.2, "{r:?} is not centred in {screen:?}");
+}

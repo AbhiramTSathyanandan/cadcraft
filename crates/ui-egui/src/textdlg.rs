@@ -107,7 +107,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, spec: &str, open: &mut bool
                 commit = true;
             }
             ui.horizontal(|ui| {
-                if ui.button(crate::tl!("OK")).clicked() {
+                if ui.add(crate::skin::primary(crate::tl!("OK"))).clicked() {
+                    // craneye: OK is the green primary button
                     commit = true;
                 }
                 if ui.button(crate::tl!("Cancel")).clicked() {

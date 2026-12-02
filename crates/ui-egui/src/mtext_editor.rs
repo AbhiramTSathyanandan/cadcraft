@@ -148,7 +148,8 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
             text_box(ui, &mut st, base_h, px, width, &t);
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
-                if ui.button(crate::tl!("OK")).clicked() {
+                if ui.add(crate::skin::primary(crate::tl!("OK"))).clicked() {
+                    // craneye: OK is the green primary button
                     done = Done::Ok;
                 }
                 if ui.button(crate::tl!("Cancel")).clicked() {

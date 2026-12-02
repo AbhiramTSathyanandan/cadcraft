@@ -1217,6 +1217,7 @@ impl CadApp {
         let t0 = now_ms();
         self.sync_bars();
         control::begin_frame(ui.ctx());
+        skin::note_windows(ui.ctx()); // craneye: new dialogs open centred (see centre_new_windows)
         let t = theme::Tokens::get();
         // craneye: the bars are the design's dark chrome (`skin::on_bar`).
         skin::on_bar(|| chrome::title_and_toolbar(self, ui));
@@ -1233,7 +1234,7 @@ impl CadApp {
         if has_doc && !self.ui.show_toolsets {
             skin::on_bar(|| palettes::toolsets_strip(self, ui));
         }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+        let drawing_area = egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             if has_doc {
                 docking::show(self, ui);
             } else {
@@ -1241,6 +1242,7 @@ impl CadApp {
                 chrome::start_page(self, ui);
             }
         });
+        let drawing_area = drawing_area.response.rect; // craneye: where new dialogs are centred
         self.opening.show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, ui.ctx());
@@ -1252,6 +1254,7 @@ impl CadApp {
         autosave::gpu_notice(self, ui.ctx());
         autosave::failure_notice(self, ui.ctx());
         self.run_framework_dialogs(ui);
+        skin::centre_new_windows(ui.ctx(), drawing_area); // craneye: not jammed in the top-left corner
         self.frame_ms = now_ms() - t0;
     }
 

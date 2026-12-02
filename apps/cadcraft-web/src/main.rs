@@ -234,7 +234,11 @@ mod web {
                 match result {
                     Ok(()) => el.remove(),
                     Err(e) => {
-                        el.set_inner_html(&format!("<p>CADCraft failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>"))
+                        el.set_inner_html(&format!(
+                            // craneye: product name (was "CADCraft failed to start")
+                            "<p>{} failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>",
+                            cadcraft_ui_egui::brand::APP_NAME
+                        ))
                     }
                 }
             }

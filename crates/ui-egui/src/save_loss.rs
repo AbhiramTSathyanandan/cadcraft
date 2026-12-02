@@ -181,7 +181,12 @@ pub fn prompt(app: &mut CadApp, ctx: &egui::Context) {
         ui.add_space(10.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let size = vec2(96.0, 22.0);
-            let save_as = ui.add(egui::Button::new(RichText::new(crate::tl!("Save As...")).color(t.craneye.cta_fg)).fill(t.cta).min_size(size)); // craneye: the orange main action, dark text (white is 3.2:1 on it)
+            let save_as = ui.add(
+                egui::Button::new(RichText::new(crate::tl!("Save As...")).color(t.craneye.cta_fg))
+                    .fill(t.cta)
+                    .stroke(egui::Stroke::NONE)
+                    .min_size(size),
+            ); // craneye: the orange main action, no control edge, dark text (white is 3.2:1 on it)
             if save_as.clicked() {
                 choice = Some(Choice::SaveAs);
             }

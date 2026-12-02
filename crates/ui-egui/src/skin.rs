@@ -117,6 +117,54 @@ pub fn card_frame(card: bool) -> egui::Frame {
     })
 }
 
+/// A dialog's confirming button (OK): the green primary pill with `accent_fg` text and no edge.
+/// Orange stays for the one main action of a screen (Save), so OK is green, not orange.
+pub fn primary(text: impl Into<String>) -> egui::Button<'static> {
+    let t = Tokens::get();
+    egui::Button::new(egui::RichText::new(text.into()).color(t.accent_fg)).fill(t.accent).stroke(Stroke::NONE)
+}
+
+/// Where egui puts a window that names no position: 16 px in from the top left of the screen,
+/// over the title bar and toolbar.
+const AUTO_INSET: f32 = 16.0;
+
+fn known_windows_id() -> egui::Id {
+    egui::Id::unique("craneye_known_windows")
+}
+
+/// Note the floating windows that already have a place, before this pass shows any (see
+/// [`centre_new_windows`]).
+pub fn note_windows(ctx: &egui::Context) {
+    let known: Arc<Vec<egui::Id>> = Arc::new(ctx.memory(|m| m.layer_ids().filter(|l| l.order == egui::Order::Middle).map(|l| l.id).collect()));
+    ctx.data_mut(|d| d.insert_temp(known_windows_id(), known));
+}
+
+/// Centre on `area` (the drawing area) each floating window that first appeared in this pass and
+/// that egui placed itself, at the top left of the screen, because it names no position. Windows
+/// that name a position, follow an anchor or were placed before (by the user, or in an earlier
+/// run) keep theirs. The window's top never goes above `area`, so it never covers the title bar.
+/// egui shows a new window first in an invisible sizing pass, so it never flashes at the corner.
+pub fn centre_new_windows(ctx: &egui::Context, area: Rect) {
+    let known: Arc<Vec<egui::Id>> = ctx.data(|d| d.get_temp(known_windows_id())).unwrap_or_default();
+    let screen = ctx.content_rect();
+    let auto = screen.min + vec2(AUTO_INSET, AUTO_INSET);
+    let new: Vec<egui::LayerId> =
+        ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Middle && !known.contains(&l.id)).collect());
+    for layer in new {
+        let Some(mut state) = egui::AreaState::load(ctx, layer.id) else { continue };
+        let (Some(at), Some(size)) = (state.pivot_pos, state.size) else { continue };
+        // egui's own placement always starts a row at the top inset or a column at the left one.
+        if (at.x - auto.x).abs() > 0.5 && (at.y - auto.y).abs() > 0.5 {
+            continue;
+        }
+        let centred = Rect::from_center_size(area.center(), size);
+        let top = centred.top().max(area.top()).min((screen.bottom() - size.y).max(area.top()));
+        let left = centred.left().max(screen.left());
+        state.set_left_top_pos(pos2(left, top));
+        ctx.memory_mut(|m| m.areas_mut().set_state(layer, state));
+    }
+}
+
 /// The 1 px edge of a field a panel paints itself (a drop-down or value box on a card), the same
 /// edge egui's own fields get from the theme.
 pub fn field_edge(p: &egui::Painter, rect: Rect, radius: f32) {
