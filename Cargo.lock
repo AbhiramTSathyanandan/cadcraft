@@ -762,6 +762,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadcraft-account"
+version = "0.21.0"
+dependencies = [
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "cadcraft-cli"
 version = "0.21.0"
 dependencies = [

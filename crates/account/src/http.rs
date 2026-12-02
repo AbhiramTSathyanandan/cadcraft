@@ -1,0 +1,108 @@
+//! The one door to the network, as a trait so the clients run against a fake in tests.
+
+use std::time::Duration;
+
+use crate::secret::Secret;
+
+/// The most of a response body that is read. Anything longer is treated as no answer.
+pub const MAX_BODY: u64 = 1 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// A request. Header values and the body are [`Secret`]s, so a `Debug` of a request never shows a
+/// token or a password.
+#[derive(Debug)]
+pub struct Request {
+    pub method: Method,
+    pub url: String,
+    pub headers: Vec<(String, Secret)>,
+    pub body: Option<Secret>,
+}
+
+/// A response with its body (at most [`MAX_BODY`] bytes).
+#[derive(Debug)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NetError {
+    #[error("no connection: {0}")]
+    Unreachable(String),
+}
+
+pub trait Http: Send + Sync {
+    fn send(&self, req: Request) -> Result<Response, NetError>;
+}
+
+/// The real transport: the operating system checks each certificate chain, every request is over
+/// within 15 seconds, and an HTTP error status is an answer, not an error.
+pub struct UreqHttp {
+    agent: ureq::Agent,
+}
+
+impl Default for UreqHttp {
+    fn default() -> Self {
+        UreqHttp::new()
+    }
+}
+
+impl UreqHttp {
+    pub fn new() -> UreqHttp {
+        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+        let agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .http_status_as_error(false)
+            .user_agent(concat!("CraneyeCAD/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .new_agent();
+        UreqHttp { agent }
+    }
+}
+
+/// The URL without its query, for a log line.
+fn path_for_log(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
+
+impl Http for UreqHttp {
+    fn send(&self, req: Request) -> Result<Response, NetError> {
+        let unreachable = |e: ureq::Error| NetError::Unreachable(e.to_string());
+        let answer = match req.method {
+            Method::Get => {
+                let mut builder = self.agent.get(&req.url);
+                for (name, value) in &req.headers {
+                    builder = builder.header(name.as_str(), value.expose());
+                }
+                builder.call()
+            }
+            Method::Post => {
+                let mut builder = self.agent.post(&req.url);
+                for (name, value) in &req.headers {
+                    builder = builder.header(name.as_str(), value.expose());
+                }
+                match &req.body {
+                    Some(body) => builder.send(body.expose()),
+                    None => builder.send_empty(),
+                }
+            }
+        };
+        let mut answer = answer.map_err(unreachable)?;
+        let status = answer.status().as_u16();
+        log::debug!("{:?} {} -> {status}", req.method, path_for_log(&req.url));
+        let body = answer.body_mut().with_config().limit(MAX_BODY).read_to_string().map_err(unreachable)?;
+        Ok(Response { status, body })
+    }
+}
+
+/// Statuses that mean "the server could not answer now": a gateway or overload error is never
+/// taken as a verdict on the account.
+pub(crate) fn is_unavailable(status: u16) -> bool {
+    matches!(status, 429 | 500 | 502 | 503 | 504 | 520..=524 | 530)
+}

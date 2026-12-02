@@ -1,0 +1,20 @@
+[package]
+name = "cadcraft-account"
+description = "Craneye CAD desktop sign-in: Supabase and whoami clients, the session store and the sign-in gate (native only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+# The same features craft-update builds ureq with, so no new crate is pulled in.
+ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"] }
+zeroize = { version = "1", features = ["alloc"] }
