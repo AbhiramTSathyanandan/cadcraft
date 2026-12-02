@@ -32,33 +32,45 @@ pub fn metres_scale(insunits: i64) -> f64 {
     }
 }
 
-/// The entity kind a primitive is drawn as.
-fn prim_kind(p: &Prim) -> &'static str {
-    match p {
-        Prim::Line { .. } => "LINE",
-        Prim::Polyline { .. } => "LWPOLYLINE",
-        Prim::Circle { .. } => "CIRCLE",
-        Prim::Arc { .. } => "ARC",
-    }
+/// Format version of [`geometry_fingerprint`], its first field.
+const FINGERPRINT_VERSION: u32 = 1;
+
+/// A compact, stable fingerprint of a lift block's entities as saved: `1;<count>;<hash>`, the
+/// hash a 64-bit FNV-1a of the entities' kinds in order. It is written with the parameters so a
+/// reader can tell geometry another program changed since (keep the parameters only while it
+/// matches, [`fingerprint_matches`]) from geometry an older recipe drew (which still matches
+/// what was saved, so the object stays adjustable). It never depends on the current recipe.
+pub fn geometry_fingerprint<'a>(entities: impl Iterator<Item = &'a Entity>) -> String {
+    let (n, hash) = kinds_hash(entities);
+    format!("{FINGERPRINT_VERSION};{n};{hash:016x}")
 }
 
-/// Whether `entities` (a lift block's, in any order) are what the recipe draws for `p`: as many
-/// entities of each kind as it has primitives of that kind. A file whose lift block another
-/// program redrew fails this, and keeping the parameters would let the next edit throw that
-/// geometry away, so the reader keeps such a block as a plain block (as arrays do with
-/// `ArrayParams::sync_names`).
-pub fn block_matches<'a>(p: &LiftParams, entities: impl Iterator<Item = &'a Entity>) -> bool {
-    let mut want = std::collections::BTreeMap::<&str, usize>::new();
-    for prim in build(p) {
-        *want.entry(prim_kind(&prim)).or_default() += 1;
+/// Count and FNV-1a hash of the entities' DXF kinds, in order.
+fn kinds_hash<'a>(entities: impl Iterator<Item = &'a Entity>) -> (usize, u64) {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut n = 0usize;
+    for e in entities {
+        for b in e.kind.dxf_name().bytes().chain(std::iter::once(0)) {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        n = n.saturating_add(1);
     }
-    let total: usize = want.values().sum();
-    let mut got = std::collections::BTreeMap::<&str, usize>::new();
-    // One more than the recipe draws is enough to tell a mismatch from a hostile block's size.
-    for e in entities.take(total.saturating_add(1)) {
-        *got.entry(e.kind.dxf_name()).or_default() += 1;
+    (n, hash)
+}
+
+/// Whether `entities` are the geometry a [`geometry_fingerprint`] `stored` was taken of. A
+/// fingerprint of a later format version cannot be checked and is accepted; a damaged one of
+/// this version is not.
+pub fn fingerprint_matches<'a>(stored: &str, entities: impl Iterator<Item = &'a Entity>) -> bool {
+    let mut parts = stored.trim().split(';');
+    match parts.next().and_then(|v| v.parse::<u32>().ok()) {
+        Some(FINGERPRINT_VERSION) => {}
+        Some(v) if v > FINGERPRINT_VERSION => return true,
+        _ => return false,
     }
-    got == want
+    let (Some(n), Some(hash), None) = (parts.next(), parts.next(), parts.next()) else { return false };
+    let (Ok(n), Ok(hash)) = (n.parse::<usize>(), u64::from_str_radix(hash, 16)) else { return false };
+    kinds_hash(entities) == (n, hash)
 }
 
 /// `v` when finite, else 0.
@@ -380,5 +392,28 @@ mod tests {
         // Going back to the snapshot gives both halves back together.
         d = snapshot;
         assert_eq!((d.lift_of(h).cloned(), geometry(&d, h)), (p0, g0));
+    }
+
+    #[test]
+    fn fingerprint_matches_what_was_saved_and_nothing_else() {
+        let mut d = Drawing::new_metric();
+        let h = d.place_lift(crane(), Vec3::ZERO, 0.0);
+        let g = geometry(&d, h);
+        let fp = geometry_fingerprint(g.iter());
+        assert!(fingerprint_matches(&fp, g.iter()));
+        // Order, count and kinds all count.
+        let mut swapped = g.clone();
+        let (a, b) = (
+            swapped.iter().position(|e| matches!(e.kind, EntityKind::Line(_))),
+            swapped.iter().position(|e| matches!(e.kind, EntityKind::Circle(_))),
+        );
+        swapped.swap(a.unwrap(), b.unwrap());
+        assert!(!fingerprint_matches(&fp, swapped.iter()));
+        assert!(!fingerprint_matches(&fp, g.iter().skip(1)));
+        // Damaged text never matches; a later format version cannot be checked and is accepted.
+        for bad in ["", "1", "1;x;0", "1;3", "1;3;zz", "1;3;0;0", "x;1;0", "0;1;0"] {
+            assert!(!fingerprint_matches(bad, g.iter()), "{bad:?}");
+        }
+        assert!(fingerprint_matches("2;whatever", g.iter()));
     }
 }

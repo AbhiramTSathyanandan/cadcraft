@@ -1398,7 +1398,7 @@ pub(super) fn tags_kept_for(
                 if b.array.is_none() {
                     w.s(1001, dxf_ext::APP);
                 }
-                w.xdata(dxf_ext::lift_xdata(l));
+                w.xdata(dxf_ext::lift_xdata(l, b.entities.iter().map(|e| e.as_ref())));
             }
         }
     };

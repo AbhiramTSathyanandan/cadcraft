@@ -24,7 +24,8 @@ that Craneye adds are not listed here. Each patched line in source carries a
 - `crates/io/src/dxf_ext.rs` (Task 2.3 fix round 1): the array's JSON-list xdata encoding is now `json_list_xdata(label, json)` and its reading `json_list_text(xdata, label)` (with `xdata_list_opt`, which tells a missing list from an empty one); `array_xdata`/`read_array`/`xdata_list` call them, and lift objects use the same helpers, so a fix to the encoding reaches both.
 - `crates/engine/src/cmd/gripcmds.rs`: `stretch_grips` calls `Drawing::unshare_lift` on each copy it makes (Task 2.3 fix round 1; stretch-mode grip Copy builds its copies without `edit_entities`).
 - `crates/doc/src/dynblock/apply.rs`: dynamic block variants reset `lift` as they reset `array` (Task 2.3 fix round 1; a variant is not a lift block).
-- `crates/io/src/dxf_read/document.rs` (Task 2.3 fix round 1): the read parameters are kept only when the block's entities still match what the recipe draws (`lift::block_matches`); otherwise a plain block and the same read note.
+- `crates/io/src/dxf_read/document.rs` (Task 2.3 fix round 1): the read parameters are kept only when the block's entities still match the saved-geometry fingerprint written with them (`lift::fingerprint_matches`; a record without one is trusted); otherwise a plain block and the same read note. Never compared with the current recipe, so recipe changes keep saved cranes adjustable.
+- `crates/io/src/dxf_write/sections.rs` (Task 2.3 fix round 1): `lift_xdata` also takes the block's entities, to write the `LIFTGEOM` fingerprint list after `LIFT`.
 
 ## Build facts
 

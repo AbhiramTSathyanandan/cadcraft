@@ -73,7 +73,7 @@ struct Rx {
     block_arrays: HashMap<String, cadcraft_doc::ArrayParams>,
     // craneye: lift object parameters from BLOCK_RECORDs (an error when unreadable), and how
     // many lift blocks opened as plain blocks (unreadable, or not matching their geometry).
-    block_lifts: HashMap<String, std::result::Result<cadcraft_doc::lift::LiftParams, String>>,
+    block_lifts: HashMap<String, crate::dxf_ext::ReadLift>,
     lifts_unread: usize,
     /// LAYER record handle (upper case) → layer name (VIEWPORT group 331/341 frozen layers).
     layers: HashMap<String, String>,

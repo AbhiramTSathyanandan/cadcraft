@@ -70,3 +70,24 @@ fn grip_and_array_copies_give_a_lift_object_its_own_block() {
     copies(json!({"base": [0, 0], "angle": 90, "copy": true}), "grip.rotate");
     copies(json!({"rows": 1, "cols": 3, "rowSpacing": 1, "colSpacing": 40_000, "associative": false}), "arrayrect");
 }
+
+/// Paste merges the clipboard's blocks into the drawing, and an anonymous block whose name is
+/// taken gets a fresh one: a crane pasted into its own drawing (twice) is independent too.
+#[test]
+fn pasted_lift_object_gets_its_own_block() {
+    let mut s = Session::new();
+    let crane = LiftParams::default_for(CraneType::AllTerrain, View::Elevation).clamped();
+    let a = s.doc_mut().unwrap().place_lift(crane.clone(), Vec3::ZERO, 0.0);
+    s.execute("copyclip", &json!({"handles": [a.hex()]})).unwrap();
+    let mut blocks = vec![block_of(&s, a)];
+    for x in [50_000, 100_000] {
+        let r = s.execute("pasteclip", &json!({"at": [x, 0]})).unwrap();
+        let h = Handle::parse_hex(r["handles"][0].as_str().unwrap()).unwrap();
+        assert_eq!(s.doc().unwrap().lift_of(h), Some(&crane));
+        blocks.push(block_of(&s, h));
+    }
+    let n = blocks.len();
+    blocks.sort();
+    blocks.dedup();
+    assert_eq!(blocks.len(), n, "pasted cranes share a lift block");
+}

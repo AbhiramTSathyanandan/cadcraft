@@ -872,7 +872,7 @@ pub(crate) fn read_array(tags: &[Tag]) -> Option<ArrayParams> {
 
 // craneye: lift object parameters, kept like the array's (dxf_ext/lift.rs).
 mod lift;
-pub(crate) use lift::{lift_xdata, read_lift};
+pub(crate) use lift::{ReadLift, lift_xdata, read_lift};
 
 // craneye: the array's JSON-list reading as a helper, shared with lift objects.
 /// The JSON text of a list written by [`json_list_xdata`] in the xdata run `x`; `None` when the

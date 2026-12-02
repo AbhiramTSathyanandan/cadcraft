@@ -423,10 +423,15 @@ pub(super) fn place_blocks(
         // Array parameters, with the block names the items use (other programs may rename
         // anonymous blocks); dropped when the items no longer match them.
         b.array = rx.block_arrays.get(&up).cloned().and_then(|mut a| a.sync_names(b.entities.iter().map(|e| e.as_ref())).then_some(a));
-        // craneye: lift object parameters; unreadable ones, or ones that no longer match the block's
-        // geometry (another program edited it), leave a plain block, counted for a note.
+        // craneye: lift object parameters; unreadable ones, or ones whose saved-geometry
+        // fingerprint no longer matches the block (another program edited it since), leave a
+        // plain block, counted for a note. A record without a fingerprint is trusted.
         b.lift = match rx.block_lifts.get(&up) {
-            Some(Ok(p)) if cadcraft_doc::lift::block_matches(p, b.entities.iter().map(|e| e.as_ref())) => Some(p.clone()),
+            Some(Ok((p, geom)))
+                if geom.as_deref().is_none_or(|g| cadcraft_doc::lift::fingerprint_matches(g, b.entities.iter().map(|e| e.as_ref()))) =>
+            {
+                Some(p.clone())
+            }
             Some(_) => {
                 rx.lifts_unread += 1;
                 None
