@@ -102,6 +102,10 @@ Phase 3 (posing and the tool sections).
 - `crates/engine/src/file_access/commands.rs`: the 26 `lift.place.<kind>` ids in `NO_FILES` (Task 3.1a; every registered command must be classified, and these touch no file).
 - `crates/engine/src/cmd/file/pgp.rs`: `MAX_COMMAND_ID_CHARS` 32 → 40 (Task 3.1a; `lift.place.load.vessel_horizontal` is 33 characters, and `every_command_id_fits_the_saved_alias_bound` keeps the bound above the longest id. It only widens the alias-profile size bound derived from it).
 - `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the 26 placement tools, at the end under a `# craneye:` line (Task 3.1a; `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog).
+- `crates/ui-egui/src/lib.rs`: `pub mod lift_ui;` (Task 3.1c; the lift tool groups, new files under `crates/ui-egui/src/lift_ui/`).
+- `crates/ui-egui/src/icons.rs`: the variant `Icon::Lift(lift_icons::LiftIcon)`, the child module `#[path = "lift_ui/icons.rs"] pub mod lift_icons;` and one `lift_icons::paint` call in `paint` (Task 3.1c; the lift icons are drawn in their own file with the private `Pen`, so upstream gains three lines instead of 26 variants and arms).
+- `crates/ui-egui/src/palettes.rs` (Task 3.1c): the Drafting tool set lists `lift_ui::tools::LIFT`'s groups ahead of `DRAFTING`'s (Phase 3 ruling 1: Cranes, Rigging, Loads and Site above Draw, no new tab); a group with a `group_icon` draws it after the chevron and moves its name right; a group's large tools are laid out in rows of as many as fit the panel (the ten cranes take three rows; every upstream group still fits one row, so it looks as before).
+- `crates/ui-egui/tests/it/main.rs`: `mod lift_ui;` (Task 3.1c; the tests of the lift tool groups, new file).
 
 ## Build facts
 

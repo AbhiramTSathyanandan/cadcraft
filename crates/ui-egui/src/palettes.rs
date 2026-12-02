@@ -181,7 +181,12 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                let groups: &[(&str, &[Tool], &[Tool])] = if app.ui.toolset_tab == "Drafting" { DRAFTING } else { MODELING };
+                // craneye: the lift groups lead the Drafting tool set (Phase 3 ruling 1)
+                let groups: Vec<&(&str, &[Tool], &[Tool])> = if app.ui.toolset_tab == "Drafting" {
+                    crate::lift_ui::tools::LIFT.iter().chain(DRAFTING).collect()
+                } else {
+                    MODELING.iter().collect()
+                };
                 for (name, large, small) in groups {
                     let collapsed = app.ui.collapsed_groups.iter().any(|g| g == name);
                     // Header.
@@ -194,8 +199,13 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                         if collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
                         false,
                     );
+                    // craneye: a lift group's header carries its icon after the chevron.
+                    let group_icon = crate::lift_ui::tools::group_icon(name);
+                    if let Some(i) = group_icon {
+                        icons::paint(pp, Rect::from_center_size(pos2(hr.left() + 30.0, hr.center().y), vec2(15.0, 15.0)), i, false);
+                    }
                     pp.text(
-                        pos2(hr.left() + 22.0, hr.center().y),
+                        pos2(hr.left() + if group_icon.is_some() { 42.0 } else { 22.0 }, hr.center().y), // craneye: room for the icon
                         egui::Align2::LEFT_CENTER,
                         crate::i18n::t(name),
                         crate::skin::semibold(ui.ctx(), 12.5), // craneye: was regular
@@ -227,20 +237,25 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                         ui.add_space(4.0);
                         // Large icons.
                         if !large.is_empty() {
-                            ui.horizontal(|ui| {
-                                ui.add_space(8.0);
-                                ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                                for (icon, cmd, tip) in large.iter() {
-                                    if hidden(cmd) {
-                                        continue;
-                                    }
-                                    ui.add_enabled_ui(command_known(cmd), |ui| {
-                                        if icons::button(ui, *icon, 40.0, tip, false).clicked() {
-                                            clicked = Some(cmd);
-                                        }
-                                    });
+                            // craneye: large tools in rows of as many as fit (the ten cranes take three rows)
+                            let per_row = (((ui.available_width() - 8.0) / 48.0).floor() as usize).max(1);
+                            let shown: Vec<Tool> = large.iter().copied().filter(|(_, cmd, _)| !hidden(cmd)).collect();
+                            for (k, row) in shown.chunks(per_row).enumerate() {
+                                if k > 0 {
+                                    ui.add_space(6.0); // craneye: between wrapped rows
                                 }
-                            });
+                                ui.horizontal(|ui| {
+                                    ui.add_space(8.0);
+                                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                                    for (icon, cmd, tip) in row.iter() {
+                                        ui.add_enabled_ui(command_known(cmd), |ui| {
+                                            if icons::button(ui, *icon, 40.0, tip, false).clicked() {
+                                                clicked = Some(cmd);
+                                            }
+                                        });
+                                    }
+                                });
+                            }
                         }
                         // Small icons, 8 per row.
                         let visible: Vec<Tool> = small.iter().copied().filter(|(_, cmd, _)| !hidden(cmd)).collect();

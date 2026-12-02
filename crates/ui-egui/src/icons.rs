@@ -157,7 +157,11 @@ pub enum Icon {
     ZoomFit,
     TextStyle,
     DimStyle,
+    Lift(lift_icons::LiftIcon), // craneye: lift tool icons, drawn in lift_ui/icons.rs
 }
+
+#[path = "lift_ui/icons.rs"] // craneye: a child module, so it draws with the private `Pen`
+pub mod lift_icons;
 
 struct Pen<'a> {
     p: &'a Painter,
@@ -256,6 +260,7 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
     paint_display_toggles(&pen, icon, b, a, dim);
     paint_navigation_controls(&pen, icon, b, a, dim);
     paint_constraints(&pen, icon, b, a, dim);
+    lift_icons::paint(&pen, icon, b, a, dim); // craneye: lift tool icons
 }
 
 fn paint_file_view(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool) {

@@ -64,6 +64,7 @@ pub mod i18n;
 pub mod icons;
 pub mod keys;
 pub mod layers;
+pub mod lift_ui; // craneye: the lift tool groups of the Tool Sets (new files)
 pub mod managers;
 pub mod menus;
 pub mod modal;

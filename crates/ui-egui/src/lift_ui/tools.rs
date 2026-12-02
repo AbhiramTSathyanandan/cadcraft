@@ -1,0 +1,97 @@
+//! The lift tool groups, drawn at the top of the Drafting tool set ahead of Draw: one button per
+//! `lift.place.<kind>` command. Same shape as `palettes::DRAFTING`: (group, large tools, small
+//! tools), each tool (icon, command id, tooltip). The tooltips are the commands' labels.
+//!
+//! The ten cranes are large buttons; rigging, loads and site objects are small ones, one row per
+//! group, so Draw stays within the first screen of the tool set.
+//!
+//! The Booms and jibs and the Counterweights groups come with their commands (Task 3.1b), and
+//! Attach and Detach join Rigging and Loads with theirs (Task 3.4).
+
+use cadcraft_doc::lift::{CraneType, LoadShape, RiggingKind, SiteKind};
+
+use crate::icons::Icon;
+use crate::icons::lift_icons::LiftIcon;
+
+type Tool = (Icon, &'static str, &'static str);
+
+const fn crane(t: CraneType) -> Icon {
+    Icon::Lift(LiftIcon::Crane(t))
+}
+
+const fn load(s: LoadShape) -> Icon {
+    Icon::Lift(LiftIcon::Load(s))
+}
+
+const fn rigging(k: RiggingKind) -> Icon {
+    Icon::Lift(LiftIcon::Rigging(k))
+}
+
+const fn site(k: SiteKind) -> Icon {
+    Icon::Lift(LiftIcon::Site(k))
+}
+
+pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
+    (
+        "Cranes",
+        &[
+            (crane(CraneType::AllTerrain), "lift.place.all_terrain", "All-terrain crane"),
+            (crane(CraneType::RoughTerrain), "lift.place.rough_terrain", "Rough-terrain crane"),
+            (crane(CraneType::TruckMounted), "lift.place.truck_mounted", "Truck-mounted crane"),
+            (crane(CraneType::CrawlerLattice), "lift.place.crawler_lattice", "Crawler crane, lattice boom"),
+            (crane(CraneType::CrawlerTelescopic), "lift.place.crawler_telescopic", "Crawler crane, telescopic boom"),
+            (crane(CraneType::WheeledLattice), "lift.place.wheeled_lattice", "Wheeled lattice-boom crane"),
+            (crane(CraneType::Tower), "lift.place.tower", "Tower crane"),
+            (crane(CraneType::MobileTower), "lift.place.mobile_tower", "Mobile tower crane"),
+            (crane(CraneType::MiniSpider), "lift.place.mini_spider", "Mini crawler (spider) crane"),
+            (crane(CraneType::PickAndCarry), "lift.place.pick_and_carry", "Pick-and-carry crane"),
+        ],
+        &[],
+    ),
+    (
+        "Rigging",
+        &[],
+        &[
+            (rigging(RiggingKind::Sling2Leg), "lift.place.rigging.sling_2_leg", "Two-leg sling"),
+            (rigging(RiggingKind::Sling4Leg), "lift.place.rigging.sling_4_leg", "Four-leg sling"),
+            (rigging(RiggingKind::Shackle), "lift.place.rigging.shackle", "Shackle"),
+            (rigging(RiggingKind::SpreaderBeam), "lift.place.rigging.spreader_beam", "Spreader beam"),
+            (rigging(RiggingKind::LiftingBeam), "lift.place.rigging.lifting_beam", "Lifting beam"),
+        ],
+    ),
+    (
+        "Loads",
+        &[],
+        &[
+            (load(LoadShape::Box), "lift.place.load.box", "Box load"),
+            (load(LoadShape::VesselHorizontal), "lift.place.load.vessel_horizontal", "Horizontal vessel"),
+            (load(LoadShape::VesselVertical), "lift.place.load.vessel_vertical", "Vertical vessel"),
+            (load(LoadShape::Beam), "lift.place.load.beam", "Beam"),
+            (load(LoadShape::Module), "lift.place.load.module", "Module"),
+        ],
+    ),
+    (
+        "Site",
+        &[],
+        &[
+            (site(SiteKind::Building), "lift.place.site.building", "Building"),
+            (site(SiteKind::PipeRack), "lift.place.site.pipe_rack", "Pipe rack"),
+            (site(SiteKind::Tank), "lift.place.site.tank", "Tank"),
+            (site(SiteKind::Fence), "lift.place.site.fence", "Fence"),
+            (site(SiteKind::Road), "lift.place.site.road", "Road"),
+            (site(SiteKind::GroundLine), "lift.place.site.ground_line", "Ground line"),
+        ],
+    ),
+];
+
+/// The icon on a lift group's header (a representative member); `None` for every other group,
+/// whose header stays as it was.
+pub fn group_icon(name: &str) -> Option<Icon> {
+    match name {
+        "Cranes" => Some(crane(CraneType::AllTerrain)),
+        "Rigging" => Some(rigging(RiggingKind::Sling2Leg)),
+        "Loads" => Some(load(LoadShape::Box)),
+        "Site" => Some(site(SiteKind::Building)),
+        _ => None,
+    }
+}

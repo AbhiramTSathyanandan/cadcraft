@@ -24,6 +24,7 @@ mod insert_attrib_dialog;
 mod instant_modals;
 mod keyboard_zoom;
 mod layer_list_keys;
+mod lift_ui; // craneye: the lift tool groups in the Tool Sets
 mod lisp_files;
 mod measure_distance_snapping;
 mod menubar_hover;
