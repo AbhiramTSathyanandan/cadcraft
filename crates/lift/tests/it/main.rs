@@ -3,6 +3,7 @@
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
 mod poses;
+mod review;
 mod svg;
 
 use std::path::PathBuf;
@@ -82,4 +83,24 @@ fn third_pose_differs_from_the_second() {
             assert_ne!(build(&third_pose(t, v)), build(&second_pose(t, v)), "{t:?} {v:?}: pose 3 draws pose 2");
         }
     }
+}
+
+/// The review sheet: a page per type, a box per view, three poses each, every type's sources, and
+/// nothing it would have to fetch.
+#[test]
+fn review_sheet_has_twenty_boxes_and_three_poses_each() {
+    let html = review::sheet();
+    assert_eq!(html.matches("<section class=\"page\"").count(), 10, "a page per crane type");
+    assert_eq!(html.matches("Reads as the right type").count(), 20, "a box per type and view");
+    assert_eq!(html.matches("<svg").count(), 60, "three poses in each of two views for ten types");
+    for t in CraneType::ALL {
+        let source = cadcraft_lift::proportion_source(t);
+        let shown = source.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        assert!(html.contains(&shown), "{t:?}: its proportion source is missing");
+    }
+    for banned in ["not drawn", "simple outline", "http"] {
+        assert!(!html.contains(banned), "the sheet contains {banned:?}");
+    }
+    assert!(html.contains("lift engineer"), "titled for the lift engineer");
+    assert!(html.contains("size: A3 landscape"), "printed on A3 landscape");
 }
