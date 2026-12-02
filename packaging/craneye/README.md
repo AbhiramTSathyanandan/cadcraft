@@ -3,8 +3,9 @@
 Test builds are for internal testing only. They are not signed by Apple or Microsoft, so each
 operating system warns before the first launch.
 
-**Sign-in is not in this build yet.** The app opens straight into the editor; About shows the
-version and "Stage: dev". Builds made after sign-in lands ask for a Craneye account first.
+Craneye CAD asks for a Craneye account (email and password) before the editor opens. Field-crew
+accounts and accounts without a workspace are refused with a message. About shows the version,
+"Stage: dev" and the signed-in account, and has **Sign out**.
 
 ## Install on a Mac (test build, unsigned)
 
@@ -13,11 +14,15 @@ version and "Stage: dev". Builds made after sign-in lands ask for a Craneye acco
 2. First launch: in Finder, right-click **Craneye CAD** in Applications and choose **Open**, then
    **Open** again. On macOS 15 or later, if there is no Open button: try to open it once, then go to
    System Settings > Privacy & Security and choose **Open Anyway**.
-3. Each new test build has a new ad-hoc signature, so macOS may ask again after an update.
+3. Sign in with a devapp.craneye.com account. macOS asks once whether Craneye CAD may use the
+   keychain item it just saved: choose **Always Allow**.
+4. Each new test build has a new ad-hoc signature, so macOS may ask again after an update (both
+   for opening the app and for the keychain).
 
-To remove it: drag **Craneye CAD** from Applications to the Bin. Its settings, recent files and
-autosave copies are in `~/Library/Application Support/Craneye CAD`; delete that folder too for a
-clean start.
+To remove it: About > Sign out, then drag **Craneye CAD** from Applications to the Bin. Its
+settings, recent files and autosave copies are in `~/Library/Application Support/Craneye CAD`;
+delete that folder too for a clean start. If you removed the app without signing out, delete the
+`com.craneye.cad.dev` item in Keychain Access.
 
 ## Install on Windows (test build, unsigned)
 
@@ -26,17 +31,28 @@ clean start.
    installer shows "Unknown publisher"; that is expected for a test build.
 3. Craneye CAD appears in the Start menu. `.dxf` and `.dwg` files offer it under **Open with**.
 
-To remove it: Settings > Apps > Installed apps > Craneye CAD > Uninstall. Settings, recent files
-and autosave copies are in `%APPDATA%\Craneye CAD`.
+To remove it: About > Sign out, then Settings > Apps > Installed apps > Craneye CAD > Uninstall.
+Settings, recent files and autosave copies are in `%APPDATA%\Craneye CAD`. A session left behind
+is a `com.craneye.cad.dev` entry in Credential Manager (Windows Credentials).
 
 ## Which server a build uses
 
 A build is made for one stage and cannot be switched afterwards. Test builds use the **dev** stage
 (devapp.craneye.com accounts) and About shows "Stage: dev". A production build shows no stage.
 
+## Offline use
+
+After a successful online sign-in, Craneye CAD opens without a connection for 30 days; About shows
+how many days are left. After that, or if the computer's clock is set earlier than the last online
+check, it asks you to sign in again. An open window checks the account once a day; if the account
+was signed out everywhere or suspended, the window locks behind a sign-in panel while your
+drawings stay open and autosave keeps running.
+
 ## What to try
 
-- File > New blank drawing (metric), draw, Save As a `.dxf`, close, and open it again from the
+- Sign in, quit, and open again: it goes straight to the editor. A wrong password shows the
+  server's message.
+- On the Start page, New blank drawing (metric), draw, Save As a `.dxf`, close, and open it again from the
   Start page's Recent list.
 - Open a `.dxf` from Finder or Explorer with **Open with > Craneye CAD**, and by double-clicking
   once Craneye CAD is the default for `.dxf`.
