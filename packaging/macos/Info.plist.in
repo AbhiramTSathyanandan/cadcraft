@@ -6,6 +6,7 @@
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <!-- craneye: Craneye CAD display name, bundle id com.craneye.cad (brand::BUNDLE_ID), copyright and UTI ids. -->
   <key>CFBundleDisplayName</key>
   <string>Craneye CAD</string>
   <key>CFBundleName</key>

@@ -68,10 +68,22 @@ mod tests {
     fn product_name_is_rebranded_in_every_language_and_the_title_row() {
         assert_eq!(rebrand("Quit CADCraft"), "Quit Craneye CAD");
         assert_eq!(rebrand("Nothing to change"), "Nothing to change");
-        for language in crate::i18n::LANGUAGES.iter().map(|l| l.code) {
-            assert!(!crate::i18n::tr(language, "About CADCraft").contains(UPSTREAM_NAME), "{language}");
-            assert!(crate::i18n::tr(language, "About CADCraft").contains(APP_NAME) || language != "en", "{language}");
+        // Every catalogue row whose source string names the product shows the new name, in every language.
+        let mut checked = 0;
+        for language in crate::i18n::LANGUAGES.iter() {
+            for line in language.source.lines().filter(|l| !l.starts_with('#')) {
+                let mut cols = line.split('\t');
+                let (Some(context), Some(key)) = (cols.next(), cols.next()) else { continue };
+                if !key.contains(UPSTREAM_NAME) {
+                    continue;
+                }
+                let shown = if context == "menu" { crate::i18n::tr_menu(language.code, key) } else { crate::i18n::tr(language.code, key) };
+                assert!(!shown.contains(UPSTREAM_NAME), "{}: {key:?} shows {shown:?}", language.code);
+                checked += 1;
+            }
         }
+        assert!(checked > 100, "the catalogues were not scanned ({checked} rows)");
+        assert!(crate::i18n::tr("en", "About CADCraft").contains(APP_NAME));
         assert!(title_row("drawing.dwg").starts_with(APP_NAME));
     }
 
@@ -80,6 +92,13 @@ mod tests {
         assert!(!crate::menus::UI_COMMANDS.iter().any(|c| c.0.starts_with("ui.updates")), "no update menu item");
         let mut app = crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
         assert!(crate::menus::run_ui_command(&mut app, "ui.updates.check", &serde_json::Value::Null).is_none(), "no command");
+    }
+
+    #[test]
+    fn bundle_id_is_the_macos_identifier() {
+        let plist = std::fs::read_to_string(repo_root().join("packaging/macos/Info.plist.in")).unwrap_or_default();
+        assert!(plist.contains(&format!("<string>{BUNDLE_ID}</string>")), "Info.plist.in lacks {BUNDLE_ID}");
+        assert!(!plist.contains("ai.storyteller.cadcraft<"), "the upstream bundle id is still declared");
     }
 
     #[test]
@@ -115,8 +134,7 @@ mod tests {
             "apps/cadcraft/build.rs",
             "apps/cadcraft-web/src",
             "apps/cadcraft-web/index.html",
-            "packaging/macos/Info.plist.in",
-            "packaging/windows/cadcraft.wxs",
+            "packaging",
         ];
         let mut sources = Vec::new();
         let mut tsv: Vec<(String, String)> = Vec::new();

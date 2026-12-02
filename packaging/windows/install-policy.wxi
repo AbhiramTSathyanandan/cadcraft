@@ -4,6 +4,7 @@
   <!-- Only for me leaves ALLUSERS unset. Publishing ALLUSERS=2 here makes FindRelatedProducts treat the run as
        per-machine and skip the existing per-user copy, so an interactive upgrade installs beside it
        (two registered products, and uninstall leaves files behind). Checked with real msiexec runs. -->
+  <!-- craneye: registry keys, default install folders (Craneye\CAD) and the scope-dialog text follow cadcraft.wxs. -->
   <Property Id="INSTALLFOLDER" Secure="yes" />
   <Property Id="CRAFT_SCOPE" Value="user" Secure="yes" />
   <Property Id="CRAFT_U_DIR" Secure="yes"><RegistrySearch Id="CRAFT_U_DIRSearch" Root="HKCU" Key="Software\CraneyeCAD" Name="InstallDir" Type="raw" /></Property>

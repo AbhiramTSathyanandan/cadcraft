@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=CADCraft
-Name[ru]=CADCraft
+# craneye: product name
+Name=Craneye CAD
+Name[ru]=Craneye CAD
 GenericName=Computer-Aided Design
 GenericName[ru]=Система автоматизированного проектирования
 Comment=Draft, dimension and plot 2D drawings; open DXF and DWG files

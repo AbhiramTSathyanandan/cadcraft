@@ -30,6 +30,9 @@ Task 1.1 (brand). Hooks read `crates/ui-egui/src/brand.rs` (new file).
 | `ATTRIBUTION.md` | Rows for `assets/brand-craneye/` and the replaced icons | `cargo xtask assets` requires them. |
 | `assets/app-icon/*` | Regenerated from the Craneye hexagon C with `packaging/icons.sh` | App icon. Nightly icons not regenerated. |
 | `docs/brand/artcraft-*` | Deleted (LICENSE-brand.txt kept) | Remove ArtCraft artwork. |
+| `packaging/linux/nfpm.yaml`, `packaging/linux/ai.storyteller.cadcraft.metainfo.xml.in`, `packaging/linux/ai.storyteller.cadcraft.desktop`, `packaging/linux/flatpak/ai.storyteller.cadcraft.yml`, `packaging/linux/flatpak/ai.storyteller.cadcraft.bundle.yml` | Vendor/developer Craneye, name Craneye CAD, ArtCraft homepage and Discord links and the ArtCraft Launcher folder permission removed. The Linux app id `ai.storyteller.cadcraft` is kept (file names, flatpak id, window class). | Remove ArtCraft marks (round 1). |
+| `packaging/linux/nightly-launch.sh`, `packaging/nightly-launcher-tests.py` | Comment no longer names the ArtCraft Launcher | Remove ArtCraft name. |
+| `packaging/windows/check-install-policy.ps1` | Install-dir registry key checked as `Software\Craneye<name>` | The MSI writes `Software\CraneyeCAD`; the check would have failed on `Software\CAD`. |
 
 Task 1.2 (theme and typeface). New files: `crates/ui-egui/src/typeface.rs`, `assets/fonts/zalando-sans/`.
 

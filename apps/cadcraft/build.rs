@@ -49,6 +49,7 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(build_channel::windows_icon_path(nightly))
+        // craneye: product name, description, company and copyright for the Craneye CAD stable build.
         .set("ProductName", if nightly { "CADCraft Nightly" } else { "Craneye CAD" })
         .set("FileDescription", if nightly { "CADCraft Nightly computer-aided design" } else { "Craneye CAD computer-aided design" })
         .set("CompanyName", "Craneye")

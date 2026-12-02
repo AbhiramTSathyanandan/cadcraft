@@ -1,5 +1,6 @@
 # Windows installation policy checks
 
+<!-- craneye: install folder is Craneye\<App>, not upstream's. -->
 New installations default to the current account under `Programs\Craneye\<App>`.
 The first setup page offers installation for everyone. Scope is selected before duplicate
 checks and directory costing. An update uses the existing context's remembered exact folder;
