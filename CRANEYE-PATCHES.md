@@ -31,6 +31,16 @@ Task 1.1 (brand). Hooks read `crates/ui-egui/src/brand.rs` (new file).
 | `assets/app-icon/*` | Regenerated from the Craneye hexagon C with `packaging/icons.sh` | App icon. Nightly icons not regenerated. |
 | `docs/brand/artcraft-*` | Deleted (LICENSE-brand.txt kept) | Remove ArtCraft artwork. |
 
+Task 1.2 (theme and typeface). New files: `crates/ui-egui/src/typeface.rs`, `assets/fonts/zalando-sans/`.
+
+| File | What | Why |
+|---|---|---|
+| `crates/ui-egui/src/theme.rs` | `Tokens::DARK`/`LIGHT` chrome, text, accent and warning values from the ERP tokens; new `cta` and `accent_fg` tokens; pressed widgets use `toggle_on`; `ThemePref` default is `System`; Zalando Sans leads the Proportional family in `install_fonts`; three tests | Craneye colours and typeface. Canvas, grid, axes, grips, selection, snap and crosshair colours untouched. |
+| `crates/ui-egui/src/lib.rs` | `pub mod typeface;`; one test assertion now expects the `System` default | Register the module; default theme follows the system. |
+| `crates/ui-egui/tests/it/options_dialog.rs` | Reset expectation is `system` | Default theme follows the system. |
+| `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | Text colour of the accent-filled Save buttons is `accent_fg` | Readable on the accent fill in both themes. |
+| `ATTRIBUTION.md` | Rows for the Zalando Sans files and for `tools/web-smoke/fixtures/sheet.dxf` | `cargo xtask assets`. |
+
 ## Build facts
 
 - rustc 1.99.0 (b940084d7 2026-09-28) was used for the baseline checks.

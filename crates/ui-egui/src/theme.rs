@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
-    /// Follow the operating system's light/dark appearance, live.
+    /// Follow the operating system's light/dark appearance, live. The default (craneye: upstream
+    /// defaults to Dark).
+    #[default]
     System,
     Light,
-    /// The default: CADCraft's original look.
-    #[default]
     Dark,
 }
 
@@ -124,29 +124,33 @@ pub struct Tokens {
     pub crosshair: Color32,
     /// The sheet of paper on a layout tab.
     pub paper: Color32,
+    // craneye: Craneye's orange, for the brand mark and at most one main action per dialog.
+    pub cta: Color32,
+    // craneye: text and icons drawn on top of an `accent` fill.
+    pub accent_fg: Color32,
 }
 
 impl Tokens {
     pub const DARK: Tokens = Tokens {
-        chrome: Color32::from_rgb(0x3b, 0x44, 0x53),
-        chrome_dark: Color32::from_rgb(0x31, 0x38, 0x44),
-        panel: Color32::from_rgb(0x3c, 0x44, 0x52),
-        tab_active: Color32::from_rgb(0x4e, 0x5a, 0x6e),
-        control: Color32::from_rgb(0x50, 0x5a, 0x6d),
-        control_hover: Color32::from_rgb(0x5c, 0x67, 0x7c),
-        border: Color32::from_rgb(0x23, 0x29, 0x30),
+        chrome: Color32::from_rgb(0x12, 0x1b, 0x1f),
+        chrome_dark: Color32::from_rgb(0x0d, 0x12, 0x14),
+        panel: Color32::from_rgb(0x17, 0x24, 0x2a),
+        tab_active: Color32::from_rgb(0x22, 0x3a, 0x44),
+        control: Color32::from_rgb(0x22, 0x3a, 0x44),
+        control_hover: Color32::from_rgb(0x3d, 0x73, 0x84),
+        border: Color32::from_rgb(0x22, 0x3a, 0x44),
         canvas: Color32::from_rgb(0x22, 0x28, 0x2f),
         grid_minor: Color32::from_rgb(0x29, 0x30, 0x3a),
         grid_major: Color32::from_rgb(0x31, 0x39, 0x45),
         axis_x: Color32::from_rgb(0x56, 0x28, 0x29),
         axis_y: Color32::from_rgb(0x28, 0x4a, 0x2e),
-        text: Color32::from_rgb(0xd7, 0xdb, 0xe0),
-        text_dim: Color32::from_rgb(0xa3, 0xaa, 0xb4),
-        text_faint: Color32::from_rgb(0x87, 0x8d, 0x96),
-        icon: Color32::from_rgb(0xcf, 0xd4, 0xdb),
-        icon_accent: Color32::from_rgb(0x4f, 0xa3, 0xf7),
-        icon_point: Color32::from_rgb(0xf0, 0x7a, 0x3a),
-        accent: Color32::from_rgb(0x3d, 0x8b, 0xfd),
+        text: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        text_dim: Color32::from_rgb(0x9b, 0xa3, 0xa5),
+        text_faint: Color32::from_rgb(0x7c, 0x84, 0x86),
+        icon: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        icon_accent: Color32::from_rgb(0x86, 0xa7, 0xb2),
+        icon_point: Color32::from_rgb(0x86, 0xa7, 0xb2),
+        accent: Color32::from_rgb(0x86, 0xa7, 0xb2),
         selection: Color32::from_rgb(0x4a, 0x8f, 0xff),
         hover: Color32::from_rgb(0x9c, 0xc6, 0xff),
         grip: Color32::from_rgb(0x2f, 0x6b, 0xff),
@@ -158,50 +162,53 @@ impl Tokens {
         compare_area: Color32::from_rgb(0xff, 0xb4, 0x3c),
         window_stroke: Color32::from_rgb(0x6f, 0xa8, 0xff),
         crossing_stroke: Color32::from_rgb(0x7f, 0xe0, 0x7f),
-        cmd_bg: Color32::from_rgba_premultiplied(0x34, 0x3c, 0x4a, 0xf0),
-        toggle_on: Color32::from_rgb(0x3d, 0x8b, 0xfd),
-        field: Color32::from_rgb(0x31, 0x38, 0x44),
-        select_bg: Color32::from_rgb(0x3d, 0x8b, 0xfd),
+        cmd_bg: Color32::from_rgba_unmultiplied_const(0x12, 0x1b, 0x1f, 240),
+        toggle_on: Color32::from_rgb(0x3d, 0x73, 0x84),
+        field: Color32::from_rgb(0x0d, 0x12, 0x14),
+        select_bg: Color32::from_rgb(0x3d, 0x73, 0x84),
         canvas_ink: Color32::from_rgb(0xa3, 0xaa, 0xb4),
-        cmd_history: Color32::from_rgba_unmultiplied_const(0x2a, 0x30, 0x3a, 170),
-        cmd_border: Color32::from_rgb(0x55, 0x5f, 0x70),
-        cmd_keyword: Color32::from_rgb(0x8f, 0xc1, 0xff),
-        cmd_keyword_hover: Color32::from_rgb(0x2f, 0x5e, 0xa8),
-        list_bg: Color32::from_rgb(0x2b, 0x31, 0x3b),
-        list_row: Color32::from_rgb(0x3a, 0x42, 0x50),
-        warn: Color32::from_rgb(0xff, 0xd0, 0x80),
+        cmd_history: Color32::from_rgba_unmultiplied_const(0x0d, 0x12, 0x14, 170),
+        cmd_border: Color32::from_rgb(0x3d, 0x73, 0x84),
+        cmd_keyword: Color32::from_rgb(0x86, 0xa7, 0xb2),
+        cmd_keyword_hover: Color32::from_rgb(0x22, 0x3a, 0x44),
+        list_bg: Color32::from_rgb(0x17, 0x24, 0x2a),
+        list_row: Color32::from_rgb(0x22, 0x3a, 0x44),
+        warn: Color32::from_rgb(0xf5, 0xb4, 0x3c),
         crosshair: Color32::from_rgb(0xe8, 0xe8, 0xe8),
         paper: Color32::WHITE,
+        cta: Color32::from_rgb(0xff, 0x55, 0x00),
+        accent_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
     };
 
     /// Light grey chrome with dark text. The drawing-area colours (canvas, grid, axes, selection,
     /// grips, snap markers, selection windows) are the same as [`Tokens::DARK`]'s.
     pub const LIGHT: Tokens = Tokens {
-        chrome: Color32::from_rgb(0xe4, 0xe7, 0xeb),
-        chrome_dark: Color32::from_rgb(0xd5, 0xd9, 0xdf),
-        panel: Color32::from_rgb(0xee, 0xf0, 0xf3),
-        tab_active: Color32::from_rgb(0xc8, 0xd3, 0xe2),
-        control: Color32::from_rgb(0xdc, 0xe0, 0xe6),
-        control_hover: Color32::from_rgb(0xcb, 0xd2, 0xdc),
-        border: Color32::from_rgb(0xb3, 0xba, 0xc4),
-        text: Color32::from_rgb(0x1d, 0x23, 0x2b),
-        text_dim: Color32::from_rgb(0x47, 0x50, 0x5c),
-        text_faint: Color32::from_rgb(0x62, 0x6a, 0x76),
-        icon: Color32::from_rgb(0x34, 0x3c, 0x48),
-        icon_accent: Color32::from_rgb(0x1b, 0x6f, 0xd6),
-        icon_point: Color32::from_rgb(0xd3, 0x5a, 0x1c),
-        accent: Color32::from_rgb(0x2f, 0x7c, 0xf6),
-        cmd_bg: Color32::from_rgba_unmultiplied_const(0xf9, 0xfa, 0xfb, 0xf0),
-        toggle_on: Color32::from_rgb(0x2f, 0x7c, 0xf6),
+        chrome: Color32::from_rgb(0xff, 0xff, 0xff),
+        chrome_dark: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        panel: Color32::from_rgb(0xf8, 0xfa, 0xfb),
+        tab_active: Color32::from_rgb(0xff, 0xff, 0xff),
+        control: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        control_hover: Color32::from_rgb(0xcf, 0xdc, 0xe0),
+        border: Color32::from_rgb(0xcf, 0xdc, 0xe0),
+        text: Color32::from_rgb(0x0d, 0x12, 0x14),
+        text_dim: Color32::from_rgb(0x5b, 0x63, 0x66),
+        text_faint: Color32::from_rgb(0x7a, 0x82, 0x84),
+        icon: Color32::from_rgb(0x0d, 0x12, 0x14),
+        icon_accent: Color32::from_rgb(0x0d, 0x50, 0x65),
+        icon_point: Color32::from_rgb(0x0d, 0x50, 0x65),
+        accent: Color32::from_rgb(0x0d, 0x50, 0x65),
+        cmd_bg: Color32::from_rgba_unmultiplied_const(0xff, 0xff, 0xff, 240),
+        toggle_on: Color32::from_rgb(0x0d, 0x50, 0x65),
         field: Color32::from_rgb(0xff, 0xff, 0xff),
-        select_bg: Color32::from_rgb(0xb6, 0xd3, 0xfb),
-        cmd_history: Color32::from_rgba_unmultiplied_const(0xf0, 0xf2, 0xf5, 0xdc),
-        cmd_border: Color32::from_rgb(0xa9, 0xb0, 0xba),
-        cmd_keyword: Color32::from_rgb(0x15, 0x59, 0xc0),
-        cmd_keyword_hover: Color32::from_rgb(0xcf, 0xe0, 0xfa),
-        list_bg: Color32::from_rgb(0xfb, 0xfc, 0xfd),
-        list_row: Color32::from_rgb(0xe3, 0xe8, 0xef),
-        warn: Color32::from_rgb(0x8a, 0x53, 0x00),
+        select_bg: Color32::from_rgb(0xc2, 0xd6, 0xdd),
+        cmd_history: Color32::from_rgba_unmultiplied_const(0xf5, 0xf5, 0xf5, 220),
+        cmd_border: Color32::from_rgb(0x86, 0xa7, 0xb2),
+        cmd_keyword: Color32::from_rgb(0x0d, 0x50, 0x65),
+        cmd_keyword_hover: Color32::from_rgb(0xcf, 0xdc, 0xe0),
+        list_bg: Color32::from_rgb(0xff, 0xff, 0xff),
+        list_row: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        warn: Color32::from_rgb(0x96, 0x5f, 0x00), // craneye: ERP amber (180,115,10) is 3.9:1 on this panel; same hue, darker
+        accent_fg: Color32::from_rgb(0xff, 0xff, 0xff),
         ..Tokens::DARK
     };
 
@@ -405,6 +412,16 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
         && !f.iter().any(|name| name == "Hack")
     {
         f.push("Hack".into());
+    }
+    // craneye: Zalando Sans leads the interface (Proportional) family; every other face stays
+    // behind it as the fallback for glyphs it lacks (scripts, modifier symbols). Monospace
+    // (the command line and coordinates) keeps upstream's face.
+    fonts.font_data.insert(
+        crate::typeface::ZALANDO_SANS_NAME.into(),
+        std::sync::Arc::new(egui::FontData::from_static(crate::typeface::ZALANDO_SANS)),
+    );
+    if let Some(f) = fonts.families.get_mut(&FontFamily::Proportional) {
+        f.insert(0, crate::typeface::ZALANDO_SANS_NAME.into());
     }
     craft_ui::fonts::load(ctx, fonts);
 }
@@ -901,8 +918,10 @@ fn visuals(theme: Theme) -> Visuals {
     v.widgets.inactive.fg_stroke.color = t.text;
     v.widgets.hovered.bg_fill = t.control_hover;
     v.widgets.hovered.weak_bg_fill = t.control_hover;
-    v.widgets.active.bg_fill = t.accent;
-    v.widgets.active.weak_bg_fill = t.accent;
+    // craneye: a pressed widget keeps the light text on a fill, so it takes `toggle_on` (the dark
+    // theme's `accent` is a light step meant for lines and text).
+    v.widgets.active.bg_fill = t.toggle_on;
+    v.widgets.active.weak_bg_fill = t.toggle_on;
     v.selection.bg_fill = t.select_bg;
     v.window_stroke = egui::Stroke::new(1.0, t.border);
     let shadow = Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 40 });
@@ -935,6 +954,60 @@ pub fn apply(ctx: &egui::Context, theme: Theme, follow_system: bool) {
 
 #[cfg(test)]
 mod tests {
+    // craneye: WCAG relative luminance and contrast ratio.
+    fn lin(c: u8) -> f64 {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    }
+    fn contrast(a: egui::Color32, b: egui::Color32) -> f64 {
+        let l = |c: egui::Color32| 0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b());
+        let (hi, lo) = (l(a).max(l(b)), l(a).min(l(b)));
+        (hi + 0.05) / (lo + 0.05)
+    }
+    fn hue(c: egui::Color32) -> f64 {
+        let (r, g, b) = (f64::from(c.r()), f64::from(c.g()), f64::from(c.b()));
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        if d == 0.0 { return 0.0 }
+        let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        h * 60.0
+    }
+
+    #[test]
+    fn accent_is_craneye_green() {
+        use super::Tokens;
+        use egui::Color32;
+        assert_eq!(Tokens::LIGHT.accent, Color32::from_rgb(0x0d, 0x50, 0x65));
+        // The dark theme takes the lighter step: #0D5065 on a dark panel is below 3:1.
+        assert_eq!(Tokens::DARK.accent, Color32::from_rgb(0x86, 0xa7, 0xb2));
+        for t in [Tokens::LIGHT, Tokens::DARK] {
+            assert_eq!(t.cta, Color32::from_rgb(0xff, 0x55, 0x00));
+            assert_ne!(t.warn, t.cta);
+            let h = hue(t.warn);
+            assert!((30.0..=50.0).contains(&h), "warning is amber, hue {h}");
+            assert!(contrast(t.accent, t.panel) >= 3.0, "accent is a control colour");
+            assert!(contrast(t.accent_fg, t.accent) >= 4.5, "text on an accent fill");
+        }
+    }
+
+    #[test]
+    fn text_contrast_meets_4_5() {
+        use super::Tokens;
+        for (name, t) in [("light", Tokens::LIGHT), ("dark", Tokens::DARK)] {
+            for bg in [t.panel, t.chrome, t.chrome_dark] {
+                assert!(contrast(t.text, bg) >= 4.5, "{name} text {}", contrast(t.text, bg));
+            }
+            assert!(contrast(t.text_dim, t.panel) >= 4.5, "{name} dim text");
+            assert!(contrast(t.warn, t.panel) >= 4.5, "{name} warning text");
+            assert!(contrast(t.text, t.select_bg) >= 4.5, "{name} selected text");
+        }
+    }
+
+    #[test]
+    fn the_default_theme_follows_the_system() {
+        assert_eq!(super::ThemePref::default(), super::ThemePref::System);
+    }
+
     /// An empty font file found first doesn't hide a readable one after it: the CJK, Arabic and
     /// Japanese fonts are kept only when [`super::read_capped`] can take them.
     #[cfg(not(target_arch = "wasm32"))]

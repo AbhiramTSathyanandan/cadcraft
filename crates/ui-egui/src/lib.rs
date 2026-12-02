@@ -24,6 +24,7 @@ pub mod attentry;
 pub mod autosave;
 pub mod bedit;
 pub mod brand; // craneye: Craneye CAD identity (new file)
+pub mod typeface; // craneye: Zalando Sans interface font (new file)
 pub mod canvas;
 pub mod capture;
 pub mod chrome;
@@ -1468,7 +1469,7 @@ mod tests {
     #[test]
     fn theme_choice_persists_and_drives_tokens() {
         let mut a = app();
-        assert_eq!(a.ui.theme, ThemePref::Dark, "default keeps today's look");
+        assert_eq!(a.ui.theme, ThemePref::System, "default follows the system"); // craneye: was Dark
         assert!(a.run("ui.theme", json!({ "theme": "Purple" })).is_err());
         assert_eq!(a.run("ui.theme", json!({ "theme": "light" })).ok(), Some(json!({ "theme": "light", "shown": "light" })));
         // Saved and restored by the host.

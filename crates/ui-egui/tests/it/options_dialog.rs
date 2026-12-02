@@ -101,7 +101,7 @@ fn json_form_sets_interface_and_engine_preferences_all_or_nothing() {
     a.run("options", json!({"modelBackground": null, "interfaceLanguage": "uk"})).unwrap();
     assert_eq!(a.options.model_background, None);
     let r = a.run("options", json!({"reset": true})).unwrap();
-    assert_eq!((r["theme"].clone(), r["GRIPSIZE"].clone(), r["snapMarkerSize"].clone()), (json!("dark"), json!(5.0), json!(11.0)));
+    assert_eq!((r["theme"].clone(), r["GRIPSIZE"].clone(), r["snapMarkerSize"].clone()), (json!("system"), json!(5.0), json!(11.0))); // craneye: reset restores the System default (was "dark")
     assert_eq!(r["interfaceLanguage"], "uk");
 }
 
