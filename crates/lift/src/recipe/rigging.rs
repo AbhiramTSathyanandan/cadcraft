@@ -78,7 +78,7 @@ pub(crate) fn draw(r: &RiggingParams, v: View) -> (Vec<Prim>, Vec<Vec2>) {
             s.line(Piece::Sling, foot, Vec2::new(0.0, top + RIG_TOP_LUG_R)).arc(Piece::TopLug, Vec2::new(0.0, top), RIG_TOP_LUG_R, 0.0, PI);
             s.rect(Piece::LiftingBeam, -half, low, half, top);
             for x in [-half, half] {
-                // A hook under each end, opening to the outside.
+                // A hook under each end: a cup opening upward, the drop sling's eye in it.
                 s.arc(Piece::BeamHook, Vec2::new(x, low - RIG_BEAM_HOOK_R), RIG_BEAM_HOOK_R, PI, 2.0 * PI);
             }
             drops(&mut s, half, low, low - 2.0 * RIG_BEAM_HOOK_R, r.drop())
@@ -172,4 +172,17 @@ pub fn rigging_for_picks(kind: RiggingKind, v: View, picks: &[Vec2], leg_m: Opti
     };
     let length = leg_m.filter(|l| l.is_finite() && *l > 0.0).unwrap_or(default);
     Some(RiggingParams { kind, length_m: length, spread_m: spread, spread_width_m: across, drop_m: None }.clamped())
+}
+
+/// When the legs of `r` (a spreader beam's top slings) are too short to reach its picks in view
+/// `v`: (the leg, the reach) in metres. They are then drawn flat, longer than they are.
+pub fn short_legs(r: &RiggingParams, v: View) -> Option<(f64, f64)> {
+    let r = r.clamped();
+    let half = r.spread_m / 2.0;
+    let reach = match (r.kind, v) {
+        (RiggingKind::Sling4Leg, View::Plan) => half.hypot(r.spread_width() / 2.0),
+        (RiggingKind::Sling2Leg | RiggingKind::Sling4Leg | RiggingKind::SpreaderBeam, _) => half,
+        (RiggingKind::Shackle | RiggingKind::LiftingBeam, _) => return None,
+    };
+    (r.length_m < reach - 1e-9).then_some((r.length_m, reach))
 }

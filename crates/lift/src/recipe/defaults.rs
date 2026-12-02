@@ -668,14 +668,14 @@ pub(crate) const RIG_BEAM_HOOK_R: f64 = 0.08;
 /// The angle between a sling leg and the horizontal that `lift.rig` gives a leg when no length
 /// is asked for (geometry only).
 pub const RIG_DEFAULT_LEG_ANGLE_DEG: f64 = 60.0;
-/// A lifting beam's link from the hook when `lift.rig` is not given one.
+/// A lifting beam's link from the hook when `lift.rig` is not given one, and as the tool places it.
 pub(crate) const RIG_LINK_DEF: f64 = 1.0;
 
 // ── site objects (Craneye's own proportions, metres) ──
 
 /// A building's storey height: a floor line at each.
 pub(crate) const SITE_FLOOR_H: f64 = 3.5;
-/// A building's parapet, above its roof.
+/// A building's parapet: the roof is this far below the building's height (its top).
 pub(crate) const SITE_PARAPET_H: f64 = 0.6;
 /// A building's wall thickness, its inner wall line in plan.
 pub(crate) const SITE_WALL_T: f64 = 0.3;
@@ -821,7 +821,9 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ),
     (
         "site.building",
-        Source::Provisional("Craneye: a floor line every 3.5 m, a 0.6 m parapet above the roof, a 0.3 m wall line inside the plan outline"),
+        Source::Provisional(
+            "Craneye: the height is the top of a 0.6 m parapet, the roof under it; a floor line every 3.5 m; a 0.3 m wall line inside the plan outline",
+        ),
     ),
     ("site.pipe_rack", Source::Provisional("Craneye: portal bents at most 6 m apart, tier beams every 2.5 m up to the top")),
     ("site.tank", Source::Provisional("Craneye: a shell under a cone roof rising 0.2 m per metre of radius; a centre mark in plan")),

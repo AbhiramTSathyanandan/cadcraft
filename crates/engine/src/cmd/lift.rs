@@ -23,8 +23,8 @@ mod rig;
 pub use grip::lift_grips;
 
 use cadcraft_doc::lift::{
-    CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, LoadShape, RiggingParams, SiteParams, SuperliftKind,
-    SuperliftParams, View, anchors, metres_scale,
+    CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, LoadShape, RiggingKind, RiggingParams, SiteParams,
+    SuperliftKind, SuperliftParams, View, anchors, metres_scale,
 };
 use cadcraft_doc::{Drawing, EntityKind, Handle};
 use cadcraft_geom::{Vec2, Vec3};
@@ -121,15 +121,17 @@ fn view_value(cmd: &str, v: Option<&Value>) -> Result<View> {
 }
 
 /// The default object of `type` in `view`. A load starts from the defaults of the shape `patch`
-/// names (a vertical vessel starts tall), when it names one; the patch is applied after.
+/// names (a vertical vessel starts tall), and rigging from those of its kind (a lifting beam's
+/// link starts short), when it names one; the patch is applied after.
 fn default_of(t: &str, view: View, patch: Option<&Value>) -> Result<LiftParams> {
     if let Some(ct) = crane_type(t) {
         return Ok(LiftParams::default_for(ct, view));
     }
     let shape = patch.and_then(|p| p.get("shape")).and_then(|v| serde_json::from_value::<LoadShape>(v.clone()).ok());
+    let rig = patch.and_then(|p| p.get("kind")).and_then(|v| serde_json::from_value::<RiggingKind>(v.clone()).ok());
     let kind = match t {
         "load" => LiftKind::Load(shape.map_or_else(LoadParams::default, LoadParams::for_shape)),
-        "rigging" => LiftKind::Rigging(RiggingParams::default()),
+        "rigging" => LiftKind::Rigging(rig.map_or_else(RiggingParams::default, RiggingParams::for_kind)),
         "site" => LiftKind::Site(SiteParams::default()),
         _ => return Err(bad(PLACE, format!("unknown type `{}` (use one of {})", shown(t), type_list()))),
     };
@@ -257,6 +259,7 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let h = place(s, params, at, rotation)?;
+    note_short_legs(s, h);
     Ok(json!({ "handle": h.hex() }))
 }
 
@@ -332,7 +335,23 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let h = lift_handle(SET, s, p)?;
     let patch = p.get("params").filter(|v| !v.is_null()).ok_or_else(|| bad(SET, "`params` (the fields to change) is required"))?;
     set(s, h, patch)?;
+    note_short_legs(s, h);
     Ok(json!({ "handle": h.hex() }))
+}
+
+/// Say so when rigging `h`'s legs are too short to reach its picks: they are drawn flat, longer
+/// than they are, and the user should know the drawing is not what was asked for.
+pub(crate) fn note_short_legs(s: &mut Session, h: Handle) {
+    let short = s.doc().ok().and_then(|d| d.lift_of(h)).and_then(|p| match &p.kind {
+        LiftKind::Rigging(r) => cadcraft_doc::lift::short_legs(r, p.view),
+        _ => None,
+    });
+    if let Some((leg, reach)) = short {
+        s.echo(format!(
+            "{}: the legs ({leg:.2} m) are shorter than the {reach:.2} m they must reach out to the picks; they are drawn flat. Lengthen them or narrow the spread.",
+            h.hex()
+        ));
+    }
 }
 
 /// Apply the partial `patch` (the form `lift.set` takes) to lift object `h`, clamped, and redraw

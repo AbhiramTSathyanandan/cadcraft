@@ -10,7 +10,7 @@ use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use super::attach::{Anchor, attach, hook_world, picked};
-use super::{CommandSpec, WorldFrame, bad, lift_handle, place};
+use super::{CommandSpec, WorldFrame, bad, lift_handle, note_short_legs, place};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 const RIG: &str = "lift.rig";
@@ -59,8 +59,24 @@ fn run_rig(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "rigging": rigging.hex(), "load": load.hex() }))
 }
 
-/// The checks, then the rigging placed and both hung; returns the rigging.
+/// The checks, then the rigging placed and both hung; returns the rigging. All or nothing: on an
+/// error the drawing is put back as it was (a command's error is not undone for it).
 fn rig(s: &mut Session, crane: Handle, load: Handle, kind: RiggingKind, leg: Option<f64>) -> Result<Handle> {
+    let saved = s.state()?.doc.clone();
+    let done = rig_steps(s, crane, load, kind, leg);
+    match done {
+        Ok(h) => {
+            note_short_legs(s, h);
+            Ok(h)
+        }
+        Err(e) => {
+            s.state_mut()?.doc = saved;
+            Err(e)
+        }
+    }
+}
+
+fn rig_steps(s: &mut Session, crane: Handle, load: Handle, kind: RiggingKind, leg: Option<f64>) -> Result<Handle> {
     let d = s.doc()?;
     let cp = d
         .lift_of(crane)

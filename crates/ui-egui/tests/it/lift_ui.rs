@@ -530,6 +530,35 @@ fn site_rows_follow_the_kind() {
     assert!(matches!(p.map(|p| p.kind), Some(LiftKind::Site(s)) if s.depth_m == Some(20.0)), "typing the depth did not set it");
 }
 
+#[test]
+fn rigging_rows_follow_the_kind() {
+    let mut h = harness();
+    let field = |h: &Harness<'_, CadApp>, label: &str| h.query_by_role_and_label(Role::TextInput, label).is_some();
+    let rig = |kind: &str, view: &str| json!({"type": "rigging", "view": view, "at": CRANE_AT, "params": {"kind": kind}});
+    place_selected(&mut h, rig("sling2Leg", "plan"));
+    assert!(field(&h, "Leg (m)") && field(&h, "Spread (m)") && !field(&h, "Spread width (m)") && !field(&h, "Drop (m)"), "two-leg sling");
+    let four = place_selected(&mut h, rig("sling4Leg", "plan"));
+    assert!(field(&h, "Spread width (m)"), "a four-leg sling in plan shows its spread across");
+    type_into(&mut h, "Spread width (m)", "1.5");
+    assert!(
+        matches!(h.state().session.doc().unwrap().lift_of(four).map(|p| &p.kind), Some(LiftKind::Rigging(r)) if r.spread_width_m == Some(1.5)),
+        "typing the width did not set it"
+    );
+    place_selected(&mut h, rig("sling4Leg", "elevation"));
+    assert!(!field(&h, "Spread width (m)"), "a four-leg sling in elevation shows its near pair only");
+    let beam = place_selected(&mut h, rig("spreaderBeam", "elevation"));
+    assert!(field(&h, "Top slings (m)") && field(&h, "Drop (m)"), "spreader beam");
+    type_into(&mut h, "Drop (m)", "2.5");
+    assert!(
+        matches!(h.state().session.doc().unwrap().lift_of(beam).map(|p| &p.kind), Some(LiftKind::Rigging(r)) if r.drop_m == Some(2.5)),
+        "typing the drop did not set it"
+    );
+    place_selected(&mut h, rig("liftingBeam", "elevation"));
+    assert!(field(&h, "Link (m)") && field(&h, "Drop (m)") && !field(&h, "Leg (m)"), "lifting beam");
+    place_selected(&mut h, rig("shackle", "elevation"));
+    assert!(field(&h, "Size (m)") && !field(&h, "Spread (m)"), "shackle");
+}
+
 // ---------- Task 4.3: the tower's trolley grip ----------
 
 #[test]

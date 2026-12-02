@@ -610,6 +610,8 @@ async function main() {
       assert(rigged && rigged.rigging && rigged.load === load, `lift.rig returned ${JSON.stringify(rigged)}`);
       const insp = await x("lift.inspect", { handle: load });
       assert(insp.attachedTo === rigged.rigging, `the load hangs from ${JSON.stringify(insp.attachedTo)}, not the rigging`);
+      const held = await x("lift.inspect", { handle: rigged.rigging });
+      assert(held.attachedTo === crane, `the rigging hangs from ${JSON.stringify(held.attachedTo)}, not the crane`);
       const [h0, l0, r0] = [await hookOf(crane), await origin(load), await origin(rigged.rigging)];
       const now = Number((JSON.stringify((await x("lift.inspect", { handle: crane })).params).match(/"angleDeg":\s*(-?[\d.]+)/) || [])[1]);
       await x("lift.set", { handle: crane, params: { boom: { angleDeg: now > 50 ? 40 : 65 } } });
@@ -636,6 +638,7 @@ async function main() {
           assert(r.ok === true && r.result && r.result.handle, `${tool} ${view} -> ${JSON.stringify(r).slice(0, 300)}`);
           const q = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle: r.result.handle } })})`);
           assert(q.ok === true, `${tool} ${view}: the placed object does not inspect: ${JSON.stringify(q).slice(0, 300)}`);
+          assert(q.result.params && q.result.params.view === view, `${tool} ${view}: it was placed in ${JSON.stringify(q.result.params && q.result.params.view)}`);
           n++;
         }
       }

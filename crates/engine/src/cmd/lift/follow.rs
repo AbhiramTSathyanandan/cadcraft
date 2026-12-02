@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use cadcraft_doc::lift::LiftKind;
 use cadcraft_doc::{Drawing, EntityKind, Handle};
 use cadcraft_geom::Vec2;
 
@@ -43,11 +44,11 @@ pub(crate) fn after_command(s: &mut Session, before: Option<&Arc<Drawing>>, uid:
 }
 
 fn is_crane(d: &Drawing, h: Handle) -> bool {
-    d.lift_of(h).is_some_and(|p| matches!(p.kind, cadcraft_doc::lift::LiftKind::Crane(_)))
+    d.lift_of(h).is_some_and(|p| matches!(p.kind, LiftKind::Crane(_)))
 }
 
 fn is_rigging(d: &Drawing, h: Handle) -> bool {
-    d.lift_of(h).is_some_and(|p| matches!(p.kind, cadcraft_doc::lift::LiftKind::Rigging(_)))
+    d.lift_of(h).is_some_and(|p| matches!(p.kind, LiftKind::Rigging(_)))
 }
 
 /// Whether holder `h` is the same in both drawings (its reference and its parameters).
@@ -82,6 +83,16 @@ fn round(d: &Drawing, before: &Drawing, anchor: Anchor) -> Vec<(Handle, Change)>
             continue;
         };
         if a.anchor != anchor {
+            continue;
+        }
+        // Only what the commands hang: a load or rigging from a hook, a load from rigging. Any
+        // other record (a hand-edited file) is dropped without a word.
+        let hangs = matches!(
+            (d.lift_of(h).map(|p| &p.kind), anchor),
+            (Some(LiftKind::Load(_) | LiftKind::Rigging(_)), Anchor::Hook) | (Some(LiftKind::Load(_)), Anchor::Bottom)
+        );
+        if !hangs {
+            changes.push((h, Change::Strip(None)));
             continue;
         }
         if a.own != h {

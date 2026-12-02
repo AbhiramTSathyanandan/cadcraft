@@ -22,12 +22,13 @@ pub(crate) fn build(o: &SiteParams, v: View) -> Vec<Prim> {
     let (x0, x1) = (-w / 2.0, w / 2.0);
     match (o.kind, v) {
         (SiteKind::Building, View::Elevation) => {
+            // The height is the top of the parapet: the roof is that far below it.
+            let roof = h - SITE_PARAPET_H.min(h / 2.0);
             s.rect(Piece::Outline, x0, 0.0, x1, h);
-            for y in steps(SITE_FLOOR_H, h) {
+            for y in steps(SITE_FLOOR_H, roof) {
                 s.line(Piece::Floor, Vec2::new(x0, y), Vec2::new(x1, y));
             }
-            let top = h + SITE_PARAPET_H;
-            s.poly(Piece::Roof, vec![Vec2::new(x0, h), Vec2::new(x0, top), Vec2::new(x1, top), Vec2::new(x1, h)], false);
+            s.line(Piece::Roof, Vec2::new(x0, roof), Vec2::new(x1, roof));
         }
         (SiteKind::Building, View::Plan) => {
             s.rect(Piece::Outline, x0, -d / 2.0, x1, d / 2.0);

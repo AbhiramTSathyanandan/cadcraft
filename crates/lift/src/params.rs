@@ -554,6 +554,16 @@ impl Default for RiggingParams {
 }
 
 impl RiggingParams {
+    /// The rigging a placement of `kind` starts from: the common defaults, except that a lifting
+    /// beam's length (its link to the hook) starts short.
+    pub fn for_kind(kind: RiggingKind) -> RiggingParams {
+        let d = RiggingParams::default();
+        match kind {
+            RiggingKind::LiftingBeam => RiggingParams { kind, length_m: crate::recipe::defaults::RIG_LINK_DEF, ..d }.clamped(),
+            _ => RiggingParams { kind, ..d },
+        }
+    }
+
     pub fn clamped(mut self) -> RiggingParams {
         let l = object_limits();
         self.length_m = l.rigging_length.fix(self.length_m);

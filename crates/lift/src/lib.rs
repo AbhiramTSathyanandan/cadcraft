@@ -19,7 +19,7 @@ pub use limits::{Limits, MAX_LABEL_CHARS, ObjectLimits, Range, Steps, limits, ob
 pub use params::*;
 pub use prim::{Part, Piece, Prim, TEXT_CHAR_W};
 pub use recipe::defaults::{PROVENANCE, RIG_DEFAULT_LEG_ANGLE_DEG, Source, proportion_source, source_text};
-pub use recipe::rigging::rigging_for_picks;
+pub use recipe::rigging::{rigging_for_picks, short_legs};
 pub use recipe::{Anchors, ObjectPoints, anchors, build, faces_rear, object_points};
 
 #[cfg(test)]

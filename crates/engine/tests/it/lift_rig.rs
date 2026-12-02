@@ -357,3 +357,148 @@ fn hostile_rig_params_never_panic() {
     }
     s.cancel();
 }
+
+// ---------- review r1 ----------
+
+#[test]
+fn load_moved_off_its_rigging_is_detached() {
+    let mut s = Session::new();
+    let (crane, load) = crane_and(&mut s, "box");
+    let r = rig(&mut s, crane, load, "sling2Leg");
+    let log = s.log.len();
+    s.execute("move", &json!({"handles": [load.hex()], "delta": [5000, -2000]})).unwrap();
+    let at = insert_at(&s, load);
+    assert_eq!(attached_to(&mut s, load), Value::Null, "the moved load still hangs");
+    let said = s.log[log..].join("\n");
+    assert!(said.contains(&load.hex()) && said.contains("moved away from its rigging"), "{said}");
+    assert_eq!(attached_to(&mut s, r), json!(crane.hex()), "the rigging left the hook");
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"boom": {"angleDeg": 40}}})).unwrap();
+    assert!(near(insert_at(&s, load), at, 1e-9), "the detached load followed the boom");
+}
+
+#[test]
+fn rigging_moved_alone_detaches_it_and_its_load_where_they_are() {
+    let mut s = Session::new();
+    let (crane, load) = crane_and(&mut s, "box");
+    let r = rig(&mut s, crane, load, "spreaderBeam");
+    let la = insert_at(&s, load);
+    s.execute("move", &json!({"handles": [r.hex()], "delta": [3000, 0]})).unwrap();
+    let ra = insert_at(&s, r);
+    assert_eq!((attached_to(&mut s, r), attached_to(&mut s, load)), (Value::Null, Value::Null));
+    assert!(near(insert_at(&s, load), la, 1e-9), "the load moved");
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"boom": {"angleDeg": 40}}})).unwrap();
+    assert!(near(insert_at(&s, r), ra, 1e-9) && near(insert_at(&s, load), la, 1e-9), "a detached object followed the boom");
+}
+
+#[test]
+fn detaching_the_rigging_detaches_its_load() {
+    let mut s = Session::new();
+    let (crane, load) = crane_and(&mut s, "box");
+    let r = rig(&mut s, crane, load, "sling2Leg");
+    let la = insert_at(&s, load);
+    let log = s.log.len();
+    s.execute("lift.detach", &json!({"handle": r.hex()})).unwrap();
+    assert_eq!((attached_to(&mut s, r), attached_to(&mut s, load)), (Value::Null, Value::Null));
+    assert!(s.log[log..].join("\n").contains(&load.hex()), "no note about the load: {:?}", &s.log[log..]);
+    assert!(near(insert_at(&s, load), la, 1e-9));
+}
+
+#[test]
+fn resizing_the_rigging_keeps_the_load_on_its_bottom() {
+    for (kind, patch) in [("spreaderBeam", json!({"dropM": 3.5})), ("spreaderBeam", json!({"spreadM": 3.0})), ("sling2Leg", json!({"lengthM": 7}))] {
+        let mut s = Session::new();
+        let (crane, load) = crane_and(&mut s, "box");
+        let r = rig(&mut s, crane, load, kind);
+        let before = insert_at(&s, load);
+        s.execute("lift.set", &json!({"handle": r.hex(), "params": patch})).unwrap();
+        let (_, bottom, _) = points(&s, r);
+        let (_, _, picks) = points(&s, load);
+        assert!(near(centre(&picks), bottom, 1e-6), "{kind} {patch}: the load is not on the rigging's new bottom");
+        assert!(
+            !near(insert_at(&s, load), before, 1e-6) || kind == "spreaderBeam" && patch.get("spreadM").is_some(),
+            "{kind} {patch}: the load did not move"
+        );
+        assert_eq!(attached_to(&mut s, load), json!(r.hex()));
+    }
+}
+
+#[test]
+fn hand_written_chains_the_commands_refuse_are_stripped_quietly() {
+    let mut s = Session::new();
+    let (crane, load) = crane_and(&mut s, "box");
+    let a = rig(&mut s, crane, load, "sling2Leg");
+    let b = place(&mut s, json!({"type": "rigging", "view": "elevation", "at": [90_000, 0]}));
+    // Rigging B hanging from rigging A's bottom, and the crane carrying a hook record of its own.
+    let records = [
+        (
+            b,
+            vec![
+                t(1001, "CRANEYE"),
+                t(1000, "LIFTATTACH"),
+                t(1005, &a.hex()),
+                t(1005, &b.hex()),
+                t(1000, "bottom"),
+                t(1010, "0"),
+                t(1020, "0"),
+                t(1030, "0"),
+            ],
+        ),
+        (
+            crane,
+            vec![
+                t(1001, "CRANEYE"),
+                t(1000, "LIFTATTACH"),
+                t(1005, &a.hex()),
+                t(1005, &crane.hex()),
+                t(1000, "hook"),
+                t(1010, "0"),
+                t(1020, "0"),
+                t(1030, "0"),
+            ],
+        ),
+    ];
+    for (h, xdata) in &records {
+        s.doc_mut().unwrap().modify_entity(*h, |e| e.common.xdata = xdata.clone()).unwrap();
+    }
+    let log = s.log.len();
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"boom": {"angleDeg": 40}}})).unwrap();
+    for (h, _) in &records {
+        let e = s.doc().unwrap().entity(*h).unwrap();
+        assert!(!e.common.xdata.iter().any(|t| t.value == "LIFTATTACH"), "{}: the record was kept", h.hex());
+    }
+    let said = s.log[log..].join("\n");
+    assert!(!said.contains(&b.hex()) && !said.contains(&crane.hex()), "a bogus record was announced: {said}");
+    assert_chain(&mut s, crane, a, load, "the real chain");
+}
+
+#[test]
+fn a_lifting_beam_tool_starts_with_a_short_link() {
+    let mut s = Session::new();
+    let tool = handle(&s.execute("lift.place.rigging.lifting_beam", &json!({"at": [0, 0]})).unwrap()["handle"]);
+    let sling = handle(&s.execute("lift.place.rigging.sling_2_leg", &json!({"at": [10_000, 0]})).unwrap()["handle"]);
+    let len = |s: &Session, h: Handle| match params(s, h).kind {
+        LiftKind::Rigging(r) => r.length_m,
+        k => panic!("{k:?}"),
+    };
+    assert!(len(&s, tool) < len(&s, sling), "a lifting beam's link starts as long as a sling's legs");
+    // Asking for a length still wins.
+    let long = place(&mut s, json!({"type": "rigging", "view": "elevation", "at": [20_000, 0], "params": {"kind": "liftingBeam", "lengthM": 3}}));
+    assert_eq!(len(&s, long), 3.0);
+}
+
+#[test]
+fn a_leg_too_short_for_its_spread_is_reported() {
+    let mut s = Session::new();
+    let r = place(&mut s, json!({"type": "rigging", "view": "elevation", "at": [0, 0]}));
+    let log = s.log.len();
+    s.execute("lift.set", &json!({"handle": r.hex(), "params": {"lengthM": 0.5, "spreadM": 4}})).unwrap();
+    assert!(s.log[log..].join("\n").contains("shorter than"), "no note: {:?}", &s.log[log..]);
+    let log = s.log.len();
+    s.execute("lift.set", &json!({"handle": r.hex(), "params": {"lengthM": 5}})).unwrap();
+    assert!(!s.log[log..].join("\n").contains("shorter than"), "a long enough leg was reported");
+    // lift.rig with a leg too short says so too.
+    let (crane, load) = crane_and(&mut s, "module");
+    let log = s.log.len();
+    s.execute("lift.rig", &json!({"crane": crane.hex(), "load": load.hex(), "legM": 0.2})).unwrap();
+    assert!(s.log[log..].join("\n").contains("shorter than"), "no note from lift.rig");
+}

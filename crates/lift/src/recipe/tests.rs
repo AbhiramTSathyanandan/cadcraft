@@ -2663,14 +2663,19 @@ fn lines(prims: &[Prim], piece: Piece) -> Vec<(Vec2, Vec2)> {
 
 #[test]
 fn must_show_building() {
-    use super::defaults::SITE_FLOOR_H;
+    use super::defaults::{SITE_FLOOR_H, SITE_PARAPET_H};
     for (w, h) in [(10.0, 6.0), (30.0, 10.0), (8.0, 20.5)] {
         let e = build(&site_obj(SiteKind::Building, View::Elevation, (w, h), None));
+        // The height is the building's top, parapet included.
+        let top = e.iter().flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
+        assert!((top - h).abs() < 1e-9, "{w} {h}: the building's top is at {top}");
+        let roof = lines(&e, Piece::Roof);
+        assert_eq!(roof.len(), 1, "{w} {h}: the roof line under the parapet");
+        let roof_y = roof[0].0.y;
+        assert!(roof_y < h && roof_y > h - 1.0, "{w} {h}: no parapet above the roof ({roof_y})");
         let floors = lines(&e, Piece::Floor);
-        assert!(floors.iter().all(|(a, b)| (a.y - b.y).abs() < 1e-12 && a.y > 0.0 && a.y < h), "{w} {h}: a floor line outside the building");
-        assert_eq!(floors.len(), (h / SITE_FLOOR_H).floor() as usize, "{w} {h}: floors");
-        let roof = pieces(&e, Piece::Roof);
-        assert!(!roof.is_empty() && roof.iter().all(|q| q.min_y() >= h - MM), "{w} {h}: no parapet at the roof");
+        assert!(floors.iter().all(|(a, b)| (a.y - b.y).abs() < 1e-12 && a.y > 0.0 && a.y < roof_y), "{w} {h}: a floor line above the roof");
+        assert_eq!(floors.len(), ((h - SITE_PARAPET_H) / SITE_FLOOR_H).floor() as usize, "{w} {h}: floors");
         let p = build(&site_obj(SiteKind::Building, View::Plan, (w, h), Some(12.0)));
         let (ol, oh) = svg_bounds(&pieces(&p, Piece::Outline));
         let (wl, wh) = svg_bounds(&pieces(&p, Piece::Wall));
@@ -2784,4 +2789,29 @@ fn site_saved_without_depth_redraws_as_before() {
     assert_eq!(old.depth_m, None);
     let p = LiftParams { version: LIFT_VERSION, view: View::Plan, kind: LiftKind::Site(old) };
     assert!((across(&p) - 12.0).abs() < 1e-9, "a Phase 3 building's plan depth is its height: {}", across(&p));
+}
+
+#[test]
+fn a_lifting_beam_starts_with_a_short_link() {
+    let beam = RiggingParams::for_kind(RiggingKind::LiftingBeam);
+    let sling = RiggingParams::for_kind(RiggingKind::Sling2Leg);
+    assert!(beam.length_m < sling.length_m, "a lifting beam's link is as long as a sling's legs");
+    assert_eq!(beam.clamped(), beam);
+    for kind in RiggingKind::ALL.into_iter().filter(|k| *k != RiggingKind::LiftingBeam) {
+        assert_eq!(RiggingParams::for_kind(kind), RiggingParams { kind, ..RiggingParams::default() }, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_leg_shorter_than_its_reach_is_reported() {
+    let short = RiggingParams { length_m: 0.5, spread_m: 4.0, ..RiggingParams::default() };
+    assert!(crate::short_legs(&short, View::Elevation).is_some());
+    let ok = RiggingParams { length_m: 3.0, spread_m: 4.0, ..RiggingParams::default() };
+    assert!(crate::short_legs(&ok, View::Elevation).is_none());
+    // In plan a four-leg sling reaches its corners.
+    let four = RiggingParams { kind: RiggingKind::Sling4Leg, length_m: 2.1, spread_m: 4.0, spread_width_m: Some(3.0), drop_m: None };
+    assert!(crate::short_legs(&four, View::Plan).is_some() && crate::short_legs(&four, View::Elevation).is_none());
+    for kind in [RiggingKind::Shackle, RiggingKind::LiftingBeam] {
+        assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Elevation).is_none(), "{kind:?} has no legs to report");
+    }
 }
