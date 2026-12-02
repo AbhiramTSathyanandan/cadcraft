@@ -1,0 +1,221 @@
+//! The sign-in gate, one test per branch, with a scripted transport and a fixed clock.
+
+use std::sync::Arc;
+
+use cadcraft_account::store::{MemoryStore, Saved, TokenStore, decode, encode};
+use cadcraft_account::{BlockReason, Deps, Gate, Method, NeedReason, Secret, SignInError, gate, sign_in_password, sign_out};
+use chrono::{DateTime, TimeDelta, Utc};
+
+use crate::fake::{FakeHttp, api_error, cfg, offline, reply, tokens_body, whoami_body};
+
+fn t0() -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z").unwrap().with_timezone(&Utc)
+}
+
+fn saved(verified_at: DateTime<Utc>) -> Saved {
+    Saved { refresh: Secret::new("r1".into()), user_id: "u-1".into(), email: "a@b.test".into(), tenant_name: "Acme Lifting".into(), verified_at }
+}
+
+/// A store holding `session` (or nothing), and the deps over `answers`.
+fn setup(session: Option<Saved>, answers: Vec<Result<cadcraft_account::Response, cadcraft_account::NetError>>) -> (Deps, Arc<FakeHttp>, Arc<MemoryStore>) {
+    let store = Arc::new(MemoryStore::new());
+    if let Some(s) = session {
+        store.save(&s).unwrap();
+    }
+    let http = Arc::new(FakeHttp::new(answers));
+    (Deps { cfg: cfg(), http: http.clone(), store: store.clone() }, http, store)
+}
+
+fn ok_refresh(refresh: &str) -> Result<cadcraft_account::Response, cadcraft_account::NetError> {
+    reply(200, &tokens_body("at", refresh))
+}
+
+#[test]
+fn online_ok_allows_and_records_verification() {
+    let now = t0();
+    let (deps, _, store) = setup(Some(saved(now - TimeDelta::days(3))), vec![ok_refresh("r2"), reply(200, &whoami_body())]);
+    match gate(now, &deps) {
+        Gate::Allow(a) => assert!(a.online && a.offline_days_left.is_none() && a.access().is_some(), "{a:?}"),
+        other => panic!("{other:?}"),
+    }
+    let kept = store.load().unwrap().unwrap();
+    assert_eq!(kept.verified_at, now);
+    assert_eq!(kept.refresh.expose(), "r2");
+}
+
+#[test]
+fn revoked_refresh_token_asks_for_sign_in() {
+    let refused = r#"{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}"#;
+    let (deps, http, store) = setup(Some(saved(t0())), vec![reply(400, refused)]);
+    assert_eq!(gate(t0(), &deps), Gate::NeedSignIn(NeedReason::Revoked));
+    assert_eq!(store.load().unwrap(), None);
+    assert!(http.sent().iter().all(|s| !s.1.contains("/v1/auth/whoami")), "no whoami after a refused refresh");
+}
+
+#[test]
+fn session_revoked_on_whoami_asks_for_sign_in() {
+    let (deps, _, store) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(401, &api_error("session_revoked", "Signed out everywhere."))]);
+    assert_eq!(gate(t0(), &deps), Gate::NeedSignIn(NeedReason::Revoked));
+    assert_eq!(store.load().unwrap(), None);
+}
+
+fn suspended() -> String {
+    api_error("member_suspended", "Your access to this workspace is suspended. Contact the workspace owner.")
+}
+
+#[test]
+fn member_suspended_blocks_with_message() {
+    let (deps, _, store) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(403, &suspended())]);
+    match gate(t0(), &deps) {
+        Gate::Blocked(BlockReason::MemberSuspended(m)) => assert!(m.contains("suspended"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(store.load().unwrap(), None);
+}
+
+#[test]
+fn suspended_member_cannot_reopen_offline_afterwards() {
+    let (deps, _, _) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(403, &suspended())]);
+    assert!(matches!(gate(t0(), &deps), Gate::Blocked(_)));
+    // The next launch has no network at all.
+    assert_eq!(gate(t0() + TimeDelta::hours(1), &deps), Gate::NeedSignIn(NeedReason::NotSignedIn));
+}
+
+#[test]
+fn not_allowed_is_blocked_with_server_message() {
+    let m = "No active workspace on this account. Sign in again.";
+    let (deps, _, _) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(403, &api_error("forbidden", m))]);
+    assert_eq!(gate(t0(), &deps), Gate::Blocked(BlockReason::NotAllowed(m.into())));
+}
+
+#[test]
+fn offline_within_30_days_allows() {
+    let now = t0();
+    let (deps, _, _) = setup(Some(saved(now - TimeDelta::days(29))), vec![offline()]);
+    match gate(now, &deps) {
+        Gate::Allow(a) => {
+            assert!(!a.online);
+            assert_eq!(a.offline_days_left, Some(1));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn offline_past_30_days_asks_for_sign_in() {
+    let now = t0();
+    let (deps, _, _) = setup(Some(saved(now - TimeDelta::days(30))), vec![offline()]);
+    assert!(matches!(gate(now, &deps), Gate::Allow(_)), "exactly 30 days still opens");
+    let (deps, _, store) = setup(Some(saved(now - TimeDelta::days(30) - TimeDelta::seconds(1))), vec![offline()]);
+    assert_eq!(gate(now, &deps), Gate::NeedSignIn(NeedReason::OfflineTooLong));
+    assert!(store.load().unwrap().is_some(), "the session is kept for when the network is back");
+}
+
+#[test]
+fn clock_moved_back_asks_for_sign_in() {
+    let now = t0();
+    let (deps, _, store) = setup(Some(saved(now + TimeDelta::hours(1))), vec![offline()]);
+    assert_eq!(gate(now, &deps), Gate::NeedSignIn(NeedReason::ClockMovedBack));
+    assert!(store.load().unwrap().is_some());
+}
+
+#[test]
+fn server_error_counts_as_offline() {
+    let now = t0();
+    let (deps, _, _) = setup(Some(saved(now - TimeDelta::days(1))), vec![ok_refresh("r2"), reply(503, "<html>503</html>")]);
+    assert!(matches!(gate(now, &deps), Gate::Allow(a) if !a.online));
+    let (deps, _, _) = setup(Some(saved(now - TimeDelta::days(1))), vec![reply(500, "")]);
+    assert!(matches!(gate(now, &deps), Gate::Allow(a) if !a.online));
+}
+
+#[test]
+fn no_network_on_first_launch_asks_to_connect() {
+    let (deps, _, store) = setup(None, vec![offline(), offline()]);
+    assert_eq!(gate(t0(), &deps), Gate::NeedSignIn(NeedReason::NotSignedIn));
+    assert_eq!(sign_in_password(t0(), &deps, "a@b.test", &Secret::new("pw".into())), Err(SignInError::NoNetwork));
+    assert_eq!(store.load().unwrap(), None);
+}
+
+#[test]
+fn password_sign_in_saves_the_session() {
+    let (deps, _, _) = setup(None, vec![ok_refresh("r1"), reply(200, &whoami_body()), ok_refresh("r2"), reply(200, &whoami_body())]);
+    let account = sign_in_password(t0(), &deps, "a@b.test", &Secret::new("pw".into())).unwrap();
+    assert_eq!(account.tenant_name, "Acme Lifting");
+    assert!(matches!(gate(t0() + TimeDelta::hours(2), &deps), Gate::Allow(a) if a.online));
+}
+
+#[test]
+fn wrong_password_saves_nothing() {
+    let refused = r#"{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#;
+    let (deps, _, store) = setup(None, vec![reply(400, refused)]);
+    assert_eq!(sign_in_password(t0(), &deps, "a@b.test", &Secret::new("no".into())), Err(SignInError::Rejected("Invalid login credentials".into())));
+    assert_eq!(store.load().unwrap(), None);
+}
+
+#[test]
+fn keychain_unavailable_asks_for_sign_in_without_crashing() {
+    let deps = Deps { cfg: cfg(), http: Arc::new(FakeHttp::new(vec![ok_refresh("r1"), reply(200, &whoami_body())])), store: Arc::new(MemoryStore::unavailable()) };
+    assert!(matches!(gate(t0(), &deps), Gate::NeedSignIn(NeedReason::KeychainUnavailable(_))));
+    assert!(matches!(sign_in_password(t0(), &deps, "a@b.test", &Secret::new("pw".into())), Err(SignInError::Keychain(_))));
+}
+
+#[test]
+fn refreshed_token_is_saved_before_whoami() {
+    let now = t0();
+    let (deps, _, store) = setup(Some(saved(now - TimeDelta::days(1))), vec![ok_refresh("r2"), offline()]);
+    assert!(matches!(gate(now, &deps), Gate::Allow(a) if !a.online));
+    assert_eq!(store.load().unwrap().unwrap().refresh.expose(), "r2", "the rotated token was lost");
+}
+
+#[test]
+fn sign_out_clears_the_store_and_tells_the_server() {
+    let (deps, http, store) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(200, &whoami_body()), reply(204, ""), reply(204, "")]);
+    let Gate::Allow(account) = gate(t0(), &deps) else { panic!("signed in") };
+    sign_out(&deps, Some(&account));
+    assert_eq!(store.load().unwrap(), None);
+    let posts: Vec<String> = http.sent().into_iter().filter(|s| s.0 == Method::Post).map(|s| s.1).collect();
+    assert!(posts.iter().any(|u| u == "https://api.test/v1/auth/logout"), "{posts:?}");
+    assert!(posts.iter().any(|u| u == "https://supabase.test/auth/v1/logout?scope=local"), "{posts:?}");
+    // Offline, it still clears.
+    let (deps, _, store) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(200, &whoami_body())]);
+    let Gate::Allow(account) = gate(t0(), &deps) else { panic!("signed in") };
+    sign_out(&deps, Some(&account));
+    assert_eq!(store.load().unwrap(), None);
+}
+
+#[test]
+fn saved_session_fits_windows_credential_limit() {
+    let s = Saved {
+        refresh: Secret::new("r".repeat(200)),
+        user_id: "0b5f8c1e-0000-4000-8000-000000000000".into(),
+        email: format!("{}@b.test", "e".repeat(247)),
+        tenant_name: "T".repeat(500),
+        verified_at: t0(),
+    };
+    let text = encode(&s);
+    assert!(text.len() < 2560, "{} bytes", text.len());
+    let back = decode(&text).unwrap();
+    assert_eq!((back.refresh.clone(), back.user_id.clone(), back.email.clone(), back.verified_at), (s.refresh.clone(), s.user_id.clone(), s.email.clone(), s.verified_at));
+    assert!(back.tenant_name.len() < s.tenant_name.len() && s.tenant_name.starts_with(&back.tenant_name));
+}
+
+#[test]
+fn a_damaged_stored_session_counts_as_signed_out() {
+    let store = MemoryStore::new();
+    store.put_raw("{\"v\":7}");
+    assert_eq!(store.load().unwrap(), None);
+    store.put_raw(&encode(&saved(t0())).replace("2026-12-01", "not a date"));
+    assert_eq!(store.load().unwrap(), None);
+}
+
+/// The real login keychain on this computer. Run by hand:
+/// `cargo test -p cadcraft-account -- --ignored keychain_round_trip_on_this_machine`.
+#[test]
+#[ignore = "touches the login keychain; run by hand"]
+fn keychain_round_trip_on_this_machine() {
+    let k = cadcraft_account::Keychain::with_user(cadcraft_account::Stage::Dev, "session-test");
+    k.save(&saved(t0())).unwrap();
+    assert_eq!(k.load().unwrap(), Some(saved(t0())));
+    k.clear().unwrap();
+    assert_eq!(k.load().unwrap(), None);
+}

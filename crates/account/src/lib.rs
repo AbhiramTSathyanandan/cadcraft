@@ -11,12 +11,17 @@
 
 pub mod api;
 pub mod config;
+pub mod gate;
 pub mod http;
+pub mod plan;
 pub mod secret;
+pub mod store;
 pub mod supabase;
 
 pub use api::{ApiError, WhoAmI};
 pub use config::{Stage, StageConfig};
-pub use http::{Http, Method, NetError, Request, Response, UreqHttp};
+pub use gate::{Account, BlockReason, Deps, Gate, NeedReason, OFFLINE_ALLOWANCE, SignInError, gate, sign_in_password, sign_out};
+pub use http::{Http, Method, NetError, Request, Response, UreqHttp, log_allowed};
 pub use secret::Secret;
+pub use store::{Keychain, MemoryStore, Saved, TokenStore};
 pub use supabase::{AuthError, Tokens};

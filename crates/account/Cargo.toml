@@ -18,3 +18,7 @@ chrono = { workspace = true }
 # The same features craft-update builds ureq with, so no new crate is pulled in.
 ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"] }
 zeroize = { version = "1", features = ["alloc"] }
+# The operating system's keychain (macOS Keychain, Windows Credential Manager, Secret Service), as
+# craft-libs suite-account uses it: `keyring` installs the platform store, `keyring-core` reads it.
+keyring = "4.2"
+keyring-core = "1"
