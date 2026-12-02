@@ -594,6 +594,54 @@ async function main() {
       return `${n} loads placed`;
     });
 
+    // Rigging (Phase 5, Deploy B): the hook → rigging → load chain follows the crane.
+    await check("lift.rig hangs rigging and a load from the hook and they follow the boom", async () => {
+      const x = async (command, params) => {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+        assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        return r.result;
+      };
+      // A lift object's insertion point is its slew-centre anchor (its origin) in lift.inspect.
+      const origin = async (handle) => (await x("lift.inspect", { handle })).anchors.slewCentre;
+      const hookOf = async (handle) => (await x("lift.inspect", { handle })).anchors.hook;
+      const crane = (await x("lift.place", { type: "all_terrain", view: "elevation", at: [2000, 0] })).handle;
+      const load = (await x("lift.place", { type: "load", view: "elevation", at: [2060, 0], params: { shape: "module", label: "12.5 t" } })).handle;
+      const rigged = await x("lift.rig", { crane, load, kind: "spreaderBeam" });
+      assert(rigged && rigged.rigging && rigged.load === load, `lift.rig returned ${JSON.stringify(rigged)}`);
+      const insp = await x("lift.inspect", { handle: load });
+      assert(insp.attachedTo === rigged.rigging, `the load hangs from ${JSON.stringify(insp.attachedTo)}, not the rigging`);
+      const [h0, l0, r0] = [await hookOf(crane), await origin(load), await origin(rigged.rigging)];
+      const now = Number((JSON.stringify((await x("lift.inspect", { handle: crane })).params).match(/"angleDeg":\s*(-?[\d.]+)/) || [])[1]);
+      await x("lift.set", { handle: crane, params: { boom: { angleDeg: now > 50 ? 40 : 65 } } });
+      const [h1, l1, r1] = [await hookOf(crane), await origin(load), await origin(rigged.rigging)];
+      const moved = (a, b) => [b[0] - a[0], b[1] - a[1]];
+      const [dh, dl, dr] = [moved(h0, h1), moved(l0, l1), moved(r0, r1)];
+      assert(Math.hypot(...dh) > 1, `the hook did not move: ${JSON.stringify(dh)}`);
+      for (const [name, d] of [["load", dl], ["rigging", dr]]) {
+        assert(Math.abs(d[0] - dh[0]) < 1e-3 && Math.abs(d[1] - dh[1]) < 1e-3, `the ${name} moved by ${JSON.stringify(d)}, the hook by ${JSON.stringify(dh)}`);
+      }
+      return `hook moved by [${dh.map((v) => v.toFixed(0)).join(", ")}]; rigging and load followed`;
+    });
+
+    await check("every rigging and site kind places in both views", async () => {
+      const kinds = [
+        ...["sling_2_leg", "sling_4_leg", "shackle", "spreader_beam", "lifting_beam"].map((k) => `rigging.${k}`),
+        ...["building", "pipe_rack", "tank", "fence", "road", "ground_line"].map((k) => `site.${k}`),
+      ];
+      let n = 0;
+      for (const kind of kinds) {
+        for (const view of ["elevation", "plan"]) {
+          const tool = `lift.place.${kind}`;
+          const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: tool, params: { view, at: [2400 + 30 * n, 0] } })}, 60000)`);
+          assert(r.ok === true && r.result && r.result.handle, `${tool} ${view} -> ${JSON.stringify(r).slice(0, 300)}`);
+          const q = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle: r.result.handle } })})`);
+          assert(q.ok === true, `${tool} ${view}: the placed object does not inspect: ${JSON.stringify(q).slice(0, 300)}`);
+          n++;
+        }
+      }
+      return `${n} objects placed`;
+    });
+
     // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked
     // against it (SMOKE_OPEN_DXF). Uses only commands and fields that existed before Phase 5, so it
     // also runs against older builds; a form a build lacks is noted, not failed.
