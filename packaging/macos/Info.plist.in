@@ -6,13 +6,13 @@
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
-  <!-- craneye: Craneye CAD display name, bundle id com.craneye.cad (brand::BUNDLE_ID), copyright and UTI ids. -->
+  <!-- craneye: Craneye CAD display name, bundle id com.craneye.cad (brand::BUNDLE_ID), copyright and UTI ids; executable and icon file "Craneye CAD". -->
   <key>CFBundleDisplayName</key>
   <string>Craneye CAD</string>
   <key>CFBundleName</key>
   <string>Craneye CAD</string>
   <key>CFBundleExecutable</key>
-  <string>CADCraft</string>
+  <string>Craneye CAD</string>
   <key>CFBundleIdentifier</key>
   <string>com.craneye.cad</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -30,7 +30,7 @@
   <key>CADCraftBuildCommit</key>
   <string>@BUILD_SHA@</string>
   <key>CFBundleIconFile</key>
-  <string>CADCraft</string>
+  <string>Craneye CAD</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.graphics-design</string>
   <!-- Must match MACOSX_DEPLOYMENT_TARGET in package.sh. Big Sur is the first release on
@@ -95,7 +95,7 @@
       <key>LSItemContentTypes</key>
       <array><string>com.craneye.cad.dxf</string><string>org.libreoffice.dxf-document</string></array>
       <key>CFBundleTypeIconFile</key>
-      <string>CADCraft</string>
+      <string>Craneye CAD</string>
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
@@ -107,7 +107,7 @@
       <key>LSItemContentTypes</key>
       <array><string>com.craneye.cad.dwg</string><string>com.autodesk.autocad.dwg</string></array>
       <key>CFBundleTypeIconFile</key>
-      <string>CADCraft</string>
+      <string>Craneye CAD</string>
     </dict>
   </array>
 
