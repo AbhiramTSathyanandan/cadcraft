@@ -770,6 +770,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 name = "cadcraft"
 version = "0.21.0"
 dependencies = [
+ "cadcraft-account",
  "cadcraft-engine",
  "cadcraft-io",
  "cadcraft-mcp",
@@ -781,6 +782,7 @@ dependencies = [
  "craft-update",
  "eframe",
  "egui",
+ "egui_kittest",
  "fmv-macos-events",
  "hidapi",
  "log",

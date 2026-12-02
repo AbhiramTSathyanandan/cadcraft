@@ -55,7 +55,8 @@ fn local_stub() -> String {
             let mut buf = [0u8; 4096];
             let _ = s.read(&mut buf);
             let body = tokens_body(ACCESS, REFRESH);
-            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ =
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
     });
     format!("http://{addr}/auth/v1/token?grant_type=password")
@@ -71,7 +72,7 @@ fn tokens_never_written_to_prefs_or_logs() {
         reply(200, &whoami_body()),
         reply(200, &tokens_body(ACCESS, REFRESH)), // gate, online
         reply(200, &whoami_body()),
-        offline(), // gate, offline
+        offline(),      // gate, offline
         reply(204, ""), // sign-out
         reply(204, ""),
     ];
@@ -80,11 +81,7 @@ fn tokens_never_written_to_prefs_or_logs() {
     let online = gate(now, &deps);
     let offline_gate = gate(now + TimeDelta::hours(1), &deps);
     let saved = store.load().unwrap().unwrap();
-    for (what, text) in [
-        ("Account", format!("{account:?}")),
-        ("Gate", format!("{online:?} {offline_gate:?}")),
-        ("Saved", format!("{saved:?}")),
-    ] {
+    for (what, text) in [("Account", format!("{account:?}")), ("Gate", format!("{online:?} {offline_gate:?}")), ("Saved", format!("{saved:?}"))] {
         assert_clean(what, &text);
     }
     let Gate::Allow(signed_in) = online else { panic!("{online:?}") };

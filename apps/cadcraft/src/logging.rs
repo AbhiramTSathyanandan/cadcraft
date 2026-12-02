@@ -273,7 +273,8 @@ impl AppLogger {
 
 impl log::Log for AppLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= self.filter.level_for(metadata.target())
+        // craneye: never the HTTP/TLS crates' byte dumps, which can carry tokens and passwords.
+        metadata.level() <= self.filter.level_for(metadata.target()) && cadcraft_account::log_allowed(metadata.target(), metadata.level())
     }
 
     fn log(&self, record: &log::Record<'_>) {

@@ -17,6 +17,8 @@ cadcraft-ui-egui = { workspace = true }
 cadcraft-io = { workspace = true }
 # For the shared per-session control-token helper (control_server.rs authentication).
 cadcraft-mcp = { workspace = true }
+# craneye: the Craneye sign-in gate (native only; the web app never depends on it).
+cadcraft-account = { workspace = true }
 eframe = { workspace = true, features = ["clipboard", "wgpu", "accesskit", "wayland", "x11", "links", "persistence"] }
 egui = { workspace = true }
 serde_json = { workspace = true }
@@ -34,6 +36,10 @@ ron = "0.12"
 # answer of a file dialog shown as a sheet (src/sheet.rs). MIT OR Apache-2.0, already in
 # Cargo.lock through eframe.
 pollster = "1"
+
+[dev-dependencies]
+# craneye: the sign-in screen's tests (signin.rs) drive it through the accessibility tree.
+egui_kittest = { workspace = true }
 
 [build-dependencies]
 winresource = "0.1"

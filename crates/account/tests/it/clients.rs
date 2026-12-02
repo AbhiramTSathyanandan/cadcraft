@@ -85,10 +85,7 @@ fn whoami_maps_error_codes() {
     assert_eq!(ask(403, &api_error("member_suspended", suspended)), Some(ApiError::Suspended { message: suspended.into() }));
     let no_workspace = "No active workspace on this account. Sign in again.";
     assert_eq!(ask(403, &api_error("forbidden", no_workspace)), Some(ApiError::Forbidden { message: no_workspace.into() }));
-    assert!(matches!(
-        ask(200, r#"{"user":null,"tenant":null,"role":null,"flags":{}}"#),
-        Some(ApiError::Forbidden { .. })
-    ));
+    assert!(matches!(ask(200, r#"{"user":null,"tenant":null,"role":null,"flags":{}}"#), Some(ApiError::Forbidden { .. })));
 }
 
 #[test]

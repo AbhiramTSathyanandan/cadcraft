@@ -113,7 +113,13 @@ fn clear(deps: &Deps) {
 }
 
 fn saved_from(tokens: &Tokens, who: &WhoAmI, now: DateTime<Utc>) -> Saved {
-    Saved { refresh: tokens.refresh.clone(), user_id: who.user_id.clone(), email: who.email.clone(), tenant_name: who.tenant_name.clone(), verified_at: now }
+    Saved {
+        refresh: tokens.refresh.clone(),
+        user_id: who.user_id.clone(),
+        email: who.email.clone(),
+        tenant_name: who.tenant_name.clone(),
+        verified_at: now,
+    }
 }
 
 fn online_account(who: &WhoAmI, now: DateTime<Utc>, tokens: Tokens) -> Account {

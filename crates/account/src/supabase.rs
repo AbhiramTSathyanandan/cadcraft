@@ -38,12 +38,8 @@ fn text(v: &Value, key: &str) -> Option<String> {
 }
 
 fn token_grant(http: &dyn Http, cfg: &StageConfig, grant: &str, body: Secret) -> Result<Tokens, AuthError> {
-    let req = Request {
-        method: Method::Post,
-        url: cfg.supabase(&format!("/auth/v1/token?grant_type={grant}")),
-        headers: headers(cfg),
-        body: Some(body),
-    };
+    let req =
+        Request { method: Method::Post, url: cfg.supabase(&format!("/auth/v1/token?grant_type={grant}")), headers: headers(cfg), body: Some(body) };
     let res = http.send(req).map_err(|_| AuthError::Unreachable)?;
     if is_unavailable(res.status) {
         return Err(AuthError::Unreachable);
@@ -56,12 +52,9 @@ fn token_grant(http: &dyn Http, cfg: &StageConfig, grant: &str, body: Secret) ->
     }
     let user = v.get("user");
     match (text(&v, "access_token"), text(&v, "refresh_token"), user.and_then(|u| text(u, "id"))) {
-        (Some(access), Some(refresh), Some(user_id)) if !access.is_empty() && !refresh.is_empty() => Ok(Tokens {
-            access: Secret::new(access),
-            refresh: Secret::new(refresh),
-            user_id,
-            email: user.and_then(|u| text(u, "email")),
-        }),
+        (Some(access), Some(refresh), Some(user_id)) if !access.is_empty() && !refresh.is_empty() => {
+            Ok(Tokens { access: Secret::new(access), refresh: Secret::new(refresh), user_id, email: user.and_then(|u| text(u, "email")) })
+        }
         _ => Err(AuthError::Rejected { code: Some("bad_response".to_string()), message: GENERIC.to_string() }),
     }
 }

@@ -105,7 +105,9 @@ impl Http for UreqHttp {
 /// bytes (headers, tokens, passwords) at trace level, so their records below Info are dropped. Any
 /// logger in a process that signs in must apply this (the app's does, in `logging.rs`).
 pub fn log_allowed(target: &str, level: log::Level) -> bool {
-    let transport = ["ureq", "rustls", "webpki", "http"].iter().any(|t| target == *t || target.starts_with(&format!("{t}_")) || target.starts_with(&format!("{t}::")));
+    let transport = ["ureq", "rustls", "webpki", "http"]
+        .iter()
+        .any(|t| target == *t || target.starts_with(&format!("{t}_")) || target.starts_with(&format!("{t}::")));
     !transport || level <= log::Level::Info
 }
 

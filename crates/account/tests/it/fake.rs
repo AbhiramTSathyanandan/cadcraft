@@ -61,7 +61,9 @@ pub fn cfg() -> StageConfig {
 
 /// A token answer from Supabase.
 pub fn tokens_body(access: &str, refresh: &str) -> String {
-    format!(r#"{{"access_token":"{access}","token_type":"bearer","expires_in":3600,"refresh_token":"{refresh}","user":{{"id":"u-1","email":"a@b.test"}}}}"#)
+    format!(
+        r#"{{"access_token":"{access}","token_type":"bearer","expires_in":3600,"refresh_token":"{refresh}","user":{{"id":"u-1","email":"a@b.test"}}}}"#
+    )
 }
 
 /// A whoami answer (the shape of the Craneye API, plan hidden as for a non-owner).

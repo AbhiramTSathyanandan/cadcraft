@@ -159,6 +159,10 @@ Phase 3 (posing and the tool sections).
 | `packaging/windows/package.ps1` | Requires `CRANEYE_STAGE` (dev or prod) before anything is built; version from `brand::VERSION` (stable builds); outputs `craneye-cad-<version>-windows-<arch>.msi` and `…-portable.zip`; banner names Craneye CAD and the stage | Craneye names; a package can never pick a stack by accident. The MSI and zip still carry `cadcraft-cli.exe` (cadcraft.wxs and install-policy.json unchanged): ruling 3 is not yet applied on Windows. |
 | `xtask/src/layers.rs` | `("account", Class::Exempt)` | The new native-only sign-in crate `crates/account` (`cadcraft-account`, new files); exempt keeps it out of `cargo xtask wasm`. |
 | `Cargo.toml` | `cadcraft-account = { path = "crates/account" }` under `# internal` | Register the crate for the desktop app. No new third-party crate: `ureq` (same features as craft-update) and `zeroize` were already in Cargo.lock. |
+| `apps/cadcraft/src/main.rs` | Module lines for `editor_seed`, `gate_phase`, `gate_root`, `gate_worker`, `signin` (new files); the app creator keeps `framework::install`, captures an `EditorSeed`, and its former body (from `CadApp::new` to the final `App`) moved verbatim into a `BuildEditor` closure run once the sign-in gate allows, `cc.` read through the seed; the creator returns `gate_root::Root` | The editor, control server and launch files exist only after sign-in; winit allows one event loop, so the sign-in screen is the same window. |
+| `apps/cadcraft/src/renderer.rs` | `#[derive(Clone)]` on `Started` | The seed keeps it until the editor is built. |
+| `apps/cadcraft/src/logging.rs` | `enabled` also requires `cadcraft_account::log_allowed` | The HTTP/TLS crates hex-dump request bytes (tokens, passwords) at trace level; never written to the log. |
+| `apps/cadcraft/Cargo.toml` | `cadcraft-account` dependency; dev-dependency `egui_kittest` | The sign-in gate; the sign-in screen's tests. |
 
 ## Build facts
 

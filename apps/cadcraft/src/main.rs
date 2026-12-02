@@ -21,7 +21,11 @@ mod build_channel;
 mod build_flavor;
 mod control_server;
 mod desktop_theme;
+mod editor_seed; // craneye: what the editor needs from the window, captured for after sign-in
 mod env;
+mod gate_phase; // craneye: sign-in gate phases and their messages
+mod gate_root; // craneye: the window's root: sign-in first, the editor once allowed
+mod gate_worker; // craneye: account calls off the UI thread
 #[cfg(any(target_os = "windows", test))]
 mod graphics;
 mod launch_args;
@@ -36,11 +40,12 @@ mod profile_root;
 mod renderer;
 #[cfg(target_os = "macos")]
 mod sheet;
+mod signin; // craneye: the Craneye sign-in screen
 mod single_instance;
+mod spacemouse;
 mod stage; // craneye: build-time stage (dev or prod)
 #[cfg(test)]
 mod stage_manifest; // craneye: the build script shares this file; its tests run here
-mod spacemouse;
 mod system_animations;
 mod workspace;
 
@@ -629,127 +634,124 @@ fn main() -> eframe::Result {
         vars.stencil,
         Box::new(move |cc, started| {
             cadcraft_ui_egui::framework::install(&cc.egui_ctx, forced_x11, frame.clone())?;
-            let mut app = CadApp::new(Session::empty(), services());
-            // The exit hook runs in `on_exit`: macOS ends the process inside AppKit's terminate after
-            // it, so nothing after `run_native` can be relied on there.
-            app.services.at_exit = Some(Box::new(move || nightly_session::finish_once(&exit_watch, previous_unclean)));
-            if previous_unclean {
-                app.set_status("CADCraft Nightly ended unexpectedly last time; your drawings were recovered where autosave had them.");
-            }
-            // File dialogs are sheets on macOS: a modal loop inside the event handler crashes the
-            // app when the dialog is resized (#1527).
-            #[cfg(target_os = "macos")]
-            if let Some(window) = cc.winit_window().cloned() {
-                app.services.start_pick = Some(sheet::start_pick(window, cc.egui_ctx.clone()));
-            }
-            // On Linux and the BSDs the dialog is the desktop portal's, another process: waiting
-            // for it in the event handler leaves the window unanswered for as long as it is open,
-            // and the desktop then offers to force-quit the app.
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                app.services.start_pick = Some(start_pick(cc.egui_ctx.clone()));
-            }
-            let (workspace, restored, workspace_error) = workspace::Workspace::load(vars.config_dir.as_deref());
-            if let Some(ui) = restored {
-                app.ui = ui;
-            }
-            app.set_system_cursor_default(vars.system_cursor == Switch::On);
-            // Native Wayland answers a clipboard request asynchronously; every other backend in the
-            // next frame (egui-winit).
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                use eframe::egui_wgpu::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
-                if let Ok(display) = cc.display_handle() {
-                    app.set_clipboard_late_answers(matches!(display.as_raw(), RawDisplayHandle::Wayland(_)));
+            // craneye: built only after the sign-in gate allows (gate_root.rs); `cc` is captured in `seed`.
+            let seed = editor_seed::EditorSeed::capture(cc, started);
+            let build: gate_root::BuildEditor<'_> = Box::new(move |seed: editor_seed::EditorSeed| {
+                let mut app = CadApp::new(Session::empty(), services());
+                // The exit hook runs in `on_exit`: macOS ends the process inside AppKit's terminate after
+                // it, so nothing after `run_native` can be relied on there.
+                app.services.at_exit = Some(Box::new(move || nightly_session::finish_once(&exit_watch, previous_unclean)));
+                if previous_unclean {
+                    app.set_status("CADCraft Nightly ended unexpectedly last time; your drawings were recovered where autosave had them.");
                 }
-            }
-            #[cfg(any(not(unix), target_os = "macos"))]
-            app.set_clipboard_late_answers(false);
-            // macOS: CADCRAFT_NO_NATIVE_MENU=1 keeps the menus inside the window.
-            #[cfg(target_os = "macos")]
-            app.set_native_menus(vars.no_native_menu != Switch::On);
-            if let Some(error) = &workspace_error {
-                eprintln!("CADCraft workspace: {error}");
-                app.set_status(error);
-            }
-            app.system_languages = vars.locale.map(|s| vec![s]).unwrap_or_else(|| sys_locale::get_locales().collect());
-            // The user profile (Options): drafting settings, selection sizes, drawing-area colours.
-            if let Some(profile) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::options::PROFILE_KEY)) {
-                app.load_profile(&profile);
-            }
-            if let Some(prefs) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::PREFS_KEY)) {
-                app.load_prefs(&prefs);
-            }
-            if let Some(prefs) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::autosave::PREFS_KEY)) {
-                cadcraft_ui_egui::autosave::load_prefs(&prefs);
-            }
-            // Autosave files (SAVEFILEPATH) default to `<settings dir>/autosave`.
-            if let Some(dir) = &vars.config_dir {
-                app.enable_autosave(&dir.join("autosave"));
-                // A nightly build is updated by the Launcher, never by the app's own update check.
-                if !is_nightly() {
-                    app.enable_update_check();
+                // File dialogs are sheets on macOS: a modal loop inside the event handler crashes the
+                // app when the dialog is resized (#1527).
+                #[cfg(target_os = "macos")]
+                if let Some(window) = seed.window.clone() {
+                    app.services.start_pick = Some(sheet::start_pick(window, seed.ctx.clone()));
                 }
-                // Startup LISP (acad.lsp, acaddoc.lsp) is read from `<settings>/support`; the
-                // folder is made so it is there to put them in.
-                let support = dir.join("support");
-                if let Err(e) = std::fs::create_dir_all(&support) {
-                    log::warn!("no LISP support folder {}: {e}", support.display());
+                // On Linux and the BSDs the dialog is the desktop portal's, another process: waiting
+                // for it in the event handler leaves the window unanswered for as long as it is open,
+                // and the desktop then offers to force-quit the app.
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    app.services.start_pick = Some(start_pick(seed.ctx.clone()));
                 }
-                app.session.set_lisp_support_dir(Some(support));
-            }
-            app.integrated_titlebar = cadcraft_ui_egui::framework::draws_title_row(frame.as_ref());
-            if surface.present_mode == eframe::wgpu::PresentMode::AutoNoVsync {
-                app.frame_cap = Some(cadcraft_ui_egui::gpu::FrameCap::new(240));
-            }
-            // On the GPU with the window's stencil buffer, or on the CPU when the GPU refuses the canvas.
-            started.install(&mut app, cc.wgpu_render_state.as_ref());
-            if let Some(port) = control_port {
-                let rx = control_server::start(port, cc.egui_ctx.clone());
-                app = app.with_control(rx);
-            }
-            if sample {
-                let _ = app.run("ui.sample", serde_json::json!({}));
-            }
-            for f in &files {
-                app.open_path(f);
-            }
-            // Start reading any launch-time documents before the first frame. Later events use
-            // this same inbox, including the normal unsaved-changes handling for quit requests.
-            #[cfg(target_os = "macos")]
-            let apple_events = {
-                let inbox = apple_events.connect(&cc.egui_ctx);
-                apple_events::poll(&inbox, &mut app, &cc.egui_ctx);
-                inbox
-            };
-            if app.session.docs.is_empty() {
-                // In the units the profile asks for (MEASUREINIT, restored above).
-                let metric = app.session.settings.measureinit;
-                app.session.new_drawing(metric);
-            }
-            if let Some(server) = &instance {
-                let ctx = cc.egui_ctx.clone();
-                server.set_wake(move || ctx.request_repaint());
-            }
-            let ctx = cc.egui_ctx.clone();
-            let desktop_theme = desktop_theme::DesktopTheme::start(move || ctx.request_repaint());
-            let ctx = cc.egui_ctx.clone();
-            let system_animations = system_animations::SystemAnimations::start(move || ctx.request_repaint());
-            Ok(Box::new(App {
-                desktop_theme,
-                system_animations,
-                cad: app,
-                spacemouse: spacemouse::SpaceMouse::start(cc.egui_ctx.clone()),
-                workspace,
-                workspace_error,
-                single_instance: instance,
+                let (workspace, restored, workspace_error) = workspace::Workspace::load(vars.config_dir.as_deref());
+                if let Some(ui) = restored {
+                    app.ui = ui;
+                }
+                app.set_system_cursor_default(vars.system_cursor == Switch::On);
+                // Native Wayland answers a clipboard request asynchronously; every other backend in the
+                // next frame (egui-winit).
+                app.set_clipboard_late_answers(seed.late_clipboard);
+                // macOS: CADCRAFT_NO_NATIVE_MENU=1 keeps the menus inside the window.
                 #[cfg(target_os = "macos")]
-                native_menu: None,
+                app.set_native_menus(vars.no_native_menu != Switch::On);
+                if let Some(error) = &workspace_error {
+                    eprintln!("CADCraft workspace: {error}");
+                    app.set_status(error);
+                }
+                app.system_languages = vars.locale.map(|s| vec![s]).unwrap_or_else(|| sys_locale::get_locales().collect());
+                // The user profile (Options): drafting settings, selection sizes, drawing-area colours.
+                if let Some(profile) = seed.profile.clone() {
+                    app.load_profile(&profile);
+                }
+                if let Some(prefs) = seed.prefs.clone() {
+                    app.load_prefs(&prefs);
+                }
+                if let Some(prefs) = seed.autosave_prefs.clone() {
+                    cadcraft_ui_egui::autosave::load_prefs(&prefs);
+                }
+                // Autosave files (SAVEFILEPATH) default to `<settings dir>/autosave`.
+                if let Some(dir) = &vars.config_dir {
+                    app.enable_autosave(&dir.join("autosave"));
+                    // A nightly build is updated by the Launcher, never by the app's own update check.
+                    if !is_nightly() {
+                        app.enable_update_check();
+                    }
+                    // Startup LISP (acad.lsp, acaddoc.lsp) is read from `<settings>/support`; the
+                    // folder is made so it is there to put them in.
+                    let support = dir.join("support");
+                    if let Err(e) = std::fs::create_dir_all(&support) {
+                        log::warn!("no LISP support folder {}: {e}", support.display());
+                    }
+                    app.session.set_lisp_support_dir(Some(support));
+                }
+                app.integrated_titlebar = cadcraft_ui_egui::framework::draws_title_row(frame.as_ref());
+                if surface.present_mode == eframe::wgpu::PresentMode::AutoNoVsync {
+                    app.frame_cap = Some(cadcraft_ui_egui::gpu::FrameCap::new(240));
+                }
+                // On the GPU with the window's stencil buffer, or on the CPU when the GPU refuses the canvas.
+                seed.started.install(&mut app, seed.render_state.as_ref());
+                if let Some(port) = control_port {
+                    let rx = control_server::start(port, seed.ctx.clone());
+                    app = app.with_control(rx);
+                }
+                if sample {
+                    let _ = app.run("ui.sample", serde_json::json!({}));
+                }
+                for f in &files {
+                    app.open_path(f);
+                }
+                // Start reading any launch-time documents before the first frame. Later events use
+                // this same inbox, including the normal unsaved-changes handling for quit requests.
                 #[cfg(target_os = "macos")]
-                menus_in_window: vars.no_native_menu == Switch::On,
-                #[cfg(target_os = "macos")]
-                apple_events,
-            }))
+                let apple_events = {
+                    let inbox = apple_events.connect(&seed.ctx);
+                    apple_events::poll(&inbox, &mut app, &seed.ctx);
+                    inbox
+                };
+                if app.session.docs.is_empty() {
+                    // In the units the profile asks for (MEASUREINIT, restored above).
+                    let metric = app.session.settings.measureinit;
+                    app.session.new_drawing(metric);
+                }
+                if let Some(server) = &instance {
+                    let ctx = seed.ctx.clone();
+                    server.set_wake(move || ctx.request_repaint());
+                }
+                let ctx = seed.ctx.clone();
+                let desktop_theme = desktop_theme::DesktopTheme::start(move || ctx.request_repaint());
+                let ctx = seed.ctx.clone();
+                let system_animations = system_animations::SystemAnimations::start(move || ctx.request_repaint());
+                Ok(App {
+                    desktop_theme,
+                    system_animations,
+                    cad: app,
+                    spacemouse: spacemouse::SpaceMouse::start(seed.ctx.clone()),
+                    workspace,
+                    workspace_error,
+                    single_instance: instance,
+                    #[cfg(target_os = "macos")]
+                    native_menu: None,
+                    #[cfg(target_os = "macos")]
+                    menus_in_window: vars.no_native_menu == Switch::On,
+                    #[cfg(target_os = "macos")]
+                    apple_events,
+                })
+            }); // craneye: end of the editor build
+            Ok(Box::new(gate_root::Root::new(seed, build, stage::auth_deps())))
         }),
     );
     // The controlled return path: a start that created no window still finishes its record. On macOS
@@ -761,8 +763,8 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
-    use super::{filters_for_save, follow_desktop, nightly_version_line, saved_window, version_string, window_options, without_tiny_window};
     use super::{env, persistence_path}; // craneye
+    use super::{filters_for_save, follow_desktop, nightly_version_line, saved_window, version_string, window_options, without_tiny_window};
     use crate::renderer::STENCIL_BITS;
 
     // craneye: prefs and recent files live with the rest of Craneye CAD's settings.

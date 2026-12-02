@@ -17,7 +17,10 @@ fn saved(verified_at: DateTime<Utc>) -> Saved {
 }
 
 /// A store holding `session` (or nothing), and the deps over `answers`.
-fn setup(session: Option<Saved>, answers: Vec<Result<cadcraft_account::Response, cadcraft_account::NetError>>) -> (Deps, Arc<FakeHttp>, Arc<MemoryStore>) {
+fn setup(
+    session: Option<Saved>,
+    answers: Vec<Result<cadcraft_account::Response, cadcraft_account::NetError>>,
+) -> (Deps, Arc<FakeHttp>, Arc<MemoryStore>) {
     let store = Arc::new(MemoryStore::new());
     if let Some(s) = session {
         store.save(&s).unwrap();
@@ -154,7 +157,11 @@ fn wrong_password_saves_nothing() {
 
 #[test]
 fn keychain_unavailable_asks_for_sign_in_without_crashing() {
-    let deps = Deps { cfg: cfg(), http: Arc::new(FakeHttp::new(vec![ok_refresh("r1"), reply(200, &whoami_body())])), store: Arc::new(MemoryStore::unavailable()) };
+    let deps = Deps {
+        cfg: cfg(),
+        http: Arc::new(FakeHttp::new(vec![ok_refresh("r1"), reply(200, &whoami_body())])),
+        store: Arc::new(MemoryStore::unavailable()),
+    };
     assert!(matches!(gate(t0(), &deps), Gate::NeedSignIn(NeedReason::KeychainUnavailable(_))));
     assert!(matches!(sign_in_password(t0(), &deps, "a@b.test", &Secret::new("pw".into())), Err(SignInError::Keychain(_))));
 }
@@ -195,7 +202,10 @@ fn saved_session_fits_windows_credential_limit() {
     let text = encode(&s);
     assert!(text.len() < 2560, "{} bytes", text.len());
     let back = decode(&text).unwrap();
-    assert_eq!((back.refresh.clone(), back.user_id.clone(), back.email.clone(), back.verified_at), (s.refresh.clone(), s.user_id.clone(), s.email.clone(), s.verified_at));
+    assert_eq!(
+        (back.refresh.clone(), back.user_id.clone(), back.email.clone(), back.verified_at),
+        (s.refresh.clone(), s.user_id.clone(), s.email.clone(), s.verified_at)
+    );
     assert!(back.tenant_name.len() < s.tenant_name.len() && s.tenant_name.starts_with(&back.tenant_name));
 }
 

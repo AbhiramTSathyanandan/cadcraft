@@ -356,6 +356,7 @@ pub(crate) fn run_native(name: &str, options: eframe::NativeOptions, stencil: Sw
 }
 
 /// The attempt that started the window, handed to the app creator.
+#[derive(Clone)] // craneye: kept in the editor seed until the sign-in gate allows (editor_seed.rs)
 pub(crate) struct Started {
     attempt: Attempt,
     /// Its position in [`attempts`].
