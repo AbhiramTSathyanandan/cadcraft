@@ -57,8 +57,9 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
         if title_h > 0.0 {
             // The window's title bar: its free area moves the window and follows the system's double-click setting.
             let title = match app.session.state() {
-                Ok(st) if !app.ui.start_tab => format!("CADCraft      {}{}", st.title, if st.title.contains('.') { "" } else { ".dwg" }),
-                _ => format!("CADCraft      {}", crate::tl!("Start")),
+                // craneye: the title row names the product through brand::title_row.
+                Ok(st) if !app.ui.start_tab => crate::brand::title_row(&format!("{}{}", st.title, if st.title.contains('.') { "" } else { ".dwg" })),
+                _ => crate::brand::title_row(crate::tl!("Start")),
             };
             let row = Rect::from_min_size(r.min, vec2(r.width(), title_h));
             ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {

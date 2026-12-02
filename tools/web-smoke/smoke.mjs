@@ -1,0 +1,584 @@
+#!/usr/bin/env node
+// Smoke test of the packaged web build, the way the Craneye ERP uses it.
+//
+//   node tools/web-smoke/smoke.mjs <packaged-dir>
+//
+// <packaged-dir> is the output of `node tools/web-package/package.mjs <trunk-dist> <out>`.
+// The script serves it as the "lab" origin, serves a tiny parent page on an origin that
+// tools/web-embed/embed.js allow-lists, starts headless Chrome and drives it over the Chrome
+// DevTools Protocol. It sends the same messages and commands the ERP sends (packages/cad-lab:
+// CadLabEditor.tsx and cad-lab-client.ts) and prints one PASS/FAIL line per check. Exit code 0
+// only if every check passed. No npm dependencies (Node 22: fetch, WebSocket, node:http).
+// The control-socket check starts tools/web-control-relay/relay.mjs, which needs `ws`
+// (`npm ci` in that folder; done here when it is missing).
+
+import http from "node:http";
+import net from "node:net";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "../..");
+const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const FIXTURE = path.join(HERE, "fixtures", "sheet.dxf");
+const require = createRequire(import.meta.url);
+const embedJs = require(path.join(ROOT, "tools/web-embed/embed.js"));
+
+const labDir = process.argv[2] && path.resolve(process.argv[2]);
+if (!labDir || !fs.existsSync(path.join(labDir, "embed.html"))) {
+  console.error("usage: node tools/web-smoke/smoke.mjs <packaged-dir>   (a directory made by tools/web-package/package.mjs)");
+  process.exit(2);
+}
+
+const cleanups = [];
+const results = [];
+let startedAt = Date.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (m) => console.log(`[${((Date.now() - startedAt) / 1000).toFixed(1)}s] ${m}`);
+
+async function check(name, fn) {
+  try {
+    const detail = await fn();
+    results.push({ name, ok: true });
+    console.log(`PASS ${name}${detail ? ` - ${detail}` : ""}`);
+  } catch (e) {
+    results.push({ name, ok: false });
+    console.log(`FAIL ${name} - ${e && e.message ? e.message : e}`);
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+// ---------- servers ----------
+
+function freePort(host = "127.0.0.1") {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once("error", reject);
+    s.listen(0, host, () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+// Whether anything already answers on `localhost:port`, on either address family: a dev server on
+// [::]:3000 does not stop us binding 127.0.0.1:3000, but the browser would reach the other one.
+function inUse(port) {
+  const probe = (host) => new Promise((resolve) => {
+    const c = net.connect(port, host);
+    c.once("connect", () => { c.destroy(); resolve(true); });
+    c.once("error", () => resolve(false));
+  });
+  return Promise.all([probe("127.0.0.1"), probe("::1")]).then((r) => r.some(Boolean));
+}
+
+function listen(server, port, host) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => resolve(server.address().port));
+  });
+}
+
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".gz": "application/octet-stream", ".css": "text/css" };
+
+// What a static host does for the packaged folder: files as they are (no Content-Encoding on
+// .wasm.gz, as _headers asks), and `/embed` answering with embed.html like Cloudflare Pages does.
+function labServer() {
+  return http.createServer((req, res) => {
+    let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (p === "/") p = "/index.html";
+    if (p === "/embed") p = "/embed.html";
+    const file = path.join(labDir, path.normalize(p));
+    if (!file.startsWith(labDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+// The page the ERP would be: frames <lab>/embed?parent=<its own origin> and keeps what comes back.
+const PARENT_PAGE = (labOrigin, parentOrigin, extraQuery) => `<!doctype html><meta charset="utf-8"><title>parent</title>
+<iframe id="lab" style="width:1000px;height:700px;border:0" src="${labOrigin}/embed?parent=${encodeURIComponent(parentOrigin)}${extraQuery}"></iframe>
+<script>
+const LAB = ${JSON.stringify(labOrigin)};
+const msgs = [];
+let nextId = 1;
+window.__msgs = msgs;
+addEventListener('message', (ev) => {
+  const d = ev.data;
+  msgs.push({ at: Date.now(), origin: ev.origin, fromLab: ev.source === document.getElementById('lab').contentWindow, data: d });
+});
+const lab = () => document.getElementById('lab').contentWindow;
+const until = async (pred, ms, what) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = pred();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out after ' + ms + ' ms waiting for ' + what);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+// First message of this type not yet taken; its data (bytes become a plain array of numbers).
+window.__take = async (type, ms) => {
+  const m = await until(() => msgs.find((x) => !x.taken && x.data && x.data.type === type), ms, type);
+  m.taken = true;
+  const d = Object.assign({}, m.data);
+  if (d.bytes) d.bytes = { ctor: d.bytes.constructor.name, byteLength: d.bytes.byteLength, head: Array.from(new Uint8Array(d.bytes.buffer || d.bytes).slice(0, 8)), b64: (() => { const u = new Uint8Array(d.bytes.buffer || d.bytes); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); })() };
+  return { origin: m.origin, fromLab: m.fromLab, data: d };
+};
+window.__count = (type) => msgs.filter((x) => x.data && x.data.type === type).length;
+window.__all = () => msgs.map((m) => (m.data && m.data.type) || typeof m.data);
+// Exactly what the ERP's CadLabClient does: post {type:'cadcraft:command', line}, wait for the
+// command-reply whose line carries the id.
+window.__cmd = async (method, params, ms) => {
+  const id = nextId++;
+  lab().postMessage({ type: 'cadcraft:command', line: JSON.stringify({ id, method, params }) }, LAB);
+  const m = await until(() => msgs.find((x) => !x.taken && x.data && x.data.type === 'cadcraft:command-reply' && JSON.parse(x.data.line).id === id), ms || 30000, method + ' reply #' + id);
+  m.taken = true;
+  return JSON.parse(m.data.line);
+};
+// The ERP sends the drawing as a Uint8Array from TextEncoder.
+window.__open = (name, text) => lab().postMessage({ type: 'cadcraft:open', name, bytes: new TextEncoder().encode(text) }, LAB);
+window.__rawCommand = (line) => lab().postMessage({ type: 'cadcraft:command', line }, LAB);
+</script>`;
+
+function parentServer(labOrigin, ownOrigin, extraQuery = "") {
+  return http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+    res.end(PARENT_PAGE(labOrigin, ownOrigin, extraQuery));
+  });
+}
+
+// ---------- Chrome over CDP ----------
+
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.events = [];
+    this.opened = new Promise((res, rej) => {
+      this.ws.onopen = res;
+      this.ws.onerror = () => rej(new Error("DevTools socket error"));
+    });
+    this.ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id && this.pending.has(m.id)) {
+        const { res, rej } = this.pending.get(m.id);
+        this.pending.delete(m.id);
+        m.error ? rej(new Error(`${m.error.message}`)) : res(m.result);
+      } else if (m.method) this.events.push(m);
+    };
+  }
+  send(method, params = {}, sessionId) {
+    const id = this.nextId++;
+    return new Promise((res, rej) => {
+      this.pending.set(id, { res, rej });
+      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  }
+  // Evaluate `expression` in a page, awaiting its promise; the value comes back by value.
+  async eval(sessionId, expression, awaitPromise = true) {
+    const r = await this.send("Runtime.evaluate", { expression, awaitPromise, returnByValue: true }, sessionId);
+    if (r.exceptionDetails) {
+      const d = r.exceptionDetails;
+      throw new Error((d.exception && (d.exception.description || d.exception.value)) || d.text);
+    }
+    return r.result.value;
+  }
+  consoleLines(sessionId) {
+    return this.events
+      .filter((e) => e.sessionId === sessionId && (e.method === "Runtime.consoleAPICalled" || e.method === "Runtime.exceptionThrown" || e.method === "Log.entryAdded"))
+      .map((e) => {
+        if (e.method === "Runtime.consoleAPICalled") return `console.${e.params.type}: ${e.params.args.map((a) => a.value ?? a.description ?? "").join(" ")}`;
+        if (e.method === "Log.entryAdded") return `log.${e.params.entry.level}: ${e.params.entry.text} ${e.params.entry.url || ""}`;
+        return `exception: ${e.params.exceptionDetails.text} ${(e.params.exceptionDetails.exception || {}).description || ""}`;
+      });
+  }
+}
+
+async function startChrome() {
+  assert(fs.existsSync(CHROME), `Chrome not found at ${CHROME} (set CHROME_BIN)`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cadcraft-smoke-chrome-"));
+  const port = await freePort();
+  const args = [
+    "--headless=new",
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${dir}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--window-size=1280,900",
+    // WebGL without a GPU, as the headless run of the packaging task did.
+    "--enable-unsafe-swiftshader",
+    "--use-angle=swiftshader",
+    "--ignore-gpu-blocklist",
+    // The app's frame loop is requestAnimationFrame; keep every tab counted as visible.
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+    "about:blank",
+  ];
+  const child = spawn(CHROME, args, { stdio: "ignore" });
+  cleanups.push(() => {
+    try { child.kill("SIGKILL"); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let version;
+  for (let i = 0; i < 100; i++) {
+    try {
+      version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+      break;
+    } catch {
+      await sleep(100);
+    }
+  }
+  assert(version, "Chrome did not open its DevTools port");
+  const cdp = new Cdp(version.webSocketDebuggerUrl);
+  await cdp.opened;
+  log(`Chrome ${version.Browser}`);
+  return cdp;
+}
+
+async function openTab(cdp, url) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  await cdp.send("Runtime.enable", {}, sessionId);
+  await cdp.send("Log.enable", {}, sessionId);
+  await cdp.send("Page.enable", {}, sessionId);
+  await cdp.send("Page.navigate", { url }, sessionId);
+  for (let i = 0; i < 100; i++) {
+    const r = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' && location.href !== 'about:blank'", returnByValue: true }, sessionId).catch(() => null);
+    if (r && r.result && r.result.value === true) break;
+    await sleep(100);
+  }
+  return { targetId, sessionId };
+}
+
+// ---------- the run ----------
+
+const b64ToText = (b64) => Buffer.from(b64, "base64").toString("utf8");
+
+async function main() {
+  const labPort = await freePort();
+  const labOrigin = `http://localhost:${labPort}`;
+  const lab = labServer();
+  await listen(lab, labPort, "127.0.0.1");
+  cleanups.push(() => lab.close());
+
+  // A parent origin the embed allows: the ERP dev server's own, or the next one on its list.
+  const candidates = ["http://localhost:3000", "http://localhost:3002", "http://localhost:3005"];
+  let parentOrigin = null;
+  let parent = null;
+  for (const o of candidates) {
+    assert(embedJs.allowed(o), `${o} is not on embed.js's allow-list any more`);
+    if (await inUse(Number(new URL(o).port))) {
+      log(`${o} is busy`);
+      continue;
+    }
+    const s = parentServer(labOrigin, o);
+    try {
+      await listen(s, Number(new URL(o).port), "127.0.0.1");
+      parent = s;
+      parentOrigin = o;
+      break;
+    } catch (e) {
+      if (e.code !== "EADDRINUSE") throw e;
+      log(`${o} is busy`);
+    }
+  }
+  assert(parent, "no allow-listed parent port (3000, 3002, 3005) is free");
+  cleanups.push(() => parent.close());
+  log(`lab ${labOrigin}  parent ${parentOrigin}  packaged ${labDir}`);
+
+  // The control relay (real node binary, ground rules).
+  const relayDir = path.join(ROOT, "tools/web-control-relay");
+  if (!fs.existsSync(path.join(relayDir, "node_modules/ws"))) {
+    log("installing the relay's one dependency (npm ci in tools/web-control-relay)");
+    const r = spawnSync("npm", ["ci", "--omit=dev"], { cwd: relayDir, encoding: "utf8" });
+    assert(r.status === 0, `npm ci failed: ${r.stderr}`);
+  }
+  const tcpPort = await freePort();
+  const wsPort = await freePort();
+  const relay = spawn(process.execPath, [path.join(relayDir, "relay.mjs"), "--tcp", String(tcpPort), "--ws", String(wsPort)], { stdio: "ignore" });
+  cleanups.push(() => { try { relay.kill("SIGKILL"); } catch {} });
+
+  const cdp = await startChrome();
+  const tab = await openTab(cdp, `${parentOrigin}/`);
+  const S = tab.sessionId;
+  const ev = (expr, wait = true) => cdp.eval(S, expr, wait);
+  startedAt = Date.now();
+
+  let ready = false;
+  await check("embed-ready arrives", async () => {
+    const m = await ev(`__take('cadcraft:embed-ready', 60000)`);
+    assert(m.fromLab && m.origin === labOrigin, `came from ${m.origin}, fromLab=${m.fromLab}`);
+    return `from ${m.origin}`;
+  });
+
+  await check("cadcraft:ready arrives", async () => {
+    try {
+      const m = await ev(`__take('cadcraft:ready', 150000)`);
+      ready = true;
+      return m.data.version ? `version ${m.data.version}` : "no version field";
+    } catch (e) {
+      const all = await ev("__all()");
+      throw new Error(`${e.message}; parent saw ${JSON.stringify(all)}; page console: ${cdp.consoleLines(S).slice(-8).join(" | ")}`);
+    }
+  });
+
+  if (!ready) {
+    console.log("SKIP every remaining check on this page: the editor never said ready");
+  } else {
+    // ---- the checks that use the editor ----
+    let openedHandles = [];
+    await check("engine.commands lists circle with its parameter doc", async () => {
+      const r = await ev(`__cmd('engine.commands', {})`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      const list = r.result && (r.result.commands || r.result);
+      assert(Array.isArray(list), `result is not a list: ${JSON.stringify(r).slice(0, 200)}`);
+      // Feeds tools/command-reference/generate.py with the live catalogue.
+      if (process.env.SMOKE_DUMP_COMMANDS) fs.writeFileSync(process.env.SMOKE_DUMP_COMMANDS, JSON.stringify(list));
+      const c = list.find((x) => x.id === "circle");
+      assert(c, "no circle command");
+      return `${list.length} commands; circle params: ${c.params}`;
+    });
+
+    await check("cadcraft:open accepts the DXF and drawing.inspect reports its entities", async () => {
+      const text = fs.readFileSync(FIXTURE, "utf8");
+      await ev(`__open('sheet.dxf', ${JSON.stringify(text)}); true`, false);
+      // No ack message exists for open: poll the editor until the drawing has landed.
+      let info = null;
+      for (let i = 0; i < 200; i++) {
+        const r = await ev(`__cmd('drawing.inspect', {entities: true, limit: 50})`);
+        assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+        info = r.result;
+        if ((info.entities && info.entities.length) >= 5) break;
+        await sleep(150);
+      }
+      const ents = info.entities || [];
+      const types = ents.map((e) => e.type).sort().join(",");
+      assert(ents.length === 5, `expected 5 entities, got ${ents.length}: ${JSON.stringify(info).slice(0, 400)}`);
+      assert(ents.filter((e) => /line/i.test(e.type)).length === 3, `types ${types}`);
+      assert(ents.filter((e) => /^text$/i.test(e.type)).length === 2, `types ${types}`);
+      const texts = JSON.stringify(ents);
+      assert(texts.includes("Radius 18.0 m") && texts.includes("FIXTURE SHEET"), "TEXT contents missing from inspect");
+      openedHandles = ents.map((e) => e.handle);
+      return `entities: ${types}`;
+    });
+
+    await check("texts command reads the TEXT strings", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'texts', params: {}})`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      const s = JSON.stringify(r.result);
+      assert(s.includes("Radius 18.0 m"), s.slice(0, 300));
+    });
+
+    await check("engine.execute circle {center, radius} replies ok:true with the request id", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'circle', params: {center: [9, 6], radius: 3}})`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      assert(typeof r.id === "number", `no numeric id in ${JSON.stringify(r)}`);
+      return JSON.stringify(r.result).slice(0, 120);
+    });
+
+    await check("circle shows up in the query_entities form the assistant uses", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'entities', params: {type: 'Circle'}})`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      assert(r.result.count === 1, JSON.stringify(r.result).slice(0, 300));
+    });
+
+    await check("unknown command comes back as ok:false with the same id (ERP rejects on it)", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'no-such-command', params: {}})`);
+      assert(r.ok === false && typeof r.error === "string" && typeof r.id === "number", JSON.stringify(r).slice(0, 300));
+      return r.error.slice(0, 100);
+    });
+
+    await check("document.bytes {format:'dxf'} (the ERP's save-to-plan) returns DXF containing the circle and the opened entities", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'document.bytes', params: {format: 'dxf'}}, 60000)`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      const data = r.result && r.result.data; // the ERP reads (r.result ?? r).data
+      assert(typeof data === "string" && data.length > 0, `no data in ${JSON.stringify(r).slice(0, 300)}`);
+      const dxf = b64ToText(data);
+      assert(/^\s*0\s+SECTION/.test(dxf), `does not start like DXF: ${JSON.stringify(dxf.slice(0, 60))}`);
+      assert(/\n\s*CIRCLE\s*\r?\n/.test(dxf), "no CIRCLE entity in the DXF");
+      assert(dxf.includes("Radius 18.0 m"), "opened TEXT missing from the DXF");
+      assert((dxf.match(/\n\s*LINE\s*\r?\n/g) || []).length === 3, "opened LINEs missing from the DXF");
+      return `${dxf.length} bytes of DXF`;
+    });
+
+    await check("exportpdf {paper:'A3', landscape, fit} (the ERP's PDF export) returns %PDF bytes as base64 data", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'exportpdf', params: {paper: 'A3', landscape: true, fit: true}}, 90000)`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      const data = r.result && r.result.data;
+      assert(typeof data === "string" && data.length > 0, `no data in ${JSON.stringify(r).slice(0, 300)}`);
+      const head = Buffer.from(data, "base64").subarray(0, 5).toString("latin1");
+      assert(head === "%PDF-", `starts with ${JSON.stringify(head)}`);
+      return `${Buffer.from(data, "base64").length} bytes`;
+    });
+
+    await check("exportpdf {path} delivers a cadcraft:save message whose bytes start with %PDF", async () => {
+      const before = await ev(`__count('cadcraft:save')`);
+      const r = await ev(`__cmd('engine.execute', {command: 'exportpdf', params: {path: 'sheet.pdf', paper: 'A3', landscape: true, fit: true}}, 90000)`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      const m = await ev(`__take('cadcraft:save', 20000)`);
+      assert(m.data.name === "sheet.pdf", `name ${m.data.name}`);
+      assert(m.data.bytes.ctor === "ArrayBuffer", `bytes arrive as ${m.data.bytes.ctor}, the ERP needs an ArrayBuffer`);
+      assert(Buffer.from(m.data.bytes.head).toString("latin1").startsWith("%PDF"), `starts with ${JSON.stringify(Buffer.from(m.data.bytes.head).toString("latin1"))}`);
+      assert(before === 0, `${before} cadcraft:save messages arrived before this export asked for one`);
+      return `${m.data.name}, ${m.data.bytes.byteLength} bytes`;
+    });
+
+    await check("saveas {path} delivers the DXF through cadcraft:save too (File > Save in the editor)", async () => {
+      const r = await ev(`__cmd('engine.execute', {command: 'saveas', params: {path: 'plan.dxf'}}, 60000)`);
+      assert(r.ok === true, JSON.stringify(r).slice(0, 300));
+      const m = await ev(`__take('cadcraft:save', 20000)`);
+      assert(m.data.name === "plan.dxf", `name ${m.data.name}`);
+      const dxf = b64ToText(m.data.bytes.b64);
+      assert(/^\s*0\s+SECTION/.test(dxf) && dxf.includes("CIRCLE"), "not a DXF holding the circle");
+      return `${m.data.name}, ${m.data.bytes.byteLength} bytes`;
+    });
+
+    // Every control method the ERP's drawing assistant maps its tools to (cad-assist.ts toolToControl).
+    await check("the assistant's tool mappings (cmdline.input/script/key, engine.commands {filter}, drawing.inspect, zoom e) all answer ok:true", async () => {
+      const calls = [
+        ["cmdline.input", { text: "line 0,0 @5,0" }],
+        ["cmdline.key", { key: "escape" }],
+        ["cmdline.script", { text: "zoom e" }],
+        ["cmdline.input", { text: "zoom e" }],
+        ["cmdline.input", { text: "u" }], // the reference tells the assistant to undo with `u`
+        ["engine.commands", { filter: "circle" }],
+        ["drawing.inspect", { entities: false }],
+      ];
+      for (const [method, params] of calls) {
+        const r = await ev(`__cmd(${JSON.stringify(method)}, ${JSON.stringify(params)})`);
+        assert(r.ok === true, `${method} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        if (method === "engine.commands") {
+          const list = r.result && (r.result.commands || r.result);
+          // FINDING: `engine.commands` has no `filter` param (only the MCP tool filters, client side),
+          // so the ERP's list_commands tool (cad-assist.ts:70, `{filter}`) gets the whole catalogue back.
+          // This asserts that current behaviour. ERP-side change: stop sending `filter`, or filter the
+          // reply by id/label/alias in toolToControl's caller.
+          assert(Array.isArray(list) && list.length > 100, `expected the full catalogue, got ${Array.isArray(list) ? list.length : typeof list}`);
+        }
+        if (method === "cmdline.input") assert(!r.result.error, `${params.text}: ${r.result.error}`);
+      }
+      return `${calls.length} calls`;
+    });
+
+    // The recipes in docs/assistant-reference-head.md, run for real: find by layer, recolour, move, scale, note, erase.
+    await check("assistant recipes work: entities by layer, properties.set colour, move delta, scale, text, erase", async () => {
+      const x = async (command, params) => {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })})`);
+        assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        return r.result;
+      };
+      const g = await x("entities", { layer: "GROUND" });
+      assert(g.count === 2 && g.entities.length === 2, `GROUND: ${JSON.stringify(g).slice(0, 200)}`);
+      const handles = g.entities.map((e) => e.handle);
+      for (const color of ["magenta", "128,0,128", 30]) await x("properties.set", { handles, color });
+      await x("move", { handles, delta: [2, 0] });
+      await x("scale", { handles, base: [0, 0], factor: 0.5 });
+      const t = await x("text", { at: [5, 5], text: "4-leg sling", height: 0.4 });
+      assert(t.handle, `text returned ${JSON.stringify(t)}`);
+      await x("properties.set", { handles: [t.handle], layer: "TEXT" });
+      await x("layer.new", { name: "NOTES", color: "red" });
+      await x("erase", { handles: [t.handle] });
+      const after = await x("entities", { type: "Text" });
+      assert(after.count === 2, `expected the 2 fixture texts, ${after.count}`);
+      return "ok";
+    });
+
+    await check("cadcraft:dirty was reported after the edits", async () => {
+      const n = await ev(`__count('cadcraft:dirty')`);
+      assert(n > 0, "no cadcraft:dirty message at all");
+      return `${n} message(s)`;
+    });
+  }
+
+  // ---- the control WebSocket through the relay ----
+  const ctl = await openTab(cdp, `${labOrigin}/embed?control=${encodeURIComponent(`ws://127.0.0.1:${wsPort}`)}`);
+  await check("control WebSocket: a JSON line sent to the relay's TCP port is answered through the browser", async () => {
+    const line = JSON.stringify({ id: 4242, method: "ping", params: {} });
+    // The tab connects its socket right away; the embed queues commands until the editor is ready.
+    let reply = null;
+    for (let attempt = 0; attempt < 60 && !reply; attempt++) {
+      reply = await new Promise((resolve) => {
+        const sock = net.connect(tcpPort, "127.0.0.1", () => sock.write(line + "\n"));
+        let buf = "";
+        const t = setTimeout(() => { sock.destroy(); resolve(null); }, 5000);
+        sock.on("data", (c) => {
+          buf += c;
+          if (buf.includes("\n")) {
+            clearTimeout(t);
+            sock.destroy();
+            resolve(buf.split("\n")[0]);
+          }
+        });
+        sock.on("error", () => { clearTimeout(t); resolve(null); });
+      });
+      if (reply && /no browser tab connected/.test(reply)) { reply = null; await sleep(500); }
+    }
+    assert(reply, `no reply line; page console: ${cdp.consoleLines(ctl.sessionId).slice(-6).join(" | ")}`);
+    const m = JSON.parse(reply);
+    assert(m.id === 4242 && m.ok === true && m.result === "pong", `reply ${reply.slice(0, 200)}`);
+    return reply;
+  });
+
+  // ---- a parent that is not on the allow-list ----
+  await check("a parent origin that is not allow-listed gets no reply and no cadcraft:save", async () => {
+    const evilPort = await freePort();
+    const evilOrigin = `http://localhost:${evilPort}`;
+    assert(!embedJs.allowed(evilOrigin), "test origin is allow-listed?");
+    const evil = parentServer(labOrigin, evilOrigin);
+    await listen(evil, evilPort, "127.0.0.1");
+    cleanups.push(() => evil.close());
+    const tab2 = await openTab(cdp, `${evilOrigin}/`);
+    const e2 = (expr, wait = true) => cdp.eval(tab2.sessionId, expr, wait);
+    // Wait until the editor in that frame is really up (the frame is its own process: look inside it).
+    let alive = false;
+    for (let i = 0; i < 600 && !alive; i++) {
+      // The frames share a process (same site), so their execution contexts show up on the page's session.
+      const ctxs = cdp.events.filter((x) => x.sessionId === tab2.sessionId && x.method === "Runtime.executionContextCreated" && x.params.context.origin === labOrigin).map((x) => x.params.context.id);
+      for (const contextId of ctxs) {
+        const r = await cdp.send("Runtime.evaluate", { contextId, returnByValue: true, expression: "(() => { const f = document.getElementById('cad'); return !!(f && f.contentWindow && f.contentWindow.cadcraft); })()" }, tab2.sessionId).catch(() => null);
+        if (r && r.result && r.result.value === true) alive = true;
+      }
+      if (!alive) await sleep(250);
+    }
+    assert(alive, "the editor in the non-allow-listed frame never came up, so the test would prove nothing");
+    await e2(`__open('evil.dxf', ${JSON.stringify(fs.readFileSync(FIXTURE, "utf8"))}); __rawCommand(JSON.stringify({id: 1, method: 'engine.execute', params: {command: 'exportpdf', params: {path: 'leak.pdf', paper: 'A3', fit: true}}})); __rawCommand(JSON.stringify({id: 2, method: 'ping', params: {}})); true`, false);
+    await sleep(6000);
+    const seen = await e2("__all()");
+    assert(seen.length === 0, `the parent received ${JSON.stringify(seen)}`);
+    return "6 s of silence after open + export + ping, with the editor up in the frame";
+  });
+
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  return failed;
+}
+
+async function cleanup() {
+  for (const f of cleanups.splice(0).reverse()) {
+    try { await f(); } catch {}
+  }
+}
+process.on("SIGINT", async () => { await cleanup(); process.exit(130); });
+
+let code = 1;
+try {
+  code = (await main()) ? 1 : 0;
+} catch (e) {
+  console.log(`FAIL smoke test aborted - ${e && e.stack ? e.stack : e}`);
+  code = 1;
+} finally {
+  await cleanup();
+}
+process.exit(code);

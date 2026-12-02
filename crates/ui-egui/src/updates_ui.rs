@@ -31,7 +31,8 @@ impl Default for Runtime {
 impl CadApp {
     /// Turn on the startup update check (the desktop host does; tests and the web build do not).
     pub fn enable_update_check(&mut self) {
-        self.updates_rt.enabled = true;
+        // craneye: the check stays off in this fork (brand::UPDATES_ENABLED); nothing else starts one.
+        self.updates_rt.enabled = crate::brand::UPDATES_ENABLED;
     }
 }
 
@@ -137,6 +138,18 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // craneye: with brand::UPDATES_ENABLED off, the host's request for a startup check is ignored.
+    #[test]
+    fn startup_check_stays_off_when_updates_are_disabled() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.enable_update_check();
+        assert!(!checks_at_start(&app));
+        tick(&mut app, &ctx);
+        assert!(matches!(app.updates_rt.updater.status(), Status::Idle));
+    }
 
     #[test]
     fn result_window_shows_every_status_but_idle() {
@@ -246,7 +259,7 @@ mod tests {
     fn the_startup_check_can_be_turned_off() {
         let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
         assert!(!checks_at_start(&app), "tests and the web never check");
-        app.enable_update_check();
+        app.updates_rt.enabled = true; // craneye: `enable_update_check` is a no-op while brand::UPDATES_ENABLED is off
         assert!(checks_at_start(&app), "on by default");
         let r = app.run("options", serde_json::json!({ "checkUpdatesAtStart": false })).unwrap();
         assert_eq!(r["checkUpdatesAtStart"], false);
@@ -255,7 +268,7 @@ mod tests {
         // Kept across restarts.
         let profile = app.profile_json();
         let mut next = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
-        next.enable_update_check();
+        next.updates_rt.enabled = true; // craneye: as above
         next.load_profile(&profile);
         assert!(!checks_at_start(&next));
         // Reset to Defaults turns it back on.

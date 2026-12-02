@@ -6,14 +6,15 @@
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <!-- craneye: Craneye CAD display name, bundle id com.craneye.cad (brand::BUNDLE_ID), copyright and UTI ids. -->
   <key>CFBundleDisplayName</key>
-  <string>CADCraft</string>
+  <string>Craneye CAD</string>
   <key>CFBundleName</key>
-  <string>CADCraft</string>
+  <string>Craneye CAD</string>
   <key>CFBundleExecutable</key>
   <string>CADCraft</string>
   <key>CFBundleIdentifier</key>
-  <string>ai.storyteller.cadcraft</string>
+  <string>com.craneye.cad</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundlePackageType</key>
@@ -43,14 +44,14 @@
   <key>NSRequiresAquaSystemAppearance</key>
   <false/>
   <key>NSHumanReadableCopyright</key>
-  <string>Copyright © the CADCraft authors. MIT OR Apache-2.0.</string>
+  <string>Copyright © Craneye and the CADCraft authors. MIT OR Apache-2.0.</string>
 
   <!-- Drawing files CADCraft opens (declared here in case macOS has no type for them). -->
   <key>UTImportedTypeDeclarations</key>
   <array>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>ai.storyteller.cadcraft.dxf</string>
+      <string>com.craneye.cad.dxf</string>
       <key>UTTypeDescription</key>
       <string>Drawing Exchange Format</string>
       <key>UTTypeConformsTo</key>
@@ -65,7 +66,7 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>ai.storyteller.cadcraft.dwg</string>
+      <string>com.craneye.cad.dwg</string>
       <key>UTTypeDescription</key>
       <string>Drawing</string>
       <key>UTTypeConformsTo</key>
@@ -92,7 +93,7 @@
       <key>LSHandlerRank</key>
       <string>Alternate</string>
       <key>LSItemContentTypes</key>
-      <array><string>ai.storyteller.cadcraft.dxf</string><string>org.libreoffice.dxf-document</string></array>
+      <array><string>com.craneye.cad.dxf</string><string>org.libreoffice.dxf-document</string></array>
       <key>CFBundleTypeIconFile</key>
       <string>CADCraft</string>
     </dict>
@@ -104,7 +105,7 @@
       <key>LSHandlerRank</key>
       <string>Alternate</string>
       <key>LSItemContentTypes</key>
-      <array><string>ai.storyteller.cadcraft.dwg</string><string>com.autodesk.autocad.dwg</string></array>
+      <array><string>com.craneye.cad.dwg</string><string>com.autodesk.autocad.dwg</string></array>
       <key>CFBundleTypeIconFile</key>
       <string>CADCraft</string>
     </dict>

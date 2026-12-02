@@ -130,7 +130,7 @@ class Launcher(unittest.TestCase):
                                  ["--launch-profile", "nightly-v1", "--profile-root", root, "--version"])
 
     def test_the_launchers_own_profile_line_passes_through_untouched(self):
-        # The ArtCraft Launcher starts the tar's entry point with its own profile pair and per-install
+        # craneye: a launcher starts the tar's entry point with its own profile pair and per-install
         # root; the template hands that line to the GUI unchanged.
         command = self.template()
         managed = str(self.root / "launcher root")
