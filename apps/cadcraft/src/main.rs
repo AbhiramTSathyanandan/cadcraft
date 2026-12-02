@@ -37,6 +37,9 @@ mod renderer;
 #[cfg(target_os = "macos")]
 mod sheet;
 mod single_instance;
+mod stage; // craneye: build-time stage (dev or prod)
+#[cfg(test)]
+mod stage_manifest; // craneye: the build script shares this file; its tests run here
 mod spacemouse;
 mod system_animations;
 mod workspace;
@@ -616,6 +619,7 @@ fn main() -> eframe::Result {
     let exit_watch = std::sync::Arc::clone(&nightly_watch);
     // Each attempt at starting the graphics sets its backends, adapter and stencil buffer, and a
     // failed one is followed by the next (see renderer.rs).
+    cadcraft_ui_egui::desktop_session::set_stage(stage::about_label(stage::STAGE)); // craneye: About shows a non-prod stage
     let result = renderer::run_native(
         os_window::name_for(os_window::identity()),
         options,

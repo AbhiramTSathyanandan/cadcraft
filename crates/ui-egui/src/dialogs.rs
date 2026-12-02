@@ -360,11 +360,14 @@ fn about(ctx: &egui::Context, open: &mut bool) {
                 _ => {
                     // The channel name, so a Nightly bug report names the channel it came from.
                     ui.heading(crate::os_window::drawn_name());
-                    ui.label(crate::tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
+                    // craneye: Craneye CAD's own version, with the CADCraft version it is built on beneath it.
+                    ui.label(crate::tf!("Version {version}", version = crate::brand::VERSION));
+                    ui.label(RichText::new(format!("CADCraft {}", env!("CARGO_PKG_VERSION"))).color(t.text_dim));
                     ui.label(crate::tl!("Computer-aided design and drafting: an open-source, clean-room CAD application written in pure Rust."));
                     ui.add_space(6.0);
                     // craneye: upstream's team credit, site and Discord links are replaced by the licence-required credit line.
                     ui.label(RichText::new(crate::brand::BASED_ON).color(t.text_dim));
+                    crate::desktop_session::about_ui(ui); // craneye: stage and account line (desktop only)
                     ui.add_space(6.0);
                     ui.label(RichText::new(crate::tl!("MIT OR Apache-2.0. Not affiliated with Autodesk, Inc.")).small().color(t.text_faint));
                 }

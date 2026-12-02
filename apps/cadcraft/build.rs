@@ -6,6 +6,9 @@
 
 #[path = "src/build_channel.rs"]
 mod build_channel;
+// craneye: the stage manifest baked into every build.
+#[path = "src/stage_manifest.rs"]
+mod stage_manifest;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -16,7 +19,14 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CADCRAFT_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=CADCRAFT_BUILD_CHANNEL");
     println!("cargo:rerun-if-env-changed=CADCRAFT_VERSION");
+    println!("cargo:rerun-if-changed=src/stage_manifest.rs");
     println!("cargo:rustc-check-cfg=cfg(cadcraft_nightly_v1)");
+    // craneye: bake in CRANEYE_STAGE and the public values of deploy/envs/<stage>.env (a release build must name its stage).
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|e| format!("CARGO_MANIFEST_DIR: {e}"));
+    if let Err(message) = manifest_dir.and_then(|dir| stage_manifest::emit(std::path::Path::new(&dir))) {
+        eprintln!("error: {message}");
+        std::process::exit(1);
+    }
     let nightly = match std::env::var("CADCRAFT_BUILD_CHANNEL").as_deref() {
         Ok("nightly-v1") => {
             println!("cargo:rustc-cfg=cadcraft_nightly_v1");

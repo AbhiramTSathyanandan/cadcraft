@@ -25,6 +25,7 @@ pub mod autosave;
 pub mod bedit;
 pub mod brand; // craneye: Craneye CAD identity (new file)
 pub mod typeface; // craneye: Zalando Sans interface font (new file)
+pub mod desktop_session; // craneye: stage and account line for About (new file)
 pub mod canvas;
 pub mod capture;
 pub mod chrome;

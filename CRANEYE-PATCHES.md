@@ -44,7 +44,19 @@ Task 1.2 (theme and typeface). New files: `crates/ui-egui/src/typeface.rs`, `ass
 | `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | Text colour of the accent-filled Save buttons is `accent_fg` | Readable on the accent fill in both themes. |
 | `ATTRIBUTION.md` | Rows for the Zalando Sans files and for `tools/web-smoke/fixtures/sheet.dxf` | `cargo xtask assets`. |
 
+## Phase 6 (desktop)
+
+| File | What | Why |
+|---|---|---|
+| `apps/cadcraft/build.rs` | `#[path]` include of `stage_manifest.rs` and one call that bakes `CRANEYE_STAGE` and `deploy/envs/<stage>.env` into the build | Each build knows its Craneye stack. |
+| `apps/cadcraft/src/main.rs` | `mod stage;`, test-only `mod stage_manifest;`, `desktop_session::set_stage(..)` before `run_native` | Stage reaches About. |
+| `crates/ui-egui/src/lib.rs` | `pub mod desktop_session;` | Register the module. |
+| `crates/ui-egui/src/dialogs.rs` | About: `desktop_session::about_ui(ui)`; version line shows `brand::VERSION` with `CADCraft <upstream version>` beneath | Stage and account line; Craneye CAD's own version. |
+| `crates/ui-egui/src/chrome.rs` | Start page version line shows `brand::VERSION` | Same version everywhere. |
+
 ## Build facts
+
+- Since Phase 6 every release build of `apps/cadcraft` needs `CRANEYE_STAGE=dev|prod` (no default). Debug builds and tests default to `dev`.
 
 - rustc 1.99.0 (b940084d7 2026-09-28) was used for the baseline checks.
 - `cargo check -p cadcraft-web --target wasm32-unknown-unknown` passes.
