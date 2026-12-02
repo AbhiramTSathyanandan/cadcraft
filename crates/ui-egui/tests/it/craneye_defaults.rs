@@ -101,7 +101,7 @@ fn the_units_drop_downs_have_names_of_their_own() {
             a,
         );
     h.run_steps(4);
-    for name in ["Length type", "Length precision", "Angle type", "Angle precision", "Units to scale inserted content"] {
+    for name in ["Type (length)", "Precision (length)", "Type (angle)", "Precision (angle)", "Units to scale inserted content"] {
         let combo = egui_kittest::kittest::By::new().label(name).role(egui::accesskit::Role::ComboBox);
         assert_eq!(h.query_all(combo).count(), 1, "{name}: one drop-down, and only one, has this name");
     }

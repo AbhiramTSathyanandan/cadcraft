@@ -742,4 +742,38 @@ fn placement_keeps_the_object_in_a_twisted_view() {
     s.input(Input::Enter).unwrap();
     let h = *lift_objects(&s).last().unwrap();
     assert!(on_screen(&s, &object_bounds(&s, h)), "the placed crane is not on the twisted screen");
+    // Placed half way to the left edge of the twisted screen: the crane rises toward that edge
+    // (its up is the screen's left) and past it, while across the screen's tall side it fits,
+    // so only a check on the screen's own axes sees it leave.
+    let v = s.state().unwrap().view();
+    let (w, hpx) = s.viewport_px;
+    let half = Vec2::new(v.height * w / hpx / 2.0, v.height / 2.0);
+    let corner = (v.center.rotate(v.twist) - Vec2::new(half.x * 0.5, 0.0)).rotate(-v.twist);
+    s.start("lift.place.all_terrain").unwrap();
+    s.input(Input::Enter).unwrap();
+    s.input(Input::Point(corner)).unwrap();
+    s.input(Input::Enter).unwrap();
+    let h = *lift_objects(&s).last().unwrap();
+    assert!(on_screen(&s, &object_bounds(&s, h)), "the crane placed toward the edge is not on the twisted screen");
+}
+
+#[test]
+fn placement_through_a_layout_viewport_keeps_its_scale() {
+    let mut s = Session::empty();
+    s.execute("new", &json!({ "metric": true })).unwrap();
+    s.execute("layout.set", &json!({ "name": "Layout1" })).unwrap();
+    let r = s.execute("mview", &json!({ "count": 1, "p1": [20, 20], "p2": [220, 120] })).unwrap();
+    let vp = r["viewports"][0].as_str().unwrap().to_string();
+    s.execute("mspace", &json!({ "handle": vp })).unwrap();
+    let scale = |s: &Session| s.state().unwrap().zoom_viewport().map(|v| v.view_height);
+    let before = scale(&s);
+    assert!(before.is_some(), "not inside an unlocked layout viewport");
+    s.start("lift.place.all_terrain").unwrap();
+    s.input(Input::Enter).unwrap();
+    let at = s.state().unwrap().view().center;
+    s.input(Input::Point(at)).unwrap();
+    s.input(Input::Enter).unwrap();
+    assert!(s.running.is_none());
+    assert_eq!(scale(&s), before, "placing changed the viewport's scale");
+    assert!(s.log.iter().any(|l| l.contains("outside this viewport")), "no word that the crane is partly outside: {:?}", s.log);
 }

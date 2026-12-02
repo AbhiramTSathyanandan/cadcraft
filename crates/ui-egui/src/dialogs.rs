@@ -256,7 +256,7 @@ fn pick(ui: &mut egui::Ui, salt: &str, value: &mut i64, options: &[(i64, String)
             }
         })
         .response;
-    // craneye: named after its section and row ("Length type"), so the two Type and the two
+    // craneye: named with its row's label first, then its section ("Type (length)"), so the two Type and the two
     // Precision drop-downs are told apart (was unnamed; accessibility rule 21).
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
 }
@@ -296,15 +296,15 @@ fn units(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             ui.strong(crate::tl!("Length"));
             ui.end_row();
             ui.label(crate::tl!("Type"));
-            pick(ui, "units_lunits", lu, &types(&LENGTH_TYPES), crate::tl!("Length type"));
+            pick(ui, "units_lunits", lu, &types(&LENGTH_TYPES), crate::tl!("Type (length)"));
             ui.end_row();
             ui.label(crate::tl!("Precision"));
-            pick(ui, "units_luprec", lp, &length_precisions(*lu), crate::tl!("Length precision"));
+            pick(ui, "units_luprec", lp, &length_precisions(*lu), crate::tl!("Precision (length)"));
             ui.end_row();
             ui.strong(crate::tl!("Angle"));
             ui.end_row();
             ui.label(crate::tl!("Type"));
-            pick(ui, "units_aunits", au, &types(&ANGLE_TYPES), crate::tl!("Angle type"));
+            pick(ui, "units_aunits", au, &types(&ANGLE_TYPES), crate::tl!("Type (angle)"));
             ui.end_row();
             ui.label(crate::tl!("Precision"));
             pick(
@@ -312,7 +312,7 @@ fn units(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                 "units_auprec",
                 ap,
                 &(0..=8).map(|p| (p, format_angle(45f64.to_radians(), *au, p))).collect::<Vec<_>>(),
-                crate::tl!("Angle precision"),
+                crate::tl!("Precision (angle)"),
             );
             ui.end_row();
             ui.strong(crate::tl!("Insertion scale"));
