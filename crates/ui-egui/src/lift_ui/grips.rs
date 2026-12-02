@@ -81,20 +81,35 @@ fn hit(xf: &Xf, at: Vec2, shape: GripShape, gs: f32, p: Pos2) -> bool {
     Rect::from_points(&outline(xf, at, shape, gs)).expand(3.0).contains(p)
 }
 
-/// The grip's name and value, for the hover tooltip.
-fn describe(app: &CadApp, h: Handle, id: GripId) -> Option<String> {
+/// The grip's name and value, for the hover tooltip: "Jib tip" on a tower or mobile tower,
+/// whose boom is its jib.
+pub fn describe(app: &CadApp, h: Handle, id: GripId) -> Option<String> {
     let d = app.session.doc().ok()?;
     let p = d.lift_of(h)?;
     let LiftKind::Crane(c) = &p.kind else { return None };
     let text = match id {
         GripId::Slew => crate::tf!("Slew: {deg}°", deg = format!("{:.0}", c.slew_deg)),
         GripId::BoomAngle => crate::tf!("Boom angle: {deg}°", deg = format!("{:.1}", c.boom.angle_deg)),
-        GripId::BoomLength => crate::tf!(
-            "Boom tip: {deg}°, {len} m, radius {r} m. Shift: angle only",
-            deg = format!("{:.1}", c.boom.angle_deg),
-            len = format!("{:.1}", c.boom.length_m),
-            r = format!("{:.1}", anchors(p).radius_m)
-        ),
+        GripId::BoomLength => {
+            let l = cadcraft_engine::doc::lift::limits(c.crane_type);
+            let (len, r) = (format!("{:.1}", c.boom.length_m), format!("{:.1}", anchors(p).radius_m));
+            // A tower's or mobile tower's boom is its jib; a jib that does not luff has no angle.
+            match (l.mast_height.min < l.mast_height.max, l.boom_angle.min < l.boom_angle.max) {
+                (true, false) => crate::tf!("Jib tip: {len} m, radius {r} m", len = len, r = r),
+                (true, true) => crate::tf!(
+                    "Jib tip: {deg}°, {len} m, radius {r} m. Shift: angle only",
+                    deg = format!("{:.1}", c.boom.angle_deg),
+                    len = len,
+                    r = r
+                ),
+                _ => crate::tf!(
+                    "Boom tip: {deg}°, {len} m, radius {r} m. Shift: angle only",
+                    deg = format!("{:.1}", c.boom.angle_deg),
+                    len = len,
+                    r = r
+                ),
+            }
+        }
         GripId::JibOffset => crate::tf!("Jib offset: {deg}°", deg = format!("{:.1}", c.jib.map_or(0.0, |j| j.offset_deg))),
         GripId::HookDrop => crate::tf!("Hook drop: {len} m", len = format!("{:.1}", c.hook_drop_m)),
         GripId::Trolley => crate::tf!("Trolley: {len} m", len = format!("{:.1}", c.boom.trolley_m)),

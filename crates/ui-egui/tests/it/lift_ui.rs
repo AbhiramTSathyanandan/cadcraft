@@ -623,3 +623,19 @@ fn mats_check_box_sets_mats_and_one_undo_step() {
     steps(&mut h, 3);
     assert!(crane_params(&h, carbody).counterweight.carbody);
 }
+
+// ---------- The jib-tip grip's name ----------
+
+#[test]
+fn a_jib_tip_grip_is_named_jib_tip() {
+    use cadcraft_engine::doc::lift::GripId;
+    use cadcraft_ui_egui::lift_ui::grips::describe;
+    let mut h = harness();
+    for (ty, want, angle) in [("tower", "Jib tip", false), ("mobile_tower", "Jib tip", true), ("all_terrain", "Boom tip", true)] {
+        let c = place_selected(&mut h, json!({"type": ty, "view": "elevation", "at": CRANE_AT}));
+        let text = describe(h.state(), c, GripId::BoomLength).unwrap_or_default();
+        assert!(text.starts_with(want), "{ty}: {text}");
+        // A jib that does not luff has no angle to keep.
+        assert_eq!(text.contains("Shift: angle only"), angle, "{ty}: {text}");
+    }
+}
