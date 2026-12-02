@@ -1,7 +1,7 @@
 //! Craneye CAD placement tools: one command per tool button (`lift.place.<kind>`), each with a
 //! JSON form that is `lift.place` with its type filled in and an interactive machine that asks
-//! for the view, the insertion point and the rotation, with the object previewed under the
-//! cursor.
+//! for the insertion point (with the view as its option) and the rotation, with the object
+//! previewed under the cursor from the start.
 
 use cadcraft_engine::doc::lift::{CraneType, LiftKind, LoadShape, RiggingKind, SiteKind, View};
 use cadcraft_engine::doc::{EntityKind, Handle, entity_bounds};
@@ -107,7 +107,7 @@ fn every_place_id_places_its_kind() {
 }
 
 #[test]
-fn interactive_placement_asks_view_then_point_then_rotation() {
+fn interactive_placement_takes_the_view_option_then_point_then_rotation() {
     let mut s = Session::new();
     let before = lift_objects(&s);
     s.start("lift.place.crawler_lattice").unwrap();
@@ -150,7 +150,6 @@ fn interactive_placement_asks_view_then_point_then_rotation() {
 fn placement_preview_is_the_crane_at_the_cursor() {
     let mut s = Session::new();
     s.start("lift.place.all_terrain").unwrap();
-    s.input(Input::Keyword("Elevation".into())).unwrap();
     let (v1, v2) = (Vec2::new(100.0, 50.0), Vec2::new(90_000.0, -40_000.0));
     let (b1, b2) = (preview_bounds(&s, v1), preview_bounds(&s, v2));
     assert!(!b1.is_empty() && !b2.is_empty(), "nothing is previewed");
@@ -168,11 +167,61 @@ fn placement_preview_is_the_crane_at_the_cursor() {
     s.cancel();
 }
 
+/// The prompt the running command shows.
+fn asked(s: &Session) -> Option<cadcraft_engine::prompt::Prompt> {
+    s.running.as_ref().map(|r| r.machine.prompt(s))
+}
+
+#[test]
+fn a_started_tool_shows_its_ghost_at_once_and_plan_switches_it() {
+    // Clicking a tool button must show the object at the cursor straight away: no prompt to
+    // answer first. The view is an option of the insertion-point prompt.
+    for (id, _) in TOOLS {
+        let mut s = Session::empty();
+        s.execute("new", &json!({ "metric": true })).unwrap();
+        s.start(id).unwrap();
+        let first = asked(&s).unwrap_or_else(|| panic!("{id} finished as it started"));
+        assert!(first.accept.point, "{id}: the first prompt does not take a point: {}", first.display());
+        assert_eq!(first.match_keyword("p").as_deref(), Some("Plan"), "{id}: Plan is not offered at the first prompt");
+        // On the first cursor move the ghost is there, and on screen (the view was fitted at start).
+        let mid = s.state().unwrap().view().center;
+        let elevation = preview_bounds(&s, mid);
+        assert!(inside(&visible(&s), &elevation), "{id}: the ghost {elevation:?} is not shown inside the view {:?}", visible(&s));
+        // Plan switches the ghost without leaving the point step.
+        s.input(Input::Keyword("Plan".into())).unwrap();
+        let again = asked(&s).unwrap_or_else(|| panic!("{id}: Plan ended the command"));
+        assert_eq!(again.message, first.message, "{id}: Plan left the insertion-point prompt");
+        let mid = s.state().unwrap().view().center;
+        assert!(inside(&visible(&s), &preview_bounds(&s, mid)), "{id}: no plan ghost in view");
+        s.input(Input::Point(mid)).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "{id}");
+        let h = *lift_objects(&s).last().unwrap();
+        assert_eq!(s.doc().unwrap().lift_of(h).map(|p| p.view), Some(View::Plan), "{id}: not placed in plan");
+    }
+    // A crane's plan ghost is not its elevation ghost.
+    let mut s = Session::new();
+    s.start("lift.place.crawler_lattice").unwrap();
+    let at = Vec2::new(0.0, 0.0);
+    let elevation = preview_bounds(&s, at);
+    s.input(Input::Text("p".into())).unwrap();
+    let plan = preview_bounds(&s, at);
+    assert!(!plan.is_empty(), "no plan ghost");
+    assert!((plan.width() - elevation.width()).abs() > 1e-6 || (plan.height() - elevation.height()).abs() > 1e-6, "the ghost did not change view");
+    // …and Elevation switches it back.
+    s.input(Input::Text("e".into())).unwrap();
+    let back = preview_bounds(&s, at);
+    assert!((back.width() - elevation.width()).abs() < 1e-6 && (back.height() - elevation.height()).abs() < 1e-6, "Elevation did not switch back");
+    s.cancel();
+}
+
 #[test]
 fn pressing_enter_takes_elevation_and_no_rotation() {
     let mut s = Session::new();
     s.start("lift.place.all_terrain").unwrap();
+    // Enter at the insertion point asks for it again (it used to take the view).
     s.input(Input::Enter).unwrap();
+    assert_eq!(asked(&s).map(|p| p.message).as_deref(), Some("Specify insertion point"), "Enter left the insertion-point prompt");
     s.input(Input::Point(Vec2::new(5.0, 6.0))).unwrap();
     s.input(Input::Enter).unwrap();
     assert!(s.running.is_none());
@@ -184,7 +233,6 @@ fn pressing_enter_takes_elevation_and_no_rotation() {
     }
     // Text that is not an angle is refused and the prompt stays.
     s.start("lift.place.site.tank").unwrap();
-    s.input(Input::Enter).unwrap();
     s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
     let n = lift_objects(&s).len();
     s.input(Input::Text("steep".into())).unwrap();
@@ -205,7 +253,7 @@ fn no_crane_type_is_placed_as_a_simple_outline() {
         let r = s.execute(id, &json!({"at": [0, 0]})).unwrap();
         assert!(r.get("note").is_none(), "{id}: {r}");
         s.start(id).unwrap();
-        for i in [Input::Enter, Input::Point(Vec2::new(0.0, 0.0)), Input::Enter] {
+        for i in [Input::Point(Vec2::new(0.0, 0.0)), Input::Enter] {
             s.input(i).unwrap();
         }
         let said = s.log.join("\n").to_lowercase();
@@ -307,22 +355,23 @@ fn errors_name_the_tool_not_lift_place() {
 }
 
 #[test]
-fn the_view_prompt_takes_a_keyword_or_says_it_is_invalid() {
+fn the_view_option_takes_a_keyword_or_says_it_is_invalid() {
     let mut s = Session::new();
-    // Neither a word that only starts like a keyword nor a point chooses a view.
-    for wrong in [Input::Text("pxyz".into()), Input::Text("elephant".into()), Input::Point(Vec2::new(3.0, 4.0))] {
+    // A word that only starts like a keyword chooses no view and leaves the point prompt.
+    for wrong in [Input::Text("pxyz".into()), Input::Text("elephant".into())] {
         s.start("lift.place.all_terrain").unwrap();
         let before = s.log.len();
         s.input(wrong.clone()).unwrap();
         let said = s.log[before..].join("\n");
         assert!(said.contains("Invalid option keyword."), "{wrong:?}: {said}");
-        let prompt = s.running.as_ref().map(|r| r.machine.prompt(&s).message);
-        assert_eq!(prompt.as_deref(), Some("Specify view"), "{wrong:?} left the view prompt");
+        assert_eq!(asked(&s).map(|p| p.message).as_deref(), Some("Specify insertion point"), "{wrong:?} left the insertion-point prompt");
         s.cancel();
     }
-    // The whole word or its shortcut, in any case.
+    // The whole word or its shortcut, in any case; the last one given wins.
     for (typed, view) in [("p", View::Plan), ("PLAN", View::Plan), ("Elevation", View::Elevation), ("e", View::Elevation)] {
         s.start("lift.place.all_terrain").unwrap();
+        let other = if view == View::Plan { "e" } else { "p" };
+        s.input(Input::Text(other.into())).unwrap();
         s.input(Input::Text(typed.into())).unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
         s.input(Input::Enter).unwrap();
@@ -747,7 +796,6 @@ fn interactive_placement_keeps_the_object_in_view() {
             s.execute("new", &json!({ "metric": metric })).unwrap();
             let before = s.state().unwrap().view();
             s.start(id).unwrap();
-            s.input(Input::Enter).unwrap();
             // The ghost at the middle of the screen is on the screen, whole.
             let mid = s.state().unwrap().view().center;
             let ghost = preview_bounds(&s, mid);
@@ -774,7 +822,6 @@ fn a_small_object_in_a_wide_view_keeps_the_view() {
     s.state_mut().unwrap().set_view(cadcraft_engine::View { center: Vec2::new(0.0, 0.0), height: 1_000_000.0, twist: 0.0 });
     let before = s.state().unwrap().view();
     s.start("lift.place.rigging.shackle").unwrap();
-    s.input(Input::Enter).unwrap();
     s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
     s.input(Input::Enter).unwrap();
     assert_eq!(s.state().unwrap().view(), before, "a view that already shows the object was changed");
@@ -808,7 +855,6 @@ fn placement_keeps_the_object_in_a_twisted_view() {
     let v = s.state().unwrap().view();
     s.state_mut().unwrap().set_view(cadcraft_engine::View { twist: std::f64::consts::FRAC_PI_2, ..v });
     s.start("lift.place.all_terrain").unwrap();
-    s.input(Input::Enter).unwrap();
     let mid = s.state().unwrap().view().center;
     assert!(on_screen(&s, &preview_bounds(&s, mid)), "the ghost is not on the twisted screen");
     s.input(Input::Point(mid)).unwrap();
@@ -823,7 +869,6 @@ fn placement_keeps_the_object_in_a_twisted_view() {
     let half = Vec2::new(v.height * w / hpx / 2.0, v.height / 2.0);
     let corner = (v.center.rotate(v.twist) - Vec2::new(half.x * 0.5, 0.0)).rotate(-v.twist);
     s.start("lift.place.all_terrain").unwrap();
-    s.input(Input::Enter).unwrap();
     s.input(Input::Point(corner)).unwrap();
     s.input(Input::Enter).unwrap();
     let h = *lift_objects(&s).last().unwrap();
@@ -842,7 +887,6 @@ fn placement_through_a_layout_viewport_keeps_its_scale() {
     let before = scale(&s);
     assert!(before.is_some(), "not inside an unlocked layout viewport");
     s.start("lift.place.all_terrain").unwrap();
-    s.input(Input::Enter).unwrap();
     let at = s.state().unwrap().view().center;
     s.input(Input::Point(at)).unwrap();
     s.input(Input::Enter).unwrap();

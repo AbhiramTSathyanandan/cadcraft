@@ -1,20 +1,21 @@
 //! One command per lift tool button: `lift.place.<kind>` places one crane type, load shape,
 //! rigging kind or site object. Its JSON form is `lift.place` with `type` (and the preset
-//! `params`) filled in; its interactive machine asks for the view, the insertion point and the
-//! rotation, with the object previewed under the cursor, and leaves the new object selected.
+//! `params`) filled in; its interactive machine asks for the insertion point, with the view
+//! (Elevation, the default, or Plan) as an option of that prompt, and then the rotation. The
+//! object is previewed under the cursor from the moment the tool starts, and the new object is
+//! left selected.
 //!
 //! The interactive machine also keeps the object in view: a crane is tens of metres, which is
-//! tens of thousands of units in a millimetre drawing, so once the view is chosen the screen
-//! zooms out (about its centre) until the ghost fits around the cursor, and once the object is
-//! placed the screen zooms out again if any of it is off screen. The JSON forms never move the
-//! view: a script or the embedded editor decides what is shown.
+//! tens of thousands of units in a millimetre drawing, so when the tool starts, and whenever the
+//! view option changes, the screen zooms out (about its centre) until the ghost fits around the
+//! cursor, and once the object is placed the screen zooms out again if any of it is off screen.
+//! The JSON forms never move the view: a script or the embedded editor decides what is shown.
 
 use cadcraft_doc::lift::{LiftParams, View};
 use cadcraft_geom::{Bounds2, Vec2, Vec3};
 use serde_json::{Map, Value, json};
 
 use super::{CommandSpec, MAX_COORD, PLACE, bad, default_of, merged, place, run_place};
-use crate::cmd::curves::KW;
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step, View as ScreenView};
 
 /// A tool: its command id, its label (the button's tooltip), the `type` it gives `lift.place`
@@ -76,7 +77,7 @@ fn run_n<const N: usize>(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn start_n<const N: usize>(_s: &Session) -> Result<Box<dyn Interactive>> {
     let t = TOOLS.get(N).ok_or_else(|| EngineError::Other("unknown lift tool".into()))?;
-    Ok(Box::new(PlaceLiftM { tool: t, step: Ask::View, view: View::Elevation, at: Vec2::ZERO }))
+    Ok(Box::new(PlaceLiftM { tool: t, step: Ask::Point, view: View::Elevation, at: Vec2::ZERO }))
 }
 
 fn spec<const N: usize>() -> Option<CommandSpec> {
@@ -182,7 +183,6 @@ fn set_screen(s: &mut Session, v: ScreenView) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ask {
-    View,
     Point,
     Rotation,
 }
@@ -270,43 +270,43 @@ impl Interactive for PlaceLiftM {
     }
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.step {
-            Ask::View => Prompt::new("Specify view", KW).kw(&["Elevation", "Plan"]).default("Elevation"),
-            Ask::Point => Prompt::new("Specify insertion point", Accept::POINT),
+            Ask::Point => Prompt::new("Specify insertion point", Accept::POINT).kw(&["Elevation", "Plan"]),
             Ask::Rotation => Prompt::new("Specify rotation angle", Accept::POINT_OR_NUMBER).default("0").base(self.at),
         }
     }
+    /// The ghost shows at the cursor from the start, so the screen is fitted to it now.
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        self.fit_ghost(s);
+        Ok(Step::Continue)
+    }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         match self.step {
-            Ask::View => {
-                // A keyword whole or by its shortcut, as every prompt matches them; anything else,
-                // a point included, is not an answer.
-                let chosen = match &i {
-                    Input::Enter => Some("Elevation".to_string()),
-                    Input::Keyword(k) | Input::Text(k) => self.prompt(s).match_keyword(k),
-                    Input::Cancel => return Ok(Step::Cancel),
-                    _ => None,
-                };
-                match chosen.as_deref() {
-                    Some("Elevation") => self.view = View::Elevation,
-                    Some("Plan") => self.view = View::Plan,
-                    _ => {
-                        s.echo("Invalid option keyword.");
-                        return Ok(Step::Continue);
-                    }
-                }
-                self.step = Ask::Point;
-                self.fit_ghost(s);
-            }
-            Ask::Point => {
-                if let Input::Point(p) = i {
+            Ask::Point => match &i {
+                Input::Point(p) => {
                     if !(p.x.is_finite() && p.y.is_finite()) || p.x.abs() > MAX_COORD || p.y.abs() > MAX_COORD {
                         s.echo("Point is out of range.");
                         return Ok(Step::Continue);
                     }
-                    self.at = p;
+                    self.at = *p;
                     self.step = Ask::Rotation;
                 }
-            }
+                // The view option, whole or by its shortcut, as every prompt matches keywords:
+                // the ghost changes view and the prompt still asks for the point.
+                Input::Keyword(k) | Input::Text(k) => {
+                    match self.prompt(s).match_keyword(k).as_deref() {
+                        Some("Elevation") => self.view = View::Elevation,
+                        Some("Plan") => self.view = View::Plan,
+                        _ => {
+                            s.echo("Invalid option keyword.");
+                            return Ok(Step::Continue);
+                        }
+                    }
+                    self.fit_ghost(s);
+                }
+                Input::Cancel => return Ok(Step::Cancel),
+                // Enter asks for the point again.
+                _ => {}
+            },
             Ask::Rotation => {
                 let r = match &i {
                     Input::Enter => 0.0,
@@ -325,7 +325,6 @@ impl Interactive for PlaceLiftM {
     }
     fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
         match self.step {
-            Ask::View => Vec::new(),
             Ask::Point => self.ghost(s, cursor, 0.0),
             Ask::Rotation => {
                 let r = if cursor == self.at { 0.0 } else { self.at.angle_to(cursor) };

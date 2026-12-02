@@ -156,8 +156,6 @@ fn clicking_all_terrain_then_two_points_places_a_crane() {
     h.get_by_role_and_label(Role::Button, "All-terrain crane").click();
     steps(&mut h, 3);
     assert_eq!(running(&h).as_deref(), Some("lift.place.all_terrain"));
-    h.state_mut().session.input(Input::Enter).unwrap(); // the view: Elevation
-    steps(&mut h, 2);
     let at = h.state().canvas.xf.unwrap().to_screen(Vec2::new(5_000.0, -10_000.0));
     click_at(&mut h, at);
     h.state_mut().session.input(Input::Enter).unwrap(); // no rotation
