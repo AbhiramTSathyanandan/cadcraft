@@ -84,7 +84,9 @@ pub enum Piece {
 }
 
 /// One drawn primitive. Coordinates are metres; arcs run counter-clockwise from `start` to
-/// `end` (radians, `end > start`).
+/// `end` (radians, `end > start`). `part` is the machine part (what a later layer maps to
+/// layers or colours); `piece` names what is drawn, beyond the part, so callers and tests can
+/// find a named piece such as the hook block or a pendant.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prim {
     Line { a: Vec2, b: Vec2, part: Part, piece: Piece },

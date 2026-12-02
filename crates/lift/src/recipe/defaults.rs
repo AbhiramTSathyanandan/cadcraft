@@ -194,6 +194,8 @@ pub const PLAN_BOOM_W: f64 = 0.8;
 pub const PLAN_CAB_Y0: f64 = 0.55;
 /// Craneye: wheel width in plan, as a share of the tyre radius.
 pub const PLAN_TYRE_W: f64 = 0.75;
+/// Craneye: half the spread of the A-frame legs in plan (the sheet draws no plan mast).
+pub const PLAN_AFRAME_HALF_W: f64 = 1.0;
 /// Craneye: outrigger beam half-width in plan.
 pub const PLAN_BEAM_HALF_W: f64 = 0.18;
 

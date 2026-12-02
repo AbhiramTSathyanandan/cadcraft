@@ -12,6 +12,8 @@ use crate::prim::{Part, Piece, Sink};
 
 const BOX_H: f64 = 1.5;
 const HOUSE_HALF_L: f64 = 1.5;
+/// House half-width in plan.
+const HOUSE_HALF_W: f64 = 1.0;
 const HOUSE_H: f64 = 1.2;
 
 /// Length and width of the chassis box: what the parameters give, or a nominal size for a type
@@ -40,7 +42,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
     Frame {
         pivot: Vec2::new(0.0, base_top(c) + HOUSE_H / 2.0),
         boom_depth: 0.0,
-        tail: HOUSE_HALF_L,
+        tail: super::tail_swing(-HOUSE_HALF_L, HOUSE_HALF_W, None),
         aframe: AFrame { front_foot: o, back_foot: o, apex: o },
     }
 }
@@ -63,7 +65,6 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
     s.part(Part::Chassis).rect(Piece::Outline, -l / 2.0, -w / 2.0, l / 2.0, w / 2.0);
 }
 
-pub(crate) fn upper_plan(f: &Frame, s: &mut Sink) {
-    let _ = f;
-    s.part(Part::Superstructure).rect(Piece::House, -HOUSE_HALF_L, -1.0, HOUSE_HALF_L, 1.0);
+pub(crate) fn upper_plan(s: &mut Sink) {
+    s.part(Part::Superstructure).rect(Piece::House, -HOUSE_HALF_L, -HOUSE_HALF_W, HOUSE_HALF_L, HOUSE_HALF_W);
 }

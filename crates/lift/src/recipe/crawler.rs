@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use cadcraft_geom::Vec2;
 
 use super::defaults::{self as d, CR};
-use super::{AFrame, Frame, counterweight_plan, slabs_elevation};
+use super::{AFrame, Frame, counterweight_plan, slabs_elevation, tail_swing};
 use crate::params::CraneParams;
 use crate::prim::{Part, Piece, Sink};
 
@@ -24,7 +24,7 @@ fn cw_front() -> f64 {
 }
 
 pub(crate) fn frame(c: &CraneParams) -> Frame {
-    let tail = if c.counterweight.slabs > 0 { CR.tail } else { -cw_front() };
+    let tail = tail_swing(cw_front(), d::PLAN_HOUSE_HALF_W, (c.counterweight.slabs > 0).then_some(CR.tail));
     Frame {
         pivot: Vec2::new(CR.pivot_x, CR.pivot_h),
         boom_depth: CR.boom_depth,
@@ -59,11 +59,10 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
     s.rect(Piece::Carbody, -cb, h, cb, house_base());
 }
 
-pub(crate) fn upper_elevation(c: &CraneParams, f: &Frame, s: &mut Sink) {
+pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
     let (base, top) = (house_base(), house_top());
     s.part(Part::Superstructure).rect(Piece::House, cw_front(), base, d::CRAWLER_HOUSE_FRONT, top).poly(Piece::CraneCab, cab(base), true);
     slabs_elevation(s, c.counterweight.slabs, d::CRAWLER_CW_SLABS, -CR.tail, d::CRAWLER_CW_DEPTH, base, d::CRAWLER_CW_H);
-    let _ = f;
 }
 
 /// The operator's cab at the house front, its windscreen raked back.
@@ -91,7 +90,7 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
     s.rect(Piece::Carbody, -cb, -(g - w), cb, g - w);
 }
 
-pub(crate) fn upper_plan(c: &CraneParams, f: &Frame, s: &mut Sink) {
+pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
     let hw = d::PLAN_HOUSE_HALF_W;
     s.part(Part::Superstructure).rect(Piece::House, cw_front(), -hw, d::PLAN_HOUSE_FRONT, hw).rect(
         Piece::CraneCab,
@@ -101,6 +100,6 @@ pub(crate) fn upper_plan(c: &CraneParams, f: &Frame, s: &mut Sink) {
         hw - 0.1,
     );
     if c.counterweight.slabs > 0 {
-        counterweight_plan(s, cw_front(), f.tail, hw);
+        counterweight_plan(s, cw_front(), CR.tail, hw);
     }
 }

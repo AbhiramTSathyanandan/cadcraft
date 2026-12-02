@@ -56,6 +56,21 @@ pub(crate) fn aframe(a: &AFrame, s: &mut Sink) {
     s.part(Part::Superstructure).line(Piece::AFrame, a.front_foot, a.apex).line(Piece::AFrame, a.back_foot, a.apex);
 }
 
+/// The same mast seen from above: a pair of legs either side of the boom, from the feet back
+/// to the apex, and the apex cross-member the pendants hang from.
+pub(crate) fn aframe_plan(a: &AFrame, s: &mut Sink) {
+    let w = d::PLAN_AFRAME_HALF_W;
+    s.part(Part::Superstructure);
+    for y in [w, -w] {
+        s.line(Piece::AFrame, Vec2::new(a.front_foot.x, y), Vec2::new(a.apex.x, y)).line(
+            Piece::AFrame,
+            Vec2::new(a.back_foot.x, y),
+            Vec2::new(a.apex.x, y),
+        );
+    }
+    s.line(Piece::AFrame, Vec2::new(a.apex.x, -w), Vec2::new(a.apex.x, w));
+}
+
 /// Pendant line from the mast apex to the boom head, on the boom's upper chord.
 pub(crate) fn pendants(apex: Vec2, m: &Member, s: &mut Sink) {
     let head = m.at(m.length, taper(m, m.length) / 2.0);

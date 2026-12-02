@@ -236,12 +236,13 @@ fn lattice_boom_has_pendant_lines_and_telescopic_has_none() {
         for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice] {
             let p = build(&LiftParams::default_for(t, v));
             assert!(count(&p, Piece::Pendant) > 0, "{t:?} {v:?}: pendants");
+            assert!(has(&p, Piece::AFrame, Part::Superstructure), "{t:?} {v:?}: mast or A-frame");
             assert!(count(&p, Piece::Chord) >= 2 && count(&p, Piece::Lacing) > 0, "{t:?} {v:?}: chords and lacing");
             assert_eq!(count(&p, Piece::BoomSection), 0, "{t:?} {v:?}");
         }
         for t in [CraneType::AllTerrain, CraneType::CrawlerTelescopic] {
             let p = build(&LiftParams::default_for(t, v));
-            assert_eq!(count(&p, Piece::Pendant), 0, "{t:?} {v:?}");
+            assert_eq!(count(&p, Piece::Pendant) + count(&p, Piece::AFrame), 0, "{t:?} {v:?}");
             assert_eq!(count(&p, Piece::Chord) + count(&p, Piece::Lacing), 0, "{t:?} {v:?}");
         }
     }
@@ -257,6 +258,22 @@ fn lattice_boom_has_pendant_lines_and_telescopic_has_none() {
         .fold(Vec2::new(0.0, f64::MIN), |m, q| if q.y > m.y { q } else { m });
     assert!(pend.iter().any(|q| near(*q, apex, MM)), "pendant from the A-frame apex");
     assert!(pend.iter().any(|q| near(*q, a.boom_tip, CR.boom_depth)), "pendant to the boom head");
+
+    // in plan the pendant hangs from the A-frame's apex cross-member, behind the boom foot
+    for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice] {
+        let p = LiftParams::default_for(t, View::Plan);
+        let prims = build(&p);
+        let a = anchors(&p);
+        let start = prims.iter().find(|q| q.piece() == Piece::Pendant).map(Prim::points).and_then(|v| v.first().copied());
+        let on_frame = |q: Vec2| {
+            prims.iter().filter(|r| r.piece() == Piece::AFrame).any(|r| match r {
+                Prim::Line { a: e0, b: e1, .. } => (q.dist(*e0) + q.dist(*e1) - e0.dist(*e1)).abs() < MM,
+                _ => false,
+            })
+        };
+        assert!(start.is_some_and(on_frame), "{t:?}: plan pendant starts on the A-frame");
+        assert!(start.is_some_and(|q| q.x < a.boom_pivot.x), "{t:?}: A-frame behind the boom foot");
+    }
 }
 
 #[test]
@@ -317,13 +334,37 @@ fn type_defaults_draw_the_erp_class_default_crane() {
     }
 }
 
+/// `backend` beside this repository's main checkout. The main checkout is found from git's
+/// common directory, so a linked worktree (at any depth) and the main checkout resolve to the
+/// same place.
+fn default_backend() -> Option<std::path::PathBuf> {
+    let out = std::process::Command::new("git")
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let common = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    Some(common.parent()?.parent()?.join("backend"))
+}
+
 fn erp_drawing_ts() -> Result<Option<String>, String> {
     let backend = match std::env::var_os("CRANEYE_ERP_BACKEND") {
         Some(b) => std::path::PathBuf::from(b),
-        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..").join("backend"),
+        None => match default_backend() {
+            Some(b) => b,
+            None => {
+                println!(
+                    "defaults_match_erp_class_defaults skipped: this checkout's git directory was not found, so there is no default backend path; set CRANEYE_ERP_BACKEND"
+                );
+                return Ok(None);
+            }
+        },
     };
     if !backend.join(".git").exists() {
-        println!("defaults_match_erp_class_defaults skipped: no ERP backend repository at {}", backend.display());
+        println!(
+            "defaults_match_erp_class_defaults skipped: looked for the ERP backend repository at {} and found none (set CRANEYE_ERP_BACKEND to point elsewhere)",
+            backend.display()
+        );
         return Ok(None);
     }
     // The repository is there, so from here on a failure is a real one (the file moved, or
@@ -481,19 +522,29 @@ fn wheels_touch_the_ground_only_off_outriggers() {
 
 #[test]
 fn tail_swing_reaches_the_back_of_the_counterweight() {
-    for t in PORTED {
-        let p = LiftParams::default_for(t, View::Plan);
-        let a = anchors(&p);
-        let prims = build(&p);
-        let far = prims
-            .iter()
-            .filter(|q| matches!(q.part(), Part::Superstructure | Part::Counterweight))
-            .flat_map(outline)
-            .map(Vec2::len)
-            .fold(0.0, f64::max);
-        assert!((far - a.tail_swing_m).abs() < 0.05, "{t:?}: farthest {far} vs tail {}", a.tail_swing_m);
+    // The tail swing is a clearance: it must be the farthest point of the slewing upper works
+    // (house corners included), never less, whatever the slab count or slew.
+    for t in CraneType::ALL {
+        let def = crate::limits(t).slabs.def;
+        for slabs in [0, 1, def] {
+            for slew in [0.0, 135.0] {
+                let p = crane(t, View::Plan, |c| {
+                    c.counterweight.slabs = slabs;
+                    c.slew_deg = slew;
+                });
+                let a = anchors(&p);
+                let far = build(&p)
+                    .iter()
+                    .filter(|q| matches!(q.part(), Part::Superstructure | Part::Counterweight))
+                    .flat_map(outline)
+                    .map(Vec2::len)
+                    .fold(0.0, f64::max);
+                assert!((far - a.tail_swing_m).abs() < MM, "{t:?} {slabs} slabs slew {slew}: farthest {far} vs tail {}", a.tail_swing_m);
+            }
+        }
         let none = anchors(&crane(t, View::Plan, |c| c.counterweight.slabs = 0));
-        assert!(none.tail_swing_m < a.tail_swing_m, "{t:?}: no slabs, shorter tail");
+        let full = anchors(&LiftParams::default_for(t, View::Plan));
+        assert!(none.tail_swing_m <= full.tail_swing_m, "{t:?}: removing slabs never lengthens the tail");
     }
 }
 

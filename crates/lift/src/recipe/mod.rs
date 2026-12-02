@@ -116,7 +116,8 @@ pub(crate) struct Frame {
     /// Boom foot pin.
     pub pivot: Vec2,
     pub boom_depth: f64,
-    /// Rearmost point of the upper works behind the slew centre (a positive distance).
+    /// Tail swing: the farthest any point of the slewing house or counterweight reaches from
+    /// the slew centre in plan (rear corners included), as a positive distance.
     pub tail: f64,
     /// The mast a lattice boom's pendants run from.
     pub aframe: AFrame,
@@ -188,11 +189,11 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             match chassis {
                 Chassis::Carrier => {
                     carrier::chassis_elevation(c, &mut base);
-                    carrier::upper_elevation(c, &pose.frame, &mut up);
+                    carrier::upper_elevation(c, &mut up);
                 }
                 Chassis::Crawler => {
                     crawler::chassis_elevation(c, &mut base);
-                    crawler::upper_elevation(c, &pose.frame, &mut up);
+                    crawler::upper_elevation(c, &mut up);
                 }
                 Chassis::Generic => {
                     generic::chassis_elevation(c, &mut base);
@@ -209,15 +210,15 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             match chassis {
                 Chassis::Carrier => {
                     carrier::chassis_plan(c, &mut base);
-                    carrier::upper_plan(c, &pose.frame, &mut up);
+                    carrier::upper_plan(c, &mut up);
                 }
                 Chassis::Crawler => {
                     crawler::chassis_plan(c, &mut base);
-                    crawler::upper_plan(c, &pose.frame, &mut up);
+                    crawler::upper_plan(c, &mut up);
                 }
                 Chassis::Generic => {
                     generic::chassis_plan(c, &mut base);
-                    generic::upper_plan(&pose.frame, &mut up);
+                    generic::upper_plan(&mut up);
                 }
             }
             let m = Member {
@@ -239,7 +240,6 @@ fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut 
     match boom {
         Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, s),
         Boom::Lattice => {
-            s.part(Part::Superstructure);
             boom_lattice::aframe(&pose.frame.aframe, s);
             boom_lattice::draw(m, s);
             boom_lattice::pendants(pose.frame.aframe.apex, m, s);
@@ -255,6 +255,7 @@ fn boom_plan(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink)
     match boom {
         Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, s),
         Boom::Lattice => {
+            boom_lattice::aframe_plan(&pose.frame.aframe, s);
             boom_lattice::draw(m, s);
             boom_lattice::pendants(Vec2::new(pose.frame.aframe.apex.x, 0.0), m, s);
         }
@@ -279,7 +280,15 @@ pub(crate) fn slabs_elevation(s: &mut Sink, n: u32, per_block: u32, x_rear: f64,
     }
 }
 
-/// The counterweight in plan: from `front` back to the tail-swing arc, `half_w` either side.
+/// The tail swing of a house whose rear edge is at `house_rear` (negative x) and `half_w` either
+/// side in plan, with a counterweight swinging on `cw_radius` when there is one: the farther of
+/// the house's rear corner and the counterweight's arc.
+pub(crate) fn tail_swing(house_rear: f64, half_w: f64, cw_radius: Option<f64>) -> f64 {
+    let corner = house_rear.hypot(half_w);
+    cw_radius.map_or(corner, |r| r.max(corner))
+}
+
+/// The counterweight in plan: from `front` back to its arc of radius `tail`, `half_w` either side.
 pub(crate) fn counterweight_plan(s: &mut Sink, front: f64, tail: f64, half_w: f64) {
     let half_w = half_w.min(tail * 0.95);
     let phi = (half_w / tail).asin();
