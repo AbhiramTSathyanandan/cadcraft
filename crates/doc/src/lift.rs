@@ -11,7 +11,7 @@ pub use cadcraft_lift::*;
 
 use std::sync::Arc;
 
-use cadcraft_geom::{PolyVertex, Vec2, Vec3};
+use cadcraft_geom::{Mat3, PolyVertex, Vec2, Vec3};
 
 use crate::{Block, Common, DocError, Drawing, Entity, EntityKind, EntityStore, Handle, Insert, Lineweight, Result};
 
@@ -84,23 +84,14 @@ impl Drawing {
         metres_scale(self.header.i64("INSUNITS", 0))
     }
 
-    /// The entities of a lift block for `p`: one per primitive of its recipe, scaled to drawing
-    /// units, on layer 0 with ByBlock properties so they take the reference's. Handles are
-    /// allocated from the drawing.
-    fn lift_entities(&mut self, p: &LiftParams) -> Vec<Entity> {
+    /// The geometry of a lift block for `p`: one entity kind per primitive of its recipe, scaled
+    /// to drawing units, in the block's own coordinates.
+    fn lift_kinds(&self, p: &LiftParams) -> Vec<EntityKind> {
         let k = self.lift_scale();
         let at = |v: Vec2| Vec3::new(v.x * k, v.y * k, 0.0);
-        let common = Common {
-            layer: "0".into(),
-            color: cadcraft_color::Color::ByBlock,
-            linetype: "ByBlock".into(),
-            lineweight: Lineweight::ByBlock,
-            ..Common::default()
-        };
-        let prims = build(p);
-        let mut out = Vec::with_capacity(prims.len());
-        for prim in prims {
-            let kind = match prim {
+        build(p)
+            .into_iter()
+            .map(|prim| match prim {
                 Prim::Line { a, b, .. } => EntityKind::Line(crate::Line { a: at(a), b: at(b) }),
                 Prim::Polyline { pts, closed, .. } => EntityKind::LwPolyline(crate::LwPolyline {
                     vertices: pts.into_iter().map(|v| PolyVertex { p: v * k, ..PolyVertex::default() }).collect(),
@@ -111,10 +102,41 @@ impl Drawing {
                 }),
                 Prim::Circle { c, r, .. } => EntityKind::Circle(crate::Circle { center: at(c), radius: r * k }),
                 Prim::Arc { c, r, start, end, .. } => EntityKind::Arc(crate::Arc { center: at(c), radius: r * k, start, end }),
-            };
+            })
+            .collect()
+    }
+
+    /// The entities of a lift block for `p` ([`Drawing::lift_kinds`]), on layer 0 with ByBlock
+    /// properties so they take the reference's. Handles are allocated from the drawing.
+    fn lift_entities(&mut self, p: &LiftParams) -> Vec<Entity> {
+        let common = Common {
+            layer: "0".into(),
+            color: cadcraft_color::Color::ByBlock,
+            linetype: "ByBlock".into(),
+            lineweight: Lineweight::ByBlock,
+            ..Common::default()
+        };
+        let kinds = self.lift_kinds(p);
+        let mut out = Vec::with_capacity(kinds.len());
+        for kind in kinds {
             out.push(Entity { handle: self.new_handle(), common: common.clone(), kind });
         }
         out
+    }
+
+    /// What [`Drawing::place_lift`] would draw for `p` at `at`, turned `rotation` radians, in
+    /// world coordinates: the ghost a placement shows under the cursor. Nothing is added to the
+    /// drawing and no handle is allocated. Empty when `at` or `rotation` is not a number.
+    pub fn lift_preview(&self, p: &LiftParams, at: Vec3, rotation: f64) -> Vec<EntityKind> {
+        if !(at.x.is_finite() && at.y.is_finite() && rotation.is_finite()) {
+            return Vec::new();
+        }
+        let m = Mat3::translate(Vec2::new(at.x, at.y)).then_before(Mat3::rotate(rotation));
+        let mut kinds = self.lift_kinds(&p.clone().clamped());
+        for k in &mut kinds {
+            k.transform(&m);
+        }
+        kinds
     }
 
     /// The name of the lift block `reference` refers to, when it is a lift object.
@@ -278,6 +300,34 @@ mod tests {
         let (hm, hmm) = (m.place_lift(crane(), Vec3::ZERO, 0.0), mm.place_lift(crane(), Vec3::ZERO, 0.0));
         let (bm, bmm) = (entity_bounds(&m, m.entity(hm).unwrap(), 0), entity_bounds(&mm, mm.entity(hmm).unwrap(), 0));
         assert!(!bm.is_empty() && (bmm.width() / bm.width() - 1000.0).abs() < 1e-6, "{bm:?} vs {bmm:?}");
+    }
+
+    #[test]
+    fn preview_is_what_placing_draws() {
+        let mut d = Drawing::new_metric();
+        let (at, rot) = (Vec3::new(1200.0, -300.0, 0.0), 0.7);
+        let before = d.clone();
+        let ghost = d.lift_preview(&crane(), at, rot);
+        assert_eq!(d, before, "a preview changed the drawing");
+        let h = d.place_lift(crane(), at, rot);
+        // The block's entities, each taken through the reference's transform.
+        let m = insert_of(&d, h).unwrap().transform(Vec2::ZERO);
+        let placed: Vec<EntityKind> = geometry(&d, h)
+            .into_iter()
+            .map(|e| {
+                let mut k = e.kind;
+                k.transform(&m);
+                k
+            })
+            .collect();
+        assert!(!ghost.is_empty() && ghost.len() == placed.len());
+        let bounds = |k: &EntityKind| entity_bounds(&d, &Entity { handle: Handle(0), common: Common::default(), kind: k.clone() }, 0);
+        for (g, p) in ghost.iter().zip(&placed) {
+            let (a, b) = (bounds(g), bounds(p));
+            let close = |u: Vec2, v: Vec2| (u - v).len() < 1e-6;
+            assert!(close(a.min, b.min) && close(a.max, b.max), "{g:?} vs {p:?}");
+        }
+        assert!(d.lift_preview(&crane(), Vec3::new(f64::NAN, 0.0, 0.0), 0.0).is_empty());
     }
 
     #[test]

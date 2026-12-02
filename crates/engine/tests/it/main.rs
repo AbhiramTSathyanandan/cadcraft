@@ -101,6 +101,7 @@ mod leader_command;
 mod leader_text_scale;
 mod lift_commands; // craneye: lift.place, lift.set, lift.inspect and the DWG question
 mod lift_copy; // craneye: a copied lift object is independent
+mod lift_tools; // craneye: lift.place.<kind> tool commands and their prompts
 mod lisp_corpus;
 mod lisp_findfile;
 mod lisp_undo_in_routine;

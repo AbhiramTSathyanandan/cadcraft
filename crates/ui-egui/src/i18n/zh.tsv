@@ -1534,3 +1534,31 @@ menu	View	视图
 	Place Lift Object	放置吊装对象
 	Change Lift Object	修改吊装对象
 	Inspect Lift Object	查看吊装对象
+
+# craneye: Craneye CAD lift placement tools (crates/engine/src/cmd/lift/place.rs)
+	All-terrain crane	全地面起重机
+	Rough-terrain crane	越野轮胎起重机
+	Truck-mounted crane	汽车起重机
+	Crawler crane, lattice boom	履带起重机（桁架臂）
+	Crawler crane, telescopic boom	履带起重机（伸缩臂）
+	Wheeled lattice-boom crane	轮式桁架臂起重机
+	Tower crane	塔式起重机
+	Mobile tower crane	移动式塔式起重机
+	Mini crawler (spider) crane	微型履带（蜘蛛）起重机
+	Pick-and-carry crane	吊运行驶起重机
+	Box load	箱形载荷
+	Horizontal vessel	卧式容器
+	Vertical vessel	立式容器
+	Beam	梁
+	Module	模块
+	Two-leg sling	双腿吊索
+	Four-leg sling	四腿吊索
+	Shackle	卸扣
+	Spreader beam	撑杆式吊梁
+	Lifting beam	吊梁
+	Building	建筑物
+	Pipe rack	管廊
+	Tank	储罐
+	Fence	围栏
+	Road	道路
+	Ground line	地面线

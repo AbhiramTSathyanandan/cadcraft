@@ -96,6 +96,13 @@ Tasks 2.1–2.4 (lift objects).
 - `crates/engine/tests/it/main.rs`: `mod lift_commands;` (Task 2.4; the command tests of lift objects and the DWG round trip, new file).
 - `crates/engine/tests/panic_hunt.rs`: two lift-shaped entries in `adversarial()` (Task 2.4; the every-command hostile sweep reaches the lift commands' own fields; the sweep against a drawing that holds a lift object is `hostile_lift_params_never_panic` in the new test file).
 
+Phase 3 (posing and the tool sections).
+
+- `crates/engine/tests/it/main.rs`: `mod lift_tools;` (Task 3.1a; the tests of the `lift.place.<kind>` tool commands, new file).
+- `crates/engine/src/file_access/commands.rs`: the 26 `lift.place.<kind>` ids in `NO_FILES` (Task 3.1a; every registered command must be classified, and these touch no file).
+- `crates/engine/src/cmd/file/pgp.rs`: `MAX_COMMAND_ID_CHARS` 32 → 40 (Task 3.1a; `lift.place.load.vessel_horizontal` is 33 characters, and `every_command_id_fits_the_saved_alias_bound` keeps the bound above the longest id. It only widens the alias-profile size bound derived from it).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the 26 placement tools, at the end under a `# craneye:` line (Task 3.1a; `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog).
+
 ## Build facts
 
 - rustc 1.99.0 (b940084d7 2026-09-28) was used for the baseline checks.

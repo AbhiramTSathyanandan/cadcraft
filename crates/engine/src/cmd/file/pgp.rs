@@ -25,8 +25,8 @@ use super::{CommandSpec, Result, Session, bad, bool_or, find_command};
 pub const MAX_ALIASES: usize = 10_000;
 /// Longest alias name.
 const MAX_ALIAS_CHARS: usize = 64;
-/// Longest command id (the catalog's longest is `texttofront.dimensions`; a test keeps it true).
-const MAX_COMMAND_ID_CHARS: usize = 32;
+/// Longest command id (the catalog's longest is `lift.place.load.vessel_horizontal`; a test keeps it true).
+const MAX_COMMAND_ID_CHARS: usize = 40; // craneye: was 32; the lift placement tools have longer ids
 /// Longest line read.
 const MAX_LINE_CHARS: usize = 4096;
 /// Most warnings reported.

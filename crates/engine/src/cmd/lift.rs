@@ -8,12 +8,17 @@
 //! rest keep their values (`lift.set`) or the type's defaults (`lift.place`), and the result is
 //! clamped to what the type allows. A field that does not exist is an error naming it. What
 //! `lift.inspect` returns as `params` can be sent back to `lift.set` whole or in part.
+//!
+//! Each tool button has a command of its own (`lift.place.<kind>`, [`place`]): `lift.place` with
+//! its type filled in, and an interactive machine that asks for the view, point and rotation.
+
+mod place;
 
 use cadcraft_doc::lift::{
     CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, RiggingParams, SiteParams, SuperliftKind,
     SuperliftParams, View, anchors, metres_scale,
 };
-use cadcraft_doc::{EntityKind, Handle};
+use cadcraft_doc::{Drawing, EntityKind, Handle};
 use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Map, Value, json};
 
@@ -28,7 +33,7 @@ const INSPECT: &str = "lift.inspect";
 const OTHER_KINDS: [&str; 3] = ["load", "rigging", "site"];
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
+    let mut v = vec![
         CommandSpec::new(PLACE, "Place Lift Object", run_place).params(
             "{type: a crane type (all_terrain, rough_terrain, truck_mounted, crawler_lattice, crawler_telescopic, wheeled_lattice, tower, mobile_tower, \
              mini_spider, pick_and_carry) or load|rigging|site, view: elevation|plan, at: [x, y] (drawing units), rotation?: degrees (default 0), \
@@ -45,7 +50,9 @@ pub fn specs() -> Vec<CommandSpec> {
                  in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM: metres}}",
             )
             .noundo(),
-    ]
+    ];
+    v.extend(place::specs());
+    v
 }
 
 /// At most this many characters of a name from the request are repeated in an error.
@@ -213,12 +220,9 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     let t = p.get("type").and_then(Value::as_str).ok_or_else(|| bad(PLACE, format!("`type` is required: one of {}", type_list())))?;
     let view = view_value(PLACE, p.get("view"))?;
     let at = point_req(PLACE, p, "at")?;
-    if at.x.abs() > MAX_COORD || at.y.abs() > MAX_COORD {
-        return Err(bad(PLACE, "`at` is out of range (each coordinate from -1e12 to 1e12)"));
-    }
     let rotation = match p.get("rotation") {
         None | Some(Value::Null) => 0.0,
-        Some(v) => v.as_f64().filter(|r| r.is_finite()).ok_or_else(|| bad(PLACE, "`rotation` must be a number of degrees"))?.rem_euclid(360.0),
+        Some(v) => v.as_f64().filter(|r| r.is_finite()).ok_or_else(|| bad(PLACE, "`rotation` must be a number of degrees"))?,
     };
     let base = default_of(t, view)?;
     let params = match p.get("params") {
@@ -237,13 +241,62 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
             merged(PLACE, &base, patch)?
         }
     };
+    let h = place(s, params, at, rotation)?;
+    Ok(json!({ "handle": h.hex() }))
+}
+
+/// Place lift object `base` (clamped) at `at`, turned `rotation_deg` degrees: a new reference
+/// where any other new object goes (the current space, layer and properties). `at` must be within
+/// [`MAX_COORD`] of the origin and the rotation a number.
+pub(crate) fn place(s: &mut Session, base: LiftParams, at: Vec2, rotation_deg: f64) -> Result<Handle> {
+    if !(at.x.is_finite() && at.y.is_finite()) || at.x.abs() > MAX_COORD || at.y.abs() > MAX_COORD {
+        return Err(bad(PLACE, "`at` is out of range (each coordinate from -1e12 to 1e12)"));
+    }
+    if !rotation_deg.is_finite() {
+        return Err(bad(PLACE, "`rotation` must be a number of degrees"));
+    }
     // The document places the reference in model space on layer 0; it goes where any other new
     // object goes (the current space, layer and properties) as it is added.
     let d = s.doc_mut()?;
-    let placed = d.place_lift(params, Vec3::new(at.x, at.y, 0.0), rotation.to_radians());
+    let placed = d.place_lift(base, Vec3::new(at.x, at.y, 0.0), rotation_deg.rem_euclid(360.0).to_radians());
     let reference = d.remove_entity(placed).ok_or_else(|| EngineError::Other("the lift object could not be placed".into()))?;
-    let h = s.add_entity(reference.kind.clone())?;
-    Ok(json!({ "handle": h.hex() }))
+    s.add_entity(reference.kind.clone())
+}
+
+/// How a lift object's own coordinates (metres, from its block's base point) map to the drawing:
+/// the reference's position, rotation and scale, and the drawing units per metre.
+pub(crate) struct WorldFrame {
+    pub origin: Vec2,
+    /// Radians.
+    pub rotation: f64,
+    pub scale: Vec2,
+    /// Drawing units per metre ([`metres_scale`] of the drawing's `INSUNITS`).
+    pub k: f64,
+    /// The block's base point, in drawing units (zero as placed; a file may give another).
+    pub base: Vec2,
+}
+
+impl WorldFrame {
+    /// The frame of lift object `reference`; `None` when it is not a block reference.
+    pub(crate) fn of(d: &Drawing, reference: Handle) -> Option<WorldFrame> {
+        let EntityKind::Insert(i) = &d.entity(reference)?.kind else { return None };
+        let base = d.block(&i.block).map_or(Vec3::ZERO, |b| b.base);
+        Some(WorldFrame {
+            origin: Vec2::new(i.insert.x, i.insert.y),
+            rotation: i.rotation,
+            scale: Vec2::new(i.scale.x, i.scale.y),
+            k: metres_scale(d.header.i64("INSUNITS", 0)),
+            base: Vec2::new(base.x, base.y),
+        })
+    }
+
+    /// A point in the object's own metres, in drawing coordinates. Not finite when the reference
+    /// is moved or scaled beyond what a number holds.
+    pub(crate) fn to_world(&self, local_m: Vec2) -> Vec2 {
+        let (cos, sin) = (self.rotation.cos(), self.rotation.sin());
+        let (x, y) = ((local_m.x * self.k - self.base.x) * self.scale.x, (local_m.y * self.k - self.base.y) * self.scale.y);
+        Vec2::new(self.origin.x + x * cos - y * sin, self.origin.y + x * sin + y * cos)
+    }
 }
 
 fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
@@ -271,21 +324,13 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
     let h = lift_handle(INSPECT, s, p)?;
     let d = s.doc()?;
     let lp = d.lift_of(h).ok_or_else(|| EngineError::Other(format!("{} is not a lift object", h.hex())))?;
-    let Some(EntityKind::Insert(i)) = d.entity(h).map(|e| &e.kind) else {
-        return Err(EngineError::Other(format!("{} is not a lift object", h.hex())));
-    };
-    // Metres to drawing units, measured from the block's base point (zero as placed, but a file
-    // may give the block another), then the reference's scale, rotation and position.
-    let k = metres_scale(d.header.i64("INSUNITS", 0));
-    let base = d.block(&i.block).map_or(Vec3::ZERO, |b| b.base);
-    let (cos, sin) = (i.rotation.cos(), i.rotation.sin());
+    let frame = WorldFrame::of(d, h).ok_or_else(|| EngineError::Other(format!("{} is not a lift object", h.hex())))?;
     // A reference moved or scaled beyond what a number holds has no anchor points to report:
     // say so instead of answering with values that are not numbers.
     let world = |v: Vec2| -> Result<Value> {
-        let (x, y) = ((v.x * k - base.x) * i.scale.x, (v.y * k - base.y) * i.scale.y);
-        let (wx, wy) = (i.insert.x + x * cos - y * sin, i.insert.y + x * sin + y * cos);
-        if wx.is_finite() && wy.is_finite() {
-            Ok(json!([wx, wy]))
+        let w = frame.to_world(v);
+        if w.x.is_finite() && w.y.is_finite() {
+            Ok(json!([w.x, w.y]))
         } else {
             Err(EngineError::Other(format!("{} is too far from the origin or too large for its anchor points to be worked out", h.hex())))
         }
