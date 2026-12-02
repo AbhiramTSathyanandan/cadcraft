@@ -511,6 +511,11 @@ async function main() {
         assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
         return r.result;
       };
+      // The tool-set buttons run lift.place.<kind>; their JSON form must place the same objects.
+      for (const tool of ["lift.place.crawler_lattice", "lift.place.load.box", "lift.place.site.ground_line"]) {
+        const t = await x(tool, { at: [120, 0] });
+        assert(t && t.handle, `${tool} returned ${JSON.stringify(t)}`);
+      }
       const placed = await x("lift.place", { type: "all_terrain", view: "elevation", at: [60, 0] });
       const handle = placed && placed.handle;
       assert(handle, `lift.place returned ${JSON.stringify(placed)}`);
