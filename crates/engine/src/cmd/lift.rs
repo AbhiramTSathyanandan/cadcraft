@@ -22,7 +22,7 @@ mod radius;
 pub use grip::lift_grips;
 
 use cadcraft_doc::lift::{
-    CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, RiggingParams, SiteParams, SuperliftKind,
+    CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, LoadShape, RiggingParams, SiteParams, SuperliftKind,
     SuperliftParams, View, anchors, metres_scale,
 };
 use cadcraft_doc::{Drawing, EntityKind, Handle};
@@ -118,13 +118,15 @@ fn view_value(cmd: &str, v: Option<&Value>) -> Result<View> {
     }
 }
 
-/// The default object of `type` in `view`.
-fn default_of(t: &str, view: View) -> Result<LiftParams> {
+/// The default object of `type` in `view`. A load starts from the defaults of the shape `patch`
+/// names (a vertical vessel starts tall), when it names one; the patch is applied after.
+fn default_of(t: &str, view: View, patch: Option<&Value>) -> Result<LiftParams> {
     if let Some(ct) = crane_type(t) {
         return Ok(LiftParams::default_for(ct, view));
     }
+    let shape = patch.and_then(|p| p.get("shape")).and_then(|v| serde_json::from_value::<LoadShape>(v.clone()).ok());
     let kind = match t {
-        "load" => LiftKind::Load(LoadParams::default()),
+        "load" => LiftKind::Load(shape.map_or_else(LoadParams::default, LoadParams::for_shape)),
         "rigging" => LiftKind::Rigging(RiggingParams::default()),
         "site" => LiftKind::Site(SiteParams::default()),
         _ => return Err(bad(PLACE, format!("unknown type `{}` (use one of {})", shown(t), type_list()))),
@@ -235,7 +237,7 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => 0.0,
         Some(v) => v.as_f64().filter(|r| r.is_finite()).ok_or_else(|| bad(PLACE, "`rotation` must be a number of degrees"))?,
     };
-    let base = default_of(t, view)?;
+    let base = default_of(t, view, p.get("params"))?;
     let params = match p.get("params") {
         None | Some(Value::Null) => base,
         Some(patch) => {

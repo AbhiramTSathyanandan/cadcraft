@@ -641,6 +641,11 @@ pub(crate) const LOAD_FLANGE_T: f64 = 0.1;
 pub(crate) const LOAD_BEAM_PICK: f64 = 0.2;
 /// A module's frame has this many bays along its length.
 pub(crate) const LOAD_MODULE_BAYS: u32 = 4;
+/// The unbraced panel across a module's mid-height, between two girts, where its label goes:
+/// a share of its height.
+pub(crate) const LOAD_MODULE_PANEL: f64 = 0.4;
+/// A vertical vessel is placed this many diameters tall (its overall height).
+pub(crate) const LOAD_VERTICAL_H_PER_D: f64 = 3.0;
 
 // ── where each type's and each part's proportions come from ──
 
@@ -752,13 +757,22 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ),
     (
         "load.vessel_vertical",
-        Source::Provisional("Craneye: 2:1 elliptical heads (a quarter of the diameter deep) on a shell, a skirt 15 % of the height to the ground"),
+        Source::Provisional(
+            "Craneye: a 2:1 elliptical top head (a quarter of the diameter deep) on a shell, a skirt 15 % of the height to the ground \
+             (the bottom head is behind it and not drawn); placed three diameters tall",
+        ),
     ),
     (
         "load.beam",
         Source::Provisional("Craneye: an I-beam from the side, flanges a tenth of its height, lugs at a fifth and four fifths of its length"),
     ),
-    ("load.module", Source::Provisional("Craneye: a frame of four bays, a column at each end and quarter point, one brace per bay")),
+    (
+        "load.module",
+        Source::Provisional(
+            "Craneye: a frame of four bays, a column at each end and quarter point, braced above and below an open panel 40 % of \
+             its height at mid-height, where the label goes (in plan, the middle frame line is left out for it); lugs a tenth of the length in from each end",
+        ),
+    ),
     (
         "hook.block_scale",
         Source::Provisional(

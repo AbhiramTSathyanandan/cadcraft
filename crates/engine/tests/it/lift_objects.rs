@@ -38,8 +38,64 @@ fn insert_x(d: &Drawing, h: Handle) -> i64 {
     }
 }
 
+/// The texts as they read on the sheet: each TEXT value with its control codes decoded the way
+/// the drawing's text is drawn.
 fn texts(k: &[EntityKind]) -> Vec<String> {
-    k.iter().filter_map(|e| if let EntityKind::Text(t) = e { Some(t.value.clone()) } else { None }).collect()
+    k.iter()
+        .filter_map(|e| {
+            if let EntityKind::Text(t) = e { Some(cadcraft_fonts::decode_controls(&t.value).into_iter().map(|(c, ..)| c).collect()) } else { None }
+        })
+        .collect()
+}
+
+/// Labels that hold what TEXT reads as control codes; each must read back exactly as typed.
+const CODED_LABELS: [&str; 8] = ["%%c 12 t", "100%", "%%%", "%%123", "\\U+0041", "%%u x %%u", "approx 40 t %%d", "%%p5 % \\P"];
+
+#[test]
+fn typed_labels_read_back_exactly_as_typed() {
+    let mut s = Session::new();
+    let mut placed = Vec::new();
+    for (i, label) in CODED_LABELS.iter().enumerate() {
+        let h = place(&mut s, json!({"type": "load", "view": "elevation", "at": [10_000 * i as i64, 0], "params": {"label": label}}));
+        assert_eq!(texts(&kinds(s.doc().unwrap(), h)), vec![label.to_string()], "{label:?} does not read as typed");
+        // No underline or overline switched on by what was typed.
+        let d = s.doc().unwrap();
+        for k in kinds(d, h) {
+            if let EntityKind::Text(t) = k {
+                assert!(cadcraft_fonts::decode_controls(&t.value).iter().all(|(_, u, o)| !u && !o), "{label:?}");
+            }
+        }
+        placed.push(insert_x(s.doc().unwrap(), h));
+    }
+    dxf_round_trip(&mut s);
+    let d = s.doc().unwrap();
+    for (x, label) in placed.iter().zip(CODED_LABELS) {
+        let h = d.model.iter().find(|e| d.lift_of(e.handle).is_some() && insert_x(d, e.handle) == *x).map(|e| e.handle).unwrap();
+        let LiftKind::Load(l) = &d.lift_of(h).unwrap().kind else { panic!("not a load") };
+        assert_eq!(l.label, label, "the stored label changed");
+        assert_eq!(texts(&kinds(d, h)), vec![label.to_string()], "{label:?} does not read as typed after a DXF round trip");
+    }
+}
+
+#[test]
+fn a_vertical_vessel_starts_tall() {
+    let mut s = Session::new();
+    let size = |s: &Session, h: Handle| match &s.doc().unwrap().lift_of(h).unwrap().kind {
+        LiftKind::Load(l) => (l.width_m, l.height_m),
+        k => panic!("{k:?}"),
+    };
+    let tool = handle_of(&s.execute("lift.place.load.vessel_vertical", &json!({"at": [0, 0]})).unwrap());
+    let place_cmd = place(&mut s, json!({"type": "load", "view": "elevation", "at": [10_000, 0], "params": {"shape": "vesselVertical"}}));
+    for h in [tool, place_cmd] {
+        let (w, ht) = size(&s, h);
+        assert!(ht >= 2.5 * w, "a vertical vessel starts {w} wide and {ht} tall");
+    }
+    // What the caller gives wins, and other shapes keep the common defaults.
+    let low = place(&mut s, json!({"type": "load", "view": "elevation", "at": [20_000, 0], "params": {"shape": "vesselVertical", "heightM": 2}}));
+    assert_eq!(size(&s, low).1, 2.0);
+    let boxed = place(&mut s, json!({"type": "load", "view": "elevation", "at": [30_000, 0], "params": {"shape": "box"}}));
+    let d = cadcraft_engine::doc::lift::LoadParams::default();
+    assert_eq!(size(&s, boxed), (d.width_m, d.height_m));
 }
 
 /// What the current recipe draws for `p` in a drawing of `insunits`: a fresh placement's block.
@@ -252,7 +308,7 @@ fn outline_objects_saved_before_phase_5_open_as_saved_then_redraw() {
 #[test]
 fn label_survives_dxf_round_trip() {
     let mut s = Session::new();
-    let label = "١٢٫٥ ط & <approx. 40 t> 1e400";
+    let label = "١٢٫٥ ط & <approx. 40 t> 1e400 %%c 100%";
     let h = place(&mut s, json!({"type": "load", "view": "elevation", "at": [5000, 0], "params": {"label": label}}));
     let before = kinds(s.doc().unwrap(), h);
     assert_eq!(texts(&before), vec![label.to_string()]);

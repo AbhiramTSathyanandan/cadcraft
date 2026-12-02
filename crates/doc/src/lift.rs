@@ -73,6 +73,23 @@ pub fn fingerprint_matches<'a>(stored: &str, entities: impl Iterator<Item = &'a 
     kinds_hash(entities) == (n, hash)
 }
 
+/// `text` as a TEXT value that reads back exactly as `text`. TEXT values carry control codes
+/// (`%%c`, `%%d`, `%%p`, `%%u`, `%%o`, `%%nnn`, `\U+XXXX`); typed text such as a load's label is
+/// not meant to hold any, so every `%` is written as `%%%` (one percent sign) and every `\` as
+/// `%%092` (one backslash, which also keeps `\U+` from being read as a code). Other programs
+/// decode the same codes.
+pub fn text_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '%' => out.push_str("%%%"),
+            '\\' => out.push_str("%%092"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// `v` when finite, else 0.
 fn finite(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
@@ -107,7 +124,7 @@ impl Drawing {
                     insert: at(c),
                     align_pt: Some(at(c)),
                     height: height * k,
-                    value: text,
+                    value: text_literal(&text),
                     rotation: 0.0,
                     width_factor: 1.0,
                     oblique: 0.0,
@@ -475,7 +492,7 @@ mod tests {
             let texts: Vec<&crate::Text> = g.iter().filter_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t) } else { None }).collect();
             assert_eq!(texts.len(), 1, "{units}: one text");
             let t = texts[0];
-            assert_eq!(t.value, "12.5 t");
+            assert_eq!(t.value, "12.5 t", "a label without control codes is written as it is");
             assert_eq!((t.halign, t.valign), (crate::HAlign::Center, crate::VAlign::Middle), "centred");
             // Where and how tall the recipe drew it, in drawing units.
             let Some(Prim::Text { at, height, .. }) = build(&p).into_iter().find(|q| matches!(q, Prim::Text { .. })) else { panic!("no text") };
@@ -485,6 +502,25 @@ mod tests {
             let b = others.fold(cadcraft_geom::Bounds2::EMPTY, |b, e| b.union(&entity_bounds(&d, e, 0)));
             let c = t.justify_point();
             assert!(c.x > b.min.x && c.x < b.max.x && c.y > b.min.y && c.y < b.max.y, "{units}: {c:?} not in {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_label_holding_control_codes_is_written_escaped() {
+        let mut d = Drawing::new_metric();
+        for label in ["%%c 12 t", "100%", "\\U+0041"] {
+            let p = LiftParams {
+                version: LIFT_VERSION,
+                view: View::Plan,
+                kind: LiftKind::Load(LoadParams { label: label.into(), ..LoadParams::default() }),
+            };
+            let h = d.place_lift(p, Vec3::ZERO, 0.0);
+            let values: Vec<String> =
+                geometry(&d, h).into_iter().filter_map(|e| if let EntityKind::Text(t) = e.kind { Some(t.value) } else { None }).collect();
+            assert_eq!(values, vec![text_literal(label)], "{label:?}");
+            assert_ne!(values, vec![label.to_string()], "{label:?} was written raw, so it would not read as typed");
+            // The parameters keep the label as typed.
+            assert!(matches!(&d.lift_of(h).map(|p| &p.kind), Some(LiftKind::Load(l)) if l.label == label));
         }
     }
 

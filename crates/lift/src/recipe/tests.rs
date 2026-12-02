@@ -1958,6 +1958,19 @@ fn label_fits_the_load_face() {
                 let boxes: Vec<(Vec2, Vec2)> = prims.iter().filter_map(Prim::text_box).collect();
                 assert_eq!(boxes.len(), 1, "{shape:?} {v:?} {n}");
                 let (tl, th) = boxes[0];
+                // Inside the face meant for it…
+                let LiftKind::Load(l) = &load(shape, v, &label).clamped().kind else { panic!("not a load") };
+                let (c, fw, fh) = super::loads::label_face(l, v);
+                assert!(
+                    tl.x >= c.x - fw / 2.0 - 1e-9 && th.x <= c.x + fw / 2.0 + 1e-9 && tl.y >= c.y - fh / 2.0 - 1e-9 && th.y <= c.y + fh / 2.0 + 1e-9,
+                    "{shape:?} {v:?} {n}: {tl:?}..{th:?} outside its face"
+                );
+                // …and that face inside the drawing.
+                let (fl, fhi) = (c - Vec2::new(fw / 2.0, fh / 2.0), c + Vec2::new(fw / 2.0, fh / 2.0));
+                assert!(
+                    fl.x >= lo.x - 1e-9 && fl.y >= lo.y - 1e-9 && fhi.x <= hi.x + 1e-9 && fhi.y <= hi.y + 1e-9,
+                    "{shape:?} {v:?}: the face is outside the load"
+                );
                 assert!(
                     tl.x >= lo.x - 1e-9 && tl.y >= lo.y - 1e-9 && th.x <= hi.x + 1e-9 && th.y <= hi.y + 1e-9,
                     "{shape:?} {v:?} {n}: {tl:?}..{th:?} outside {lo:?}..{hi:?}"
@@ -2117,10 +2130,23 @@ fn must_show_vessel_vertical() {
         let shell = pieces(&e, Piece::Shell);
         let shell_top = shell.iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
         let shell_low = shell.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+        // The bottom head is behind the skirt: only the top head shows, above the shell.
         let heads = pieces(&e, Piece::Head);
-        assert_eq!(heads.len(), 2, "{size:?}: a top and a bottom head");
-        assert!(heads.iter().any(|q| q.min_y() >= shell_top - MM), "{size:?}: no head above the shell");
-        assert!(heads.iter().any(|q| q.points().iter().all(|v| v.y <= shell_low + MM)), "{size:?}: no head below the shell");
+        assert_eq!(heads.len(), 1, "{size:?}: the top head only");
+        assert!(heads.iter().all(|q| q.min_y() >= shell_top - MM), "{size:?}: the head is not above the shell");
+        // Shell and skirt read as one body: nothing runs across it between the ground and the
+        // top tangent line.
+        for q in e.iter().filter(|q| matches!(q.piece(), Piece::Shell | Piece::Skirt)) {
+            let mut pts = q.points();
+            if let (Prim::Polyline { closed: true, .. }, Some(f)) = (q, pts.first().copied()) {
+                pts.push(f);
+            }
+            for seg in pts.windows(2) {
+                let across = (seg[0].y - seg[1].y).abs() < 1e-12 && (seg[0].x - seg[1].x).abs() > MM;
+                assert!(!across || seg[0].y < MM || seg[0].y > shell_top - MM, "{size:?}: a line across the body at {}", seg[0].y);
+            }
+        }
+        assert!(shell_low > MM, "{size:?}: the shell starts on the ground");
         // The overall height is the height asked for.
         let top = e.iter().filter(|q| q.piece() != Piece::Lug).flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
         assert!((top - size.2).abs() < MM, "{size:?}: overall height {top}");
@@ -2161,6 +2187,7 @@ fn must_show_module() {
             .filter_map(|q| if let Prim::Line { a, b, .. } = q { ((a.x - b.x).abs() < 1e-12).then_some(a.x) } else { None })
             .collect();
         columns.sort_by(f64::total_cmp);
+        columns.dedup_by(|a, b| (*a - *b).abs() < MM);
         assert!(columns.len() >= 3, "{size:?}: {} columns", columns.len());
         assert!((columns[0] + size.0 / 2.0).abs() < MM && (columns[columns.len() - 1] - size.0 / 2.0).abs() < MM, "{size:?}: no column at an end");
         let braces = pieces(&e, Piece::Brace);
@@ -2300,6 +2327,15 @@ fn label_changes_only_the_text() {
         for v in [View::Elevation, View::Plan] {
             let base = build(&load(shape, v, ""));
             let base_points = object_points(&load(shape, v, ""));
+            let text_of = |label: &str| build(&load(shape, v, label)).into_iter().find(|q| matches!(q, Prim::Text { .. }));
+            let place = |q: Option<Prim>| if let Some(Prim::Text { at, height, .. }) = q { Some((at, height)) } else { None };
+            // Labels of one length are drawn in one place at one height, whatever they say.
+            let three = place(text_of("abc"));
+            assert!(three.is_some());
+            for same in ["1 t", "9 t", "NaN", "1e4", "%%c", "١٢٣"] {
+                assert_eq!(place(text_of(same)), three, "{shape:?} {v:?} {same:?}: placed by what it says");
+            }
+            assert_eq!(place(text_of("999 t")), place(text_of("abcde")), "{shape:?} {v:?}: placed by what it says");
             for label in ["1 t", "999 t", "NaN", "1e400", arabic.as_str()] {
                 let with = build(&load(shape, v, label));
                 let shapes: Vec<Prim> = with.iter().filter(|q| !matches!(q, Prim::Text { .. })).cloned().collect();
@@ -2329,5 +2365,55 @@ fn resizing_moves_the_pick_points_with_the_load() {
                 assert!(spread(&wide) > spread(&short), "{shape:?} {v:?}: a wider vessel keeps its picks");
             }
         }
+    }
+}
+
+/// Whether the segment a-b enters the open box lo..hi.
+fn crosses(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
+    (0..=400).any(|i| {
+        let q = a + (b - a) * (f64::from(i) / 400.0);
+        q.x > lo.x + 1e-9 && q.x < hi.x - 1e-9 && q.y > lo.y + 1e-9 && q.y < hi.y - 1e-9
+    })
+}
+
+#[test]
+fn module_label_is_clear_of_members() {
+    for size in LOAD_SIZES {
+        for v in [View::Elevation, View::Plan] {
+            let prims = build(&sized(LoadShape::Module, v, size, "123456789012"));
+            let Some((lo, hi)) = prims.iter().find_map(Prim::text_box) else { panic!("{size:?}: no label") };
+            for q in prims.iter().filter(|q| matches!(q.piece(), Piece::FrameMember | Piece::Brace)) {
+                let mut pts = q.points();
+                if let (Prim::Polyline { closed: true, .. }, Some(f)) = (q, pts.first().copied()) {
+                    pts.push(f);
+                }
+                for seg in pts.windows(2) {
+                    assert!(!crosses(seg[0], seg[1], lo, hi), "{size:?} {v:?}: {q:?} runs through the label");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lugs_stand_inside_the_footprint_in_plan() {
+    for shape in [LoadShape::Box, LoadShape::Module] {
+        for size in LOAD_SIZES {
+            let prims = build(&sized(shape, View::Plan, size, ""));
+            let (lo, hi) = svg_bounds(&prims);
+            for l in pieces(&prims, Piece::Lug) {
+                assert!(outline(&l).iter().all(|q| q.x > lo.x && q.x < hi.x && q.y > lo.y && q.y < hi.y), "{shape:?} {size:?}: a lug hangs outside");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_vertical_vessel_starts_tall() {
+    let tall = LoadParams::for_shape(LoadShape::VesselVertical);
+    assert!(tall.height_m >= 2.5 * tall.width_m, "{tall:?}: a vertical vessel starts squat");
+    assert_eq!(tall.clone().clamped(), tall, "the tall default is out of range");
+    for shape in LoadShape::ALL.into_iter().filter(|s| *s != LoadShape::VesselVertical) {
+        assert_eq!(LoadParams::for_shape(shape), LoadParams { shape, ..LoadParams::default() }, "{shape:?}");
     }
 }

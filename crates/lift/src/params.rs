@@ -500,6 +500,16 @@ impl Default for LoadParams {
 }
 
 impl LoadParams {
+    /// The load a placement of `shape` starts from: the common defaults, except that a vertical
+    /// vessel stands [`LOAD_VERTICAL_H_PER_D`](crate::recipe::defaults) diameters tall.
+    pub fn for_shape(shape: LoadShape) -> LoadParams {
+        let d = LoadParams::default();
+        match shape {
+            LoadShape::VesselVertical => LoadParams { shape, height_m: d.width_m * crate::recipe::defaults::LOAD_VERTICAL_H_PER_D, ..d }.clamped(),
+            _ => LoadParams { shape, ..d },
+        }
+    }
+
     pub fn clamped(mut self) -> LoadParams {
         let l = object_limits();
         self.width_m = l.load_width.fix(self.width_m);
