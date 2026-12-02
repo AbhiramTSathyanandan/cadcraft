@@ -13,6 +13,7 @@ const MARGIN: f64 = 1.0;
 pub fn extent(p: &Prim) -> (Vec2, Vec2) {
     match p {
         Prim::Circle { c, r, .. } | Prim::Arc { c, r, .. } => (*c - Vec2::new(*r, *r), *c + Vec2::new(*r, *r)),
+        Prim::Text { at, .. } => p.text_box().unwrap_or((*at, *at)),
         _ => {
             let pts = p.points();
             let lo = pts.iter().fold(Vec2::new(f64::MAX, f64::MAX), |a, q| Vec2::new(a.x.min(q.x), a.y.min(q.y)));
@@ -97,6 +98,15 @@ fn element(p: &Prim, px: &impl Fn(Vec2) -> String, x0: f64, y1: f64) -> String {
             let large = u8::from(end - start > std::f64::consts::PI);
             // counter-clockwise in metres is clockwise on screen once y is flipped: sweep 0
             format!(r#"<path data-piece="{piece}" d="M {} A {} {} 0 {large} 0 {}"/>"#, px(a), n(r * PX), n(r * PX), px(b))
+        }
+        Prim::Text { at, height, text, .. } => {
+            let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            format!(
+                r#"<text data-piece="{piece}" x="{}" y="{}" font-size="{}" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">{text}</text>"#,
+                n((at.x - x0) * PX),
+                n((y1 - at.y) * PX),
+                n(height * PX)
+            )
         }
     }
 }

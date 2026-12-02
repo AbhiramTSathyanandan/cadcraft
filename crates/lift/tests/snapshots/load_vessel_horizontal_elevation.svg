@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120.00" height="80.00" viewBox="0 0 120.00 80.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="60.00" x2="120.00" y2="60.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="60.00" y1="0.00" x2="60.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="load">
+<line data-piece="Outline" x1="40.00" y1="20.00" x2="80.00" y2="20.00"/>
+<line data-piece="Outline" x1="40.00" y1="60.00" x2="80.00" y2="60.00"/>
+<path data-piece="Outline" d="M 80.00,60.00 A 20.00 20.00 0 0 0 80.00,20.00"/>
+<path data-piece="Outline" d="M 40.00,20.00 A 20.00 20.00 0 0 0 40.00,60.00"/>
+<text data-piece="Label" x="60.00" y="40.00" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+</g>
+</svg>

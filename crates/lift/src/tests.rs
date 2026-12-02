@@ -145,6 +145,18 @@ fn load_label_is_capped_and_never_interpreted() {
 }
 
 #[test]
+fn label_clamp_is_idempotent_and_keeps_the_text() {
+    let edge = format!("{} \n", "a".repeat(199));
+    for label in [edge.as_str(), "\t12.5 t\n", "Approx. 40 T", "١٢٫٥ ط", "  ", "1e400"] {
+        let once = LoadParams { label: label.into(), ..LoadParams::default() }.clamped();
+        assert_eq!(once.clone().clamped(), once, "{label:?}");
+        assert!(!once.label.chars().any(char::is_control), "{label:?}");
+        // Only control characters and the ends change: the rest is the label as typed.
+        assert!(label.replace(|c: char| c.is_control(), " ").contains(&once.label), "{label:?} → {:?}", once.label);
+    }
+}
+
+#[test]
 fn other_kinds_are_clamped_and_idempotent() {
     let r = LiftParams {
         version: 1,

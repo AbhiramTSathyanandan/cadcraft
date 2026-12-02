@@ -87,6 +87,10 @@ pub enum LoadShape {
     Module,
 }
 
+impl LoadShape {
+    pub const ALL: [LoadShape; 5] = [LoadShape::Box, LoadShape::VesselHorizontal, LoadShape::VesselVertical, LoadShape::Beam, LoadShape::Module];
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RiggingKind {
@@ -96,6 +100,11 @@ pub enum RiggingKind {
     Shackle,
     SpreaderBeam,
     LiftingBeam,
+}
+
+impl RiggingKind {
+    pub const ALL: [RiggingKind; 5] =
+        [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::Shackle, RiggingKind::SpreaderBeam, RiggingKind::LiftingBeam];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -108,6 +117,10 @@ pub enum SiteKind {
     Fence,
     Road,
     GroundLine,
+}
+
+impl SiteKind {
+    pub const ALL: [SiteKind; 6] = [SiteKind::Building, SiteKind::PipeRack, SiteKind::Tank, SiteKind::Fence, SiteKind::Road, SiteKind::GroundLine];
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -494,6 +507,12 @@ impl LoadParams {
         self.length_m = l.load_length.fix(self.length_m);
         if let Some((end, _)) = self.label.char_indices().nth(MAX_LABEL_CHARS) {
             self.label.truncate(end);
+        }
+        // A label is one line of text: control characters (line breaks, tabs) become spaces and
+        // the ends are trimmed. Nothing else about the text changes.
+        if self.label.chars().any(char::is_control) || self.label.trim() != self.label {
+            let spaced: String = self.label.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+            self.label = spaced.trim().to_string();
         }
         self
     }

@@ -1890,3 +1890,178 @@ fn jib_rig_is_in_proportion_to_the_machine() {
         assert_eq!(defaults::min_hang_y(t), defaults::MIN_HANG_Y, "{t:?} keeps the ERP sheet's size");
     }
 }
+
+// ---------- Task 5.0: a load's label, object points ----------
+
+fn load(shape: LoadShape, v: View, label: &str) -> LiftParams {
+    LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Load(LoadParams { shape, label: label.into(), ..LoadParams::default() }) }
+}
+
+fn texts(prims: &[Prim]) -> Vec<String> {
+    prims.iter().filter_map(|p| if let Prim::Text { text, .. } = p { Some(text.clone()) } else { None }).collect()
+}
+
+/// Every object kind in both views, at its defaults (loads unlabelled).
+fn every_object() -> Vec<LiftParams> {
+    let mut out = Vec::new();
+    for v in [View::Elevation, View::Plan] {
+        let obj = |kind: LiftKind| LiftParams { version: LIFT_VERSION, view: v, kind };
+        out.extend(LoadShape::ALL.map(|shape| obj(LiftKind::Load(LoadParams { shape, ..LoadParams::default() }))));
+        out.extend(RiggingKind::ALL.map(|kind| obj(LiftKind::Rigging(RiggingParams { kind, ..RiggingParams::default() }))));
+        out.extend(SiteKind::ALL.map(|kind| obj(LiftKind::Site(SiteParams { kind, ..SiteParams::default() }))));
+    }
+    out
+}
+
+#[test]
+fn empty_label_draws_no_text() {
+    for shape in LoadShape::ALL {
+        for v in [View::Elevation, View::Plan] {
+            for label in ["", "   ", "\n\t"] {
+                assert!(texts(&build(&load(shape, v, label))).is_empty(), "{shape:?} {v:?} {label:?}");
+            }
+        }
+    }
+    // Nothing but a load carries text.
+    for p in every_object().into_iter().filter(|p| !matches!(p.kind, LiftKind::Load(_))) {
+        assert!(texts(&build(&p)).is_empty(), "{p:?}");
+    }
+}
+
+#[test]
+fn label_text_is_the_label() {
+    let prims = build(&load(LoadShape::Box, View::Elevation, "12.5 t"));
+    assert_eq!(texts(&prims), vec!["12.5 t".to_string()]);
+    assert_eq!(count(&prims, Piece::Label), 1);
+}
+
+#[test]
+fn label_control_characters_become_spaces() {
+    assert_eq!(texts(&build(&load(LoadShape::Box, View::Plan, "a\nb\tc"))), vec!["a b c".to_string()]);
+    assert_eq!(texts(&build(&load(LoadShape::Box, View::Plan, "\r\n  x y \u{7}"))), vec!["x y".to_string()]);
+}
+
+#[test]
+fn label_fits_the_load_face() {
+    for shape in LoadShape::ALL {
+        for v in [View::Elevation, View::Plan] {
+            for n in [1, 12, 24] {
+                let label: String = "W".repeat(n);
+                let prims = build(&load(shape, v, &label));
+                let (lo, hi) = prims
+                    .iter()
+                    .filter(|p| !matches!(p, Prim::Text { .. }))
+                    .map(extent)
+                    .fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(a, b), (l, h)| {
+                        (Vec2::new(a.x.min(l.x), a.y.min(l.y)), Vec2::new(b.x.max(h.x), b.y.max(h.y)))
+                    });
+                let boxes: Vec<(Vec2, Vec2)> = prims.iter().filter_map(Prim::text_box).collect();
+                assert_eq!(boxes.len(), 1, "{shape:?} {v:?} {n}");
+                let (tl, th) = boxes[0];
+                assert!(
+                    tl.x >= lo.x - 1e-9 && tl.y >= lo.y - 1e-9 && th.x <= hi.x + 1e-9 && th.y <= hi.y + 1e-9,
+                    "{shape:?} {v:?} {n}: {tl:?}..{th:?} outside {lo:?}..{hi:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_longer_label_is_never_taller() {
+    let height = |label: &str| {
+        build(&load(LoadShape::Box, View::Elevation, label)).iter().find_map(|p| if let Prim::Text { height, .. } = p { Some(*height) } else { None })
+    };
+    let mut last = f64::MAX;
+    for n in [1, 6, 12, 24, 25, 60, 200] {
+        let h = height(&"x".repeat(n)).unwrap_or(0.0);
+        assert!(h > 0.0 && h <= last + 1e-12, "{n} characters: {h} after {last}");
+        last = h;
+    }
+}
+
+#[test]
+fn object_points_exist_for_loads_and_rigging_only() {
+    for p in every_object() {
+        let pts = object_points(&p);
+        match p.kind {
+            LiftKind::Load(_) | LiftKind::Rigging(_) => {
+                let o = pts.unwrap_or_else(|| panic!("{p:?}: no points"));
+                assert!(o.top.is_finite() && o.bottom.is_finite() && o.picks.iter().all(|q| q.is_finite()), "{p:?}");
+                // What hangs from it hangs no higher than where it is held.
+                assert!(o.bottom.y <= o.top.y + 1e-9, "{p:?}");
+            }
+            _ => assert!(pts.is_none(), "{p:?}"),
+        }
+    }
+    for t in CraneType::ALL {
+        assert!(object_points(&LiftParams::default_for(t, View::Elevation)).is_none(), "{t:?}");
+    }
+    // A load hangs from its top centre in elevation, its centre in plan.
+    let e = object_points(&load(LoadShape::Box, View::Elevation, "")).unwrap_or_else(|| panic!("no points"));
+    let top = build(&load(LoadShape::Box, View::Elevation, "")).iter().flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
+    assert!((e.top.y - top).abs() < 1e-9 && e.top.x.abs() < 1e-9);
+}
+
+#[test]
+fn every_object_draws_something_finite_for_hostile_params() {
+    let hostile = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e9, -1e9, 0.0];
+    let labels = [
+        "x".repeat(10_000),
+        (0u8..32).map(char::from).collect::<String>(),
+        "١٢٫٥ طن".to_string(),
+        "🏗️ 12 t 🚧".to_string(),
+        "1e400".to_string(),
+        "NaN".to_string(),
+    ];
+    let check = |p: &LiftParams, why: &str| {
+        let prims = build(p);
+        assert!(!prims.is_empty(), "{why}: nothing drawn");
+        for q in &prims {
+            let mut pts = outline(q);
+            if let Some((lo, hi)) = q.text_box() {
+                pts.extend([lo, hi]);
+            }
+            assert!(pts.iter().all(|v| v.x.is_finite() && v.y.is_finite()), "{why}: non-finite {q:?}");
+            if p.view == View::Elevation && !matches!(p.kind, LiftKind::Rigging(_)) {
+                assert!(pts.iter().all(|v| v.y >= -1e-9), "{why}: {q:?} below the ground");
+            }
+        }
+        if let Some(o) = object_points(p) {
+            assert!(o.top.is_finite() && o.bottom.is_finite() && o.picks.iter().all(|v| v.is_finite()), "{why}: points");
+        }
+    };
+    for v in [View::Elevation, View::Plan] {
+        for x in hostile {
+            for shape in LoadShape::ALL {
+                for field in 0..3 {
+                    let mut l = LoadParams { shape, ..LoadParams::default() };
+                    match field {
+                        0 => l.width_m = x,
+                        1 => l.height_m = x,
+                        _ => l.length_m = x,
+                    }
+                    for label in &labels {
+                        l.label = label.clone();
+                        check(
+                            &LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Load(l.clone()) },
+                            &format!("{shape:?} {v:?} field {field} = {x}"),
+                        );
+                    }
+                }
+            }
+            for kind in RiggingKind::ALL {
+                for r in
+                    [RiggingParams { kind, length_m: x, ..RiggingParams::default() }, RiggingParams { kind, spread_m: x, ..RiggingParams::default() }]
+                {
+                    check(&LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) }, &format!("{kind:?} {v:?} {x}"));
+                }
+            }
+            for kind in SiteKind::ALL {
+                for o in [SiteParams { kind, width_m: x, ..SiteParams::default() }, SiteParams { kind, height_m: x, ..SiteParams::default() }] {
+                    check(&LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(o) }, &format!("{kind:?} {v:?} {x}"));
+                }
+            }
+        }
+    }
+}

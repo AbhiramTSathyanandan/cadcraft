@@ -31,7 +31,7 @@ mod truck_mounted;
 
 use cadcraft_geom::Vec2;
 
-use crate::params::{CraneParams, CraneType, LiftKind, LiftParams, View};
+use crate::params::{CraneParams, CraneType, LiftKind, LiftParams, RiggingKind, View};
 use crate::prim::{Part, Piece, Prim, Sink};
 
 /// The points a lift object can be dimensioned or attached by, in the object's own view.
@@ -103,6 +103,50 @@ pub fn anchors(p: &LiftParams) -> Anchors {
         radius_m: pose.hook.x.abs(),
         tail_swing_m: pose.frame.tail,
         rear_reach_m: superlift::rear_edge(c).map_or(pose.frame.tail, |r| r.max(pose.frame.tail)),
+    }
+}
+
+/// Where a load or rigging is held and what it holds, in its own metres and view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectPoints {
+    /// Hangs from here: a load's top centre (elevation) or centre (plan); rigging's top (the hook).
+    pub top: Vec2,
+    /// What hangs from it hangs here: rigging's pick-point centre; a load's bottom centre
+    /// (elevation) or centre (plan).
+    pub bottom: Vec2,
+    /// Pick points: a load's lugs, rigging's sling ends. Two in elevation, two or four in plan.
+    /// May be empty.
+    pub picks: Vec<Vec2>,
+}
+
+/// The points a load or rigging hangs and is hung by; `None` for cranes and site objects.
+pub fn object_points(p: &LiftParams) -> Option<ObjectPoints> {
+    let p = p.clone().clamped();
+    match (&p.kind, p.view) {
+        (LiftKind::Load(l), View::Elevation) => Some(ObjectPoints { top: Vec2::new(0.0, l.height_m), bottom: Vec2::ZERO, picks: Vec::new() }),
+        (LiftKind::Load(_), View::Plan) => Some(ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: Vec::new() }),
+        (LiftKind::Rigging(r), v) => {
+            let half = r.spread_m / 2.0;
+            let drop = objects::sling_drop(r);
+            let ends = |y: f64| vec![Vec2::new(-half, y), Vec2::new(half, y)];
+            Some(match (r.kind, v) {
+                (RiggingKind::Sling2Leg | RiggingKind::Sling4Leg, View::Elevation) => {
+                    ObjectPoints { top: Vec2::ZERO, bottom: Vec2::new(0.0, -drop), picks: ends(-drop) }
+                }
+                (RiggingKind::Sling2Leg, View::Plan) => ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: ends(0.0) },
+                (RiggingKind::Sling4Leg, View::Plan) => ObjectPoints {
+                    top: Vec2::ZERO,
+                    bottom: Vec2::ZERO,
+                    picks: [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].iter().map(|(x, y)| Vec2::new(x * half, y * half)).collect(),
+                },
+                (RiggingKind::Shackle, View::Elevation) => {
+                    ObjectPoints { top: Vec2::ZERO, bottom: Vec2::new(0.0, -objects::shackle_r(r)), picks: Vec::new() }
+                }
+                (RiggingKind::Shackle, View::Plan) => ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: Vec::new() },
+                (RiggingKind::SpreaderBeam | RiggingKind::LiftingBeam, _) => ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: ends(0.0) },
+            })
+        }
+        _ => None,
     }
 }
 

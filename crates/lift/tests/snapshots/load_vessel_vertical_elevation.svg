@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80.00" height="80.00" viewBox="0 0 80.00 80.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="60.00" x2="80.00" y2="60.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="40.00" y1="0.00" x2="40.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="load">
+<polygon data-piece="Outline" points="20.00,60.00 60.00,60.00 60.00,20.00 20.00,20.00"/>
+<text data-piece="Label" x="40.00" y="40.00" font-size="8.89" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+</g>
+</svg>

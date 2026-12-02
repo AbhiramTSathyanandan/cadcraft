@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240.00" height="240.00" viewBox="0 0 240.00 240.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="120.00" x2="240.00" y2="120.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="120.00" y1="0.00" x2="120.00" y2="240.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="site">
+<circle data-piece="Outline" cx="120.00" cy="120.00" r="100.00"/>
+</g>
+</svg>

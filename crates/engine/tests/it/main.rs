@@ -103,6 +103,7 @@ mod lift_attach; // craneye: loads and rigging hang from a crane's hook
 mod lift_commands; // craneye: lift.place, lift.set, lift.inspect and the DWG question
 mod lift_copy; // craneye: a copied lift object is independent
 mod lift_grips; // craneye: the lift grip edit, lift.grip and lift.grips
+mod lift_objects; // craneye: loads, rigging and site objects: saved outlines, the label, hostile params
 mod lift_tools; // craneye: lift.place.<kind> tool commands and their prompts
 mod lisp_corpus;
 mod lisp_findfile;

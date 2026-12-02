@@ -604,6 +604,18 @@ pub(crate) fn hook_scale(t: crate::params::CraneType) -> f64 {
     }
 }
 
+// ── a load's label ──
+
+/// Tallest a load's label is drawn: 2.5 mm on an A3 sheet at 1:200.
+pub(crate) const LABEL_MAX_H: f64 = 0.5;
+/// Shortest a label longer than [`LABEL_FIT_CHARS`] shrinks to (1 mm at 1:200); a label that
+/// long may run past a small load rather than become unreadable.
+pub(crate) const LABEL_MIN_H: f64 = 0.2;
+/// Labels up to this many characters always fit inside the load's face.
+pub(crate) const LABEL_FIT_CHARS: usize = 24;
+/// Share of the face's width and height a label may take.
+pub(crate) const LABEL_FILL: f64 = 0.8;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -706,6 +718,7 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ),
     ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
     ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
+    ("label", Source::Provisional("Craneye: legible at 1:200 on A3")),
     (
         "hook.block_scale",
         Source::Provisional(

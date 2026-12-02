@@ -7,7 +7,7 @@
 //! object (a copy carries it, a DXF file keeps it), so the record also names the object it was
 //! written on: a copy finds another handle there and is not attached (`follow`).
 
-use cadcraft_doc::lift::{LiftKind, LiftParams, View, anchors};
+use cadcraft_doc::lift::{LiftKind, LiftParams, View, anchors, object_points};
 use cadcraft_doc::{Common, Drawing, Entity, EntityKind, Handle, RawTag, set_xdata_app, xdata_of};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
@@ -85,11 +85,7 @@ pub(crate) fn with_attachment(e: &Entity, a: Option<Attachment>) -> Common {
 /// Where a lift object hangs from, in its own metres: a load's top centre in elevation and its
 /// centre in plan, rigging's top (its origin). Cranes and site objects do not hang.
 pub(crate) fn hang_point_local(p: &LiftParams) -> Option<Vec2> {
-    match (&p.kind, p.view) {
-        (LiftKind::Load(l), View::Elevation) => Some(Vec2::new(0.0, l.height_m)),
-        (LiftKind::Load(_), View::Plan) | (LiftKind::Rigging(_), _) => Some(Vec2::ZERO),
-        _ => None,
-    }
+    object_points(p).map(|o| o.top)
 }
 
 /// The hook of crane `h`, in drawing coordinates; not finite when the reference is out of range.

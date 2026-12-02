@@ -1,5 +1,6 @@
 //! Snapshot tests: three SVGs per crane type and view: the type's defaults, a second pose (boom
-//! up, slewed round) and a third, type-specific working pose. Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
+//! up, slewed round) and a third, type-specific working pose; and one per load, rigging and site
+//! object kind and view, at its defaults (loads carry the fixed label `12.5 t`). Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
 mod poses;
@@ -8,7 +9,9 @@ mod svg;
 
 use std::path::PathBuf;
 
-use cadcraft_lift::{CraneType, LiftParams, View, build};
+use cadcraft_lift::{
+    CraneType, LIFT_VERSION, LiftKind, LiftParams, LoadParams, LoadShape, RiggingKind, RiggingParams, SiteKind, SiteParams, View, build,
+};
 use poses::{default_pose, second_pose, third_pose};
 
 fn type_name(t: CraneType) -> String {
@@ -37,6 +40,42 @@ fn cases() -> Vec<(String, LiftParams)> {
             out.push((format!("{}_{}", type_name(t), view_name(v)), default_pose(t, v)));
             out.push((format!("{}_{}_pose3", type_name(t), view_name(v)), third_pose(t, v)));
             out.push((format!("{}_{}_pose2", type_name(t), view_name(v)), second_pose(t, v)));
+        }
+    }
+    for v in [View::Elevation, View::Plan] {
+        let obj = |kind: LiftKind| LiftParams { version: LIFT_VERSION, view: v, kind };
+        for shape in LoadShape::ALL {
+            let name = match shape {
+                LoadShape::Box => "box",
+                LoadShape::VesselHorizontal => "vessel_horizontal",
+                LoadShape::VesselVertical => "vessel_vertical",
+                LoadShape::Beam => "beam",
+                LoadShape::Module => "module",
+            };
+            // A fixed fixture string, so the text path is covered; nothing reads it.
+            let l = LoadParams { shape, label: "12.5 t".into(), ..LoadParams::default() };
+            out.push((format!("load_{name}_{}", view_name(v)), obj(LiftKind::Load(l))));
+        }
+        for kind in RiggingKind::ALL {
+            let name = match kind {
+                RiggingKind::Sling2Leg => "sling_2_leg",
+                RiggingKind::Sling4Leg => "sling_4_leg",
+                RiggingKind::Shackle => "shackle",
+                RiggingKind::SpreaderBeam => "spreader_beam",
+                RiggingKind::LiftingBeam => "lifting_beam",
+            };
+            out.push((format!("rigging_{name}_{}", view_name(v)), obj(LiftKind::Rigging(RiggingParams { kind, ..RiggingParams::default() }))));
+        }
+        for kind in SiteKind::ALL {
+            let name = match kind {
+                SiteKind::Building => "building",
+                SiteKind::PipeRack => "pipe_rack",
+                SiteKind::Tank => "tank",
+                SiteKind::Fence => "fence",
+                SiteKind::Road => "road",
+                SiteKind::GroundLine => "ground_line",
+            };
+            out.push((format!("site_{name}_{}", view_name(v)), obj(LiftKind::Site(SiteParams { kind, ..SiteParams::default() }))));
         }
     }
     out

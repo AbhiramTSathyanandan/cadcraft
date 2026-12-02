@@ -1,4 +1,4 @@
-//! The drawn output of a recipe: lines, polylines, circles and arcs in metres.
+//! The drawn output of a recipe: lines, polylines, circles, arcs and text in metres.
 //!
 //! Every primitive carries the part of the machine it belongs to (`Part`, which a later layer
 //! can map to layers or colours) and the named piece it draws (`Piece`, so a test or a reader
@@ -133,6 +133,8 @@ pub enum Piece {
     Sling,
     Shackle,
     Beam,
+    /// A load's typed label (its weight as written), drawn verbatim.
+    Label,
 }
 
 /// One drawn primitive. Coordinates are metres; arcs run counter-clockwise from `start` to
@@ -141,31 +143,73 @@ pub enum Piece {
 /// find a named piece such as the hook block or a pendant.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prim {
-    Line { a: Vec2, b: Vec2, part: Part, piece: Piece },
-    Polyline { pts: Vec<Vec2>, closed: bool, part: Part, piece: Piece },
-    Circle { c: Vec2, r: f64, part: Part, piece: Piece },
-    Arc { c: Vec2, r: f64, start: f64, end: f64, part: Part, piece: Piece },
+    Line {
+        a: Vec2,
+        b: Vec2,
+        part: Part,
+        piece: Piece,
+    },
+    Polyline {
+        pts: Vec<Vec2>,
+        closed: bool,
+        part: Part,
+        piece: Piece,
+    },
+    Circle {
+        c: Vec2,
+        r: f64,
+        part: Part,
+        piece: Piece,
+    },
+    Arc {
+        c: Vec2,
+        r: f64,
+        start: f64,
+        end: f64,
+        part: Part,
+        piece: Piece,
+    },
+    /// One line of horizontal text centred on `at`, `height` tall. Never empty. Its box is
+    /// estimated as [`TEXT_CHAR_W`] × `height` per character wide and `height` tall
+    /// ([`Prim::text_box`]); the drawing's font decides the real width.
+    Text {
+        at: Vec2,
+        height: f64,
+        text: String,
+        part: Part,
+        piece: Piece,
+    },
 }
+
+/// Estimated width of one character of text, as a fraction of the text height.
+pub const TEXT_CHAR_W: f64 = 0.6;
 
 impl Prim {
     pub fn part(&self) -> Part {
         match self {
-            Prim::Line { part, .. } | Prim::Polyline { part, .. } | Prim::Circle { part, .. } | Prim::Arc { part, .. } => *part,
+            Prim::Line { part, .. } | Prim::Polyline { part, .. } | Prim::Circle { part, .. } | Prim::Arc { part, .. } | Prim::Text { part, .. } => {
+                *part
+            }
         }
     }
 
     pub fn piece(&self) -> Piece {
         match self {
-            Prim::Line { piece, .. } | Prim::Polyline { piece, .. } | Prim::Circle { piece, .. } | Prim::Arc { piece, .. } => *piece,
+            Prim::Line { piece, .. }
+            | Prim::Polyline { piece, .. }
+            | Prim::Circle { piece, .. }
+            | Prim::Arc { piece, .. }
+            | Prim::Text { piece, .. } => *piece,
         }
     }
 
-    /// The defining points: line ends, polyline vertices, circle and arc centres.
+    /// The defining points: line ends, polyline vertices, circle and arc centres, a text's centre.
     pub fn points(&self) -> Vec<Vec2> {
         match self {
             Prim::Line { a, b, .. } => vec![*a, *b],
             Prim::Polyline { pts, .. } => pts.clone(),
             Prim::Circle { c, .. } | Prim::Arc { c, .. } => vec![*c],
+            Prim::Text { at, .. } => vec![*at],
         }
     }
 
@@ -173,11 +217,20 @@ impl Prim {
     pub fn min_y(&self) -> f64 {
         match self {
             Prim::Circle { c, r, .. } | Prim::Arc { c, r, .. } => c.y - r,
+            Prim::Text { at, height, .. } => at.y - height / 2.0,
             _ => self.points().iter().map(|p| p.y).fold(f64::INFINITY, f64::min),
         }
     }
 
-    /// Mirrored left to right about x = 0.
+    /// The estimated box of a text (min, max corners); `None` for anything else.
+    pub fn text_box(&self) -> Option<(Vec2, Vec2)> {
+        let Prim::Text { at, height, text, .. } = self else { return None };
+        let n = text.chars().count() as f64;
+        let half = Vec2::new(TEXT_CHAR_W * height * n / 2.0, height / 2.0);
+        Some((*at - half, *at + half))
+    }
+
+    /// Mirrored left to right about x = 0. Text moves but still reads left to right.
     pub fn mirrored_x(self) -> Prim {
         let m = |p: Vec2| Vec2::new(-p.x, p.y);
         match self {
@@ -188,10 +241,11 @@ impl Prim {
             Prim::Arc { c, r, start, end, part, piece } => {
                 Prim::Arc { c: m(c), r, start: std::f64::consts::PI - end, end: std::f64::consts::PI - start, part, piece }
             }
+            Prim::Text { at, height, text, part, piece } => Prim::Text { at: m(at), height, text, part, piece },
         }
     }
 
-    /// Rotated counter-clockwise about the origin by `a` radians.
+    /// Rotated counter-clockwise about the origin by `a` radians. Text moves but stays horizontal.
     pub fn rotated(self, a: f64) -> Prim {
         let r = |p: Vec2| p.rotate(a);
         match self {
@@ -199,6 +253,7 @@ impl Prim {
             Prim::Polyline { pts, closed, part, piece } => Prim::Polyline { pts: pts.into_iter().map(r).collect(), closed, part, piece },
             Prim::Circle { c, r: rad, part, piece } => Prim::Circle { c: r(c), r: rad, part, piece },
             Prim::Arc { c, r: rad, start, end, part, piece } => Prim::Arc { c: r(c), r: rad, start: start + a, end: end + a, part, piece },
+            Prim::Text { at, height, text, part, piece } => Prim::Text { at: r(at), height, text, part, piece },
         }
     }
 }
@@ -245,6 +300,14 @@ impl Sink {
 
     pub fn arc(&mut self, piece: Piece, c: Vec2, r: f64, start: f64, end: f64) -> &mut Sink {
         self.prims.push(Prim::Arc { c, r, start, end, part: self.part, piece });
+        self
+    }
+
+    /// Text centred on `at`; nothing when `text` is empty or `height` is not a positive number.
+    pub fn text(&mut self, piece: Piece, at: Vec2, height: f64, text: &str) -> &mut Sink {
+        if !text.is_empty() && height.is_finite() && height > 0.0 {
+            self.prims.push(Prim::Text { at, height, text: text.to_string(), part: self.part, piece });
+        }
         self
     }
 }

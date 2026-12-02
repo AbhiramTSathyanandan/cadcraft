@@ -102,6 +102,21 @@ impl Drawing {
                 }),
                 Prim::Circle { c, r, .. } => EntityKind::Circle(crate::Circle { center: at(c), radius: r * k }),
                 Prim::Arc { c, r, start, end, .. } => EntityKind::Arc(crate::Arc { center: at(c), radius: r * k, start, end }),
+                // Middle-centre text: placed by its alignment point, which is its centre.
+                Prim::Text { at: c, height, text, .. } => EntityKind::Text(crate::Text {
+                    insert: at(c),
+                    align_pt: Some(at(c)),
+                    height: height * k,
+                    value: text,
+                    rotation: 0.0,
+                    width_factor: 1.0,
+                    oblique: 0.0,
+                    style: "Standard".into(),
+                    halign: crate::HAlign::Center,
+                    valign: crate::VAlign::Middle,
+                    backwards: false,
+                    upside_down: false,
+                }),
             })
             .collect()
     }
@@ -442,6 +457,35 @@ mod tests {
         // Going back to the snapshot gives both halves back together.
         d = snapshot;
         assert_eq!((d.lift_of(h).cloned(), geometry(&d, h)), (p0, g0));
+    }
+
+    #[test]
+    fn label_becomes_a_centred_text_in_the_block() {
+        for units in [4, 6] {
+            let mut d = Drawing::new_metric();
+            d.header.set_i64("INSUNITS", units);
+            let k = metres_scale(units);
+            let p = LiftParams {
+                version: LIFT_VERSION,
+                view: View::Elevation,
+                kind: LiftKind::Load(LoadParams { label: "12.5 t".into(), ..LoadParams::default() }),
+            };
+            let h = d.place_lift(p.clone(), Vec3::ZERO, 0.0);
+            let g = geometry(&d, h);
+            let texts: Vec<&crate::Text> = g.iter().filter_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t) } else { None }).collect();
+            assert_eq!(texts.len(), 1, "{units}: one text");
+            let t = texts[0];
+            assert_eq!(t.value, "12.5 t");
+            assert_eq!((t.halign, t.valign), (crate::HAlign::Center, crate::VAlign::Middle), "centred");
+            // Where and how tall the recipe drew it, in drawing units.
+            let Some(Prim::Text { at, height, .. }) = build(&p).into_iter().find(|q| matches!(q, Prim::Text { .. })) else { panic!("no text") };
+            assert!((t.justify_point() - at * k).len() < 1e-9 && (t.height - height * k).abs() < 1e-9, "{units}: {t:?}");
+            // Inside the load's own outline.
+            let others = g.iter().filter(|e| !matches!(e.kind, EntityKind::Text(_)));
+            let b = others.fold(cadcraft_geom::Bounds2::EMPTY, |b, e| b.union(&entity_bounds(&d, e, 0)));
+            let c = t.justify_point();
+            assert!(c.x > b.min.x && c.x < b.max.x && c.y > b.min.y && c.y < b.max.y, "{units}: {c:?} not in {b:?}");
+        }
     }
 
     #[test]
