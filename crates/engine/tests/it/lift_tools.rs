@@ -194,25 +194,24 @@ fn pressing_enter_takes_elevation_and_no_rotation() {
 }
 
 #[test]
-fn placement_note_follows_is_placeholder() {
-    // From Phase 4 on, a type stops saying "simple outline" the moment its own recipe lands
-    // (`is_placeholder` turns false); this test follows by itself.
-    use cadcraft_engine::doc::lift::is_placeholder;
+fn no_crane_type_is_placed_as_a_simple_outline() {
+    // Every crane type has its own drawing (Phase 4): no placement adds a note, and the
+    // interactive form says nothing of an outline.
+    let mut cranes = 0;
     for (id, placed) in TOOLS {
-        let Placed::Crane(t) = placed else { continue };
+        let Placed::Crane(_) = placed else { continue };
+        cranes += 1;
         let mut s = Session::new();
         let r = s.execute(id, &json!({"at": [0, 0]})).unwrap();
-        let note = r.get("note").and_then(Value::as_str).unwrap_or_default();
-        assert_eq!(note.contains("simple outline"), is_placeholder(t), "{id}: {r}");
-        assert_eq!(r.get("note").is_some(), is_placeholder(t), "{id}: {r}");
-        // The interactive form says it on the command line, or says nothing of the kind.
+        assert!(r.get("note").is_none(), "{id}: {r}");
         s.start(id).unwrap();
         for i in [Input::Enter, Input::Point(Vec2::new(0.0, 0.0)), Input::Enter] {
             s.input(i).unwrap();
         }
-        let said = s.log.join("\n");
-        assert_eq!(said.contains("simple outline"), is_placeholder(t), "{id}: {said}");
+        let said = s.log.join("\n").to_lowercase();
+        assert!(!said.contains("outline") && !said.contains("later update"), "{id}: {said}");
     }
+    assert_eq!(cranes, 10, "every crane type's tool was checked");
 }
 
 #[test]

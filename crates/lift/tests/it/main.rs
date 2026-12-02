@@ -1,6 +1,5 @@
-//! Snapshot tests: one SVG per crane type and view at the type's defaults, a second pose for the
-//! ported types and each type with its own recipe, and a third, type-specific pose for the new
-//! types. Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
+//! Snapshot tests: three SVGs per crane type and view: the type's defaults, a second pose (boom
+//! up, slewed round) and a third, type-specific pose (the second for the four ported types). Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
 mod poses;
@@ -10,23 +9,6 @@ use std::path::PathBuf;
 
 use cadcraft_lift::{CraneType, LiftParams, View, build};
 use poses::{default_pose, second_pose, third_pose};
-
-/// Types with a third, type-specific pose snapshot (`_pose3`); each type task adds its type.
-const WITH_THIRD: [CraneType; 5] =
-    [CraneType::TruckMounted, CraneType::RoughTerrain, CraneType::MiniSpider, CraneType::PickAndCarry, CraneType::Tower];
-
-/// Types with the second pose snapshot (`_pose2`): the ported four and each new type.
-const WITH_SECOND: [CraneType; 9] = [
-    CraneType::AllTerrain,
-    CraneType::WheeledLattice,
-    CraneType::CrawlerLattice,
-    CraneType::CrawlerTelescopic,
-    CraneType::TruckMounted,
-    CraneType::RoughTerrain,
-    CraneType::MiniSpider,
-    CraneType::PickAndCarry,
-    CraneType::Tower,
-];
 
 fn type_name(t: CraneType) -> String {
     let s = format!("{t:?}");
@@ -52,12 +34,8 @@ fn cases() -> Vec<(String, LiftParams)> {
     for t in CraneType::ALL {
         for v in [View::Elevation, View::Plan] {
             out.push((format!("{}_{}", type_name(t), view_name(v)), default_pose(t, v)));
-            if WITH_THIRD.contains(&t) {
-                out.push((format!("{}_{}_pose3", type_name(t), view_name(v)), third_pose(t, v)));
-            }
-            if WITH_SECOND.contains(&t) {
-                out.push((format!("{}_{}_pose2", type_name(t), view_name(v)), second_pose(t, v)));
-            }
+            out.push((format!("{}_{}_pose3", type_name(t), view_name(v)), third_pose(t, v)));
+            out.push((format!("{}_{}_pose2", type_name(t), view_name(v)), second_pose(t, v)));
         }
     }
     out

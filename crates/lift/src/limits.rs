@@ -256,12 +256,16 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::MobileTower => Limits {
-            chassis_length: Range::new(5.0, 14.0, 9.0),
-            chassis_width: Range::new(2.0, 3.0, 2.5),
+            // Liebherr MK 88-4.1 class (research note): carrier length and width and the 45 m
+            // jib published, the 28 m mast estimated; the hook hangs from a trolley on the jib
+            // (Phase 4 ruling), measured along the jib from the mast, short of its tip.
+            chassis_length: Range::new(8.0, 16.0, crate::recipe::defaults::MT_LEN),
+            chassis_width: Range::new(2.4, 3.0, crate::recipe::defaults::MT_W),
             axles: Steps::new(3, 6, 4),
-            mast_height: Range::new(8.0, 60.0, 25.0),
-            boom_length: Range::new(8.0, 50.0, 30.0),
+            mast_height: Range::new(8.0, 60.0, 28.0),
+            boom_length: Range::new(8.0, 50.0, 45.0),
             boom_angle: Range::new(0.0, 30.0, 0.0),
+            trolley: Range::new(2.0, 50.0, 15.0),
             slabs: Steps::new(0, 8, 2),
             outriggers: ALL_OUTRIGGERS,
             pad: Range::new(0.4, 1.2, 0.7),

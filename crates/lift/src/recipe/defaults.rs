@@ -481,6 +481,49 @@ pub const TROLLEY_H: f64 = 0.8;
 pub const TROLLEY_CLEAR: f64 = 1.7;
 pub const TROLLEY_TIP_CLEAR: f64 = 1.5;
 
+// ── mobile tower crane: Liebherr MK 88-4.1 class ──
+//
+// From `research-proportions.md` (pages read on 2026-12-02, nothing downloaded): "published"
+// figures were printed on liebherr.com or fleetfile.com (MK 88-4.1; MK 140 for comparison); the
+// rest are ours. Proportions only.
+
+/// Carrier length (15.94, published: MK 88-4.1).
+pub const MT_LEN: f64 = 15.94;
+/// Width (2.75, published).
+pub const MT_W: f64 = 2.75;
+/// Slew centre from the front: the turntable at the rear third (estimated).
+pub const MT_SLEW_FROM_FRONT: f64 = 10.5;
+/// Axles from the front: a steering pair at 1.6 and 3.4, the rear pair from 8.1 pitched 1.5, so
+/// the first-to-last span is the research note's 8.0 (estimated; the axle count, 4, is published).
+pub const MT_AXLE_1: f64 = 1.6;
+pub const MT_AXLE_FRONT_PITCH: f64 = 1.8;
+pub const MT_AXLE_REAR_1: f64 = 8.1;
+pub const MT_AXLE_REAR_PITCH: f64 = 1.5;
+/// Tyre radius, frame top and depth, deck, cab length and roof (estimated).
+pub const MT_TYRE_R: f64 = 0.55;
+pub const MT_FRAME_TOP: f64 = 1.1;
+pub const MT_FRAME_DEPTH: f64 = 0.3;
+pub const MT_DECK: f64 = 1.9;
+pub const MT_CAB_L: f64 = 2.4;
+pub const MT_CAB_H: f64 = 3.0;
+/// Outrigger base fully out: 7.3 m along by 7.0 m across (published: MK 88-4.1).
+pub const MT_OR_LONG: f64 = 7.3;
+pub const MT_OR_TRANS: f64 = 7.0;
+/// Turntable: rear and front edge, half width and height above the deck (estimated).
+pub const MT_HOUSE_REAR: f64 = -3.0;
+pub const MT_HOUSE_FRONT: f64 = 1.5;
+pub const MT_HOUSE_HALF_W: f64 = 1.3;
+pub const MT_HOUSE_H: f64 = 0.9;
+/// Ballast on the turntable's rear: depth, the height of one block and the slabs in it (estimated).
+pub const MT_CW_DEPTH: f64 = 1.4;
+pub const MT_CW_H: f64 = 1.2;
+pub const MT_CW_PER_BLOCK: u32 = 2;
+/// Mast section width, the hinge's radius, and the jib's depth (estimated; the MK 88 mast
+/// section is not published).
+pub const MT_MAST_W: f64 = 1.2;
+pub const MT_HINGE_R: f64 = 0.3;
+pub const MT_JIB_DEPTH: f64 = 1.0;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -496,7 +539,6 @@ pub enum Source {
 }
 
 const PORTED_FROM_ERP: &str = "drawing.ts:15-40 + LiftPlanSheet.tsx CarrierBase/CrawlerBase";
-const PLACEHOLDER: &str = "placeholder outline: the type has no recipe of its own yet";
 
 /// One entry per crane type (its snake_case name) and per drawn part family (`jib.*`,
 /// `superlift.*`, `outriggers.*`). Each type and part task replaces its entries.
@@ -524,7 +566,15 @@ pub const PROVENANCE: &[(&str, Source)] = &[
              ballast blocks - estimated. No brochure page read; replace when a tower crane brochure arrives",
         ),
     ),
-    ("mobile_tower", Source::Provisional(PLACEHOLDER)),
+    (
+        "mobile_tower",
+        Source::Provisional(
+            "Liebherr MK 88-4.1 class from published web figures (liebherr.com, fleetfile.com): carrier 15.94 x 2.75, \
+             4 axles, outrigger base 7.3 x 7.0, jib 45 m - published; mast height 28 m (scaled from the MK 140's 35.8), \
+             axle positions, slew centre at the rear third, turntable, ballast, mast section, hinge and jib depth - \
+             estimated. No brochure page read; replace when a mobile tower brochure arrives",
+        ),
+    ),
     (
         "mini_spider",
         Source::Provisional(

@@ -21,8 +21,8 @@ pub fn second_pose(t: CraneType, v: View) -> LiftParams {
     p
 }
 
-/// A pose that shows what is particular to the type; each type task fills in its own. Until
-/// then, the second pose.
+/// A pose that shows what is particular to the type; the four ported types, drawn as the ERP's
+/// sheet draws them, take the second pose.
 pub fn third_pose(t: CraneType, v: View) -> LiftParams {
     let mut p = LiftParams::default_for(t, v);
     let LiftKind::Crane(c) = &mut p.kind else { return p };
@@ -71,6 +71,15 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
             c.counterweight.counter_jib_m = l.counter_jib.max;
             c.counterweight.slabs = l.slabs.max;
             c.slew_deg = if v == View::Plan { 135.0 } else { 180.0 };
+        }
+        // Working: the jib luffed to its top, the trolley out near the tip, outriggers full out on
+        // mats, slewed across the carrier in plan.
+        CraneType::MobileTower => {
+            c.boom.angle_deg = l.boom_angle.max;
+            c.boom.trolley_m = c.boom.length_m - 4.0;
+            c.outriggers.position = OutriggerPosition::Full;
+            c.outriggers.mats = true;
+            c.slew_deg = if v == View::Plan { 90.0 } else { 0.0 };
         }
         _ => return second_pose(t, v),
     }

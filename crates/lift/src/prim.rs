@@ -86,9 +86,9 @@ pub enum Piece {
     HoistLine,
     HookBlock,
     Hook,
-    // placeholders, loads, rigging and site objects
+    // loads, rigging and site objects
     Outline,
-    /// A mast chord (tower and mobile tower), or the placeholder's mast line.
+    /// A mast chord (tower and mobile tower).
     Mast,
     /// The lacing between a lattice mast's chords.
     MastLacing,
@@ -100,7 +100,8 @@ pub enum Piece {
     CounterJib,
     /// The slewing unit at a tower's mast top.
     SlewingUnit,
-    BoomLine,
+    /// The hinge where a mobile tower's mast folds.
+    MastHinge,
     Sling,
     Shackle,
     Beam,

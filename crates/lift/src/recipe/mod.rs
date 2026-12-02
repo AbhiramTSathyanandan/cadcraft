@@ -3,7 +3,8 @@
 //! Each crane type is drawn by its [`Kind`]: the ported types are a chassis recipe (`carrier`,
 //! `crawler`) plus a boom recipe (`boom_telescopic`, `boom_lattice`) plus the `hook`, as in the
 //! ERP's lift-plan sheet where what the crane stands on and what its boom is made of are
-//! independent. The types without their own recipe yet are drawn by `generic`.
+//! independent. The other types have a recipe each (`truck_mounted`, `rough_terrain`,
+//! `mini_spider`, `pick_and_carry`, `tower`, `mobile_tower`).
 //!
 //! Coordinates are metres. Elevation: origin at the slew centre on the ground, +x the chassis
 //! front, +y up. Plan: origin at the slew centre, +x the chassis front, +y the crane's left.
@@ -16,9 +17,9 @@ mod boom_telescopic;
 mod carrier;
 mod crawler;
 pub(crate) mod defaults;
-mod generic;
 mod hook;
 mod mini_spider;
+mod mobile_tower;
 mod objects;
 pub(crate) mod outriggers;
 mod pick_and_carry;
@@ -95,14 +96,7 @@ pub fn faces_rear(slew_deg: f64) -> bool {
     (90.0..=270.0).contains(&slew_deg)
 }
 
-/// A type drawn by the placeholder recipe (`generic`) until it gets its own.
-pub fn is_placeholder(t: CraneType) -> bool {
-    kind(t) == Kind::Generic
-}
-
-/// How a crane type is drawn: the recipe it dispatches to. Each type task adds its type's own
-/// variant (`RoughTerrain`, `TruckMounted`, `Tower`, `MobileTower`, `MiniSpider`,
-/// `PickAndCarry`) when its recipe lands, and takes the type out of `Generic`.
+/// How a crane type is drawn: the recipe it dispatches to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
     Carrier(Boom),
@@ -112,21 +106,18 @@ pub(crate) enum Kind {
     MiniSpider,
     PickAndCarry,
     Tower,
-    /// The placeholder outline (`generic.rs`), until the type gets its own recipe.
-    Generic,
+    MobileTower,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Boom {
     Telescopic,
     Lattice,
-    Line,
     /// A tower jib: constant-depth lattice, carrying a trolley.
     Jib,
 }
 
-/// The recipe of `t`. The six types without their own recipe yet are `Generic`; each type task
-/// switches its type to its own `Kind`.
+/// The recipe of `t`.
 pub(crate) fn kind(t: CraneType) -> Kind {
     match t {
         CraneType::AllTerrain => Kind::Carrier(Boom::Telescopic),
@@ -138,7 +129,7 @@ pub(crate) fn kind(t: CraneType) -> Kind {
         CraneType::MiniSpider => Kind::MiniSpider,
         CraneType::PickAndCarry => Kind::PickAndCarry,
         CraneType::Tower => Kind::Tower,
-        CraneType::MobileTower => Kind::Generic,
+        CraneType::MobileTower => Kind::MobileTower,
     }
 }
 
@@ -147,8 +138,7 @@ fn boom_of(k: Kind) -> Boom {
     match k {
         Kind::Carrier(b) | Kind::Crawler(b) => b,
         Kind::TruckMounted | Kind::RoughTerrain | Kind::MiniSpider | Kind::PickAndCarry => Boom::Telescopic,
-        Kind::Tower => Boom::Jib,
-        Kind::Generic => Boom::Line,
+        Kind::Tower | Kind::MobileTower => Boom::Jib,
     }
 }
 
@@ -161,6 +151,7 @@ pub(crate) fn outrigger_style(c: &CraneParams) -> Option<outriggers::Style> {
         Kind::TruckMounted => Some(truck_mounted::style(c)),
         Kind::RoughTerrain => Some(rough_terrain::style(c)),
         Kind::MiniSpider => Some(mini_spider::style(c)),
+        Kind::MobileTower => Some(mobile_tower::style(c)),
         _ => None,
     }
 }
@@ -224,7 +215,7 @@ impl Pose {
             Kind::MiniSpider => mini_spider::frame(c),
             Kind::PickAndCarry => pick_and_carry::frame(c),
             Kind::Tower => tower::frame(c),
-            Kind::Generic => generic::frame(c),
+            Kind::MobileTower => mobile_tower::frame(c),
         };
         let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
         let tip = frame.pivot + dir * c.boom.length_m;
@@ -301,9 +292,9 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     tower::chassis_elevation(c, &mut base);
                     tower::upper_elevation(c, &mut up);
                 }
-                Kind::Generic => {
-                    generic::chassis_elevation(c, &mut base);
-                    generic::upper_elevation(&pose.frame, &mut up);
+                Kind::MobileTower => {
+                    mobile_tower::chassis_elevation(c, &mut base);
+                    mobile_tower::upper_elevation(c, &mut up);
                 }
             }
             let m = Member { foot: pose.frame.pivot, axis: pose.dir, length: c.boom.length_m, depth: pose.frame.boom_depth };
@@ -345,9 +336,9 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     tower::chassis_plan(c, &mut base);
                     tower::upper_plan(c, &mut up);
                 }
-                Kind::Generic => {
-                    generic::chassis_plan(c, &mut base);
-                    generic::upper_plan(&mut up);
+                Kind::MobileTower => {
+                    mobile_tower::chassis_plan(c, &mut base);
+                    mobile_tower::upper_plan(c, &mut up);
                 }
             }
             let m = Member {
@@ -378,9 +369,6 @@ fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut 
             boom_lattice::draw(m, s);
             boom_lattice::pendants(pose.frame.aframe.apex, m, s);
         }
-        Boom::Line => {
-            s.part(Part::Boom).line(Piece::BoomLine, m.foot, m.at(m.length, 0.0));
-        }
     }
     s.part(Part::Boom).circle(Piece::BoomHead, m.at(m.length, 0.0), defaults::HEAD_R).circle(Piece::FootPin, m.foot, defaults::FOOT_R);
 }
@@ -393,9 +381,6 @@ fn boom_plan(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink)
             boom_lattice::aframe_plan(&pose.frame.aframe, s);
             boom_lattice::draw(m, s);
             boom_lattice::pendants(Vec2::new(pose.frame.aframe.apex.x, 0.0), m, s);
-        }
-        Boom::Line => {
-            s.part(Part::Boom).line(Piece::BoomLine, m.foot, m.at(m.length, 0.0));
         }
     }
 }

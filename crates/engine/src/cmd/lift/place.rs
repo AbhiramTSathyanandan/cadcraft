@@ -3,11 +3,11 @@
 //! `params`) filled in; its interactive machine asks for the view, the insertion point and the
 //! rotation, with the object previewed under the cursor, and leaves the new object selected.
 
-use cadcraft_doc::lift::{LiftParams, View, is_placeholder};
+use cadcraft_doc::lift::{LiftParams, View};
 use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Map, Value, json};
 
-use super::{CommandSpec, MAX_COORD, PLACE, bad, crane_type, default_of, merged, place, run_place};
+use super::{CommandSpec, MAX_COORD, PLACE, bad, default_of, merged, place, run_place};
 use crate::cmd::curves::KW;
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
@@ -59,8 +59,8 @@ const TOOLS: [Tool; 26] = [
 ];
 
 const PARAMS: &str = "{view?: elevation|plan (default elevation), at: [x, y] (drawing units), rotation?: degrees (default 0), params?: fields to \
-     change from the defaults, as lift.inspect returns them (lengths in metres, angles in degrees)} → {handle, note?}. lift.place with the \
-     type this tool places; `type` is fixed by the command. `note` says when the object is drawn as a simple outline for now";
+     change from the defaults, as lift.inspect returns them (lengths in metres, angles in degrees)} → {handle}. lift.place with the \
+     type this tool places; `type` is fixed by the command";
 
 /// The JSON run and the interactive factory of tool `N`, as plain function pointers.
 fn run_n<const N: usize>(s: &mut Session, p: &Value) -> Result<Value> {
@@ -86,13 +86,6 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     specs!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25)
 }
 
-/// What the user is told when a type still has its placeholder drawing (AGENTS.md rule 15).
-fn placeholder_note(t: &Tool) -> Option<String> {
-    crane_type(t.ty)
-        .filter(|ct| is_placeholder(*ct))
-        .map(|_| format!("{} is drawn as a simple outline for now; its full drawing comes in a later update.", t.label))
-}
-
 fn run_tool(s: &mut Session, p: &Value, t: &Tool) -> Result<Value> {
     let mut req = match p {
         Value::Object(m) => m.clone(),
@@ -116,11 +109,7 @@ fn run_tool(s: &mut Session, p: &Value, t: &Tool) -> Result<Value> {
             Some(_) => return Err(bad(t.id, "`params` must be an object of the fields to change")),
         }
     }
-    let mut out = run_place(s, &Value::Object(req)).map_err(|e| retag(e, t.id))?;
-    if let (Some(note), Value::Object(o)) = (placeholder_note(t), &mut out) {
-        o.insert("note".into(), json!(note));
-    }
-    Ok(out)
+    run_place(s, &Value::Object(req)).map_err(|e| retag(e, t.id))
 }
 
 /// An error `lift.place` raised, named as the tool's own: the command a parameter error names
@@ -175,9 +164,6 @@ impl PlaceLiftM {
         let h = place(s, p, self.at, rotation.to_degrees())?;
         // Selected at once, so its grips and properties show.
         s.set_selection(vec![h]);
-        if let Some(note) = placeholder_note(self.tool) {
-            s.echo(note);
-        }
         Ok(Step::Done)
     }
 }

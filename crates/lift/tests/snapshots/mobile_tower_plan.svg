@@ -1,16 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="737.00" height="90.00" viewBox="0 0 737.00 90.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="45.00" x2="737.00" y2="45.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="110.00" y1="0.00" x2="110.00" y2="90.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1048.80" height="194.00" viewBox="0 0 1048.80 194.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="97.00" x2="1048.80" y2="97.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="128.80" y1="0.00" x2="128.80" y2="194.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="chassis">
-<polygon data-piece="Outline" points="20.00,70.00 200.00,70.00 200.00,20.00 20.00,20.00"/>
+<polygon data-piece="CarrierBody" points="20.00,124.50 338.80,124.50 338.80,69.50 20.00,69.50"/>
+<polygon data-piece="Wheel" points="295.80,77.75 317.80,77.75 317.80,69.50 295.80,69.50"/>
+<polygon data-piece="Wheel" points="295.80,124.50 317.80,124.50 317.80,116.25 295.80,116.25"/>
+<polygon data-piece="Wheel" points="259.80,77.75 281.80,77.75 281.80,69.50 259.80,69.50"/>
+<polygon data-piece="Wheel" points="259.80,124.50 281.80,124.50 281.80,116.25 259.80,116.25"/>
+<polygon data-piece="Wheel" points="165.80,77.75 187.80,77.75 187.80,69.50 165.80,69.50"/>
+<polygon data-piece="Wheel" points="165.80,124.50 187.80,124.50 187.80,116.25 165.80,116.25"/>
+<polygon data-piece="Wheel" points="135.80,77.75 157.80,77.75 157.80,69.50 135.80,69.50"/>
+<polygon data-piece="Wheel" points="135.80,124.50 157.80,124.50 157.80,116.25 135.80,116.25"/>
+<polygon data-piece="DriverCab" points="290.80,122.50 336.80,122.50 336.80,71.50 290.80,71.50"/>
+</g>
+<g data-part="outrigger">
+<polygon data-piece="OutriggerBeam" points="198.20,75.50 205.40,75.50 205.40,34.00 198.20,34.00"/>
+<polygon data-piece="OutriggerPad" points="194.80,34.00 208.80,34.00 208.80,20.00 194.80,20.00"/>
+<polygon data-piece="OutriggerBeam" points="198.20,160.00 205.40,160.00 205.40,118.50 198.20,118.50"/>
+<polygon data-piece="OutriggerPad" points="194.80,174.00 208.80,174.00 208.80,160.00 194.80,160.00"/>
+<polygon data-piece="OutriggerBeam" points="52.20,75.50 59.40,75.50 59.40,34.00 52.20,34.00"/>
+<polygon data-piece="OutriggerPad" points="48.80,34.00 62.80,34.00 62.80,20.00 48.80,20.00"/>
+<polygon data-piece="OutriggerBeam" points="52.20,160.00 59.40,160.00 59.40,118.50 52.20,118.50"/>
+<polygon data-piece="OutriggerPad" points="48.80,174.00 62.80,174.00 62.80,160.00 48.80,160.00"/>
 </g>
 <g data-part="superstructure">
-<polygon data-piece="House" points="80.00,65.00 140.00,65.00 140.00,25.00 80.00,25.00"/>
+<polygon data-piece="House" points="68.80,123.00 158.80,123.00 158.80,71.00 68.80,71.00"/>
+<polygon data-piece="Mast" points="116.80,109.00 140.80,109.00 140.80,85.00 116.80,85.00"/>
+</g>
+<g data-part="counterweight">
+<polygon data-piece="Slab" points="68.80,121.00 96.80,121.00 96.80,73.00 68.80,73.00"/>
 </g>
 <g data-part="boom">
-<line data-piece="BoomLine" x1="110.00" y1="45.00" x2="710.00" y2="45.00"/>
+<line data-piece="Chord" x1="128.80" y1="89.00" x2="1028.80" y2="89.00"/>
+<line data-piece="Chord" x1="128.80" y1="105.00" x2="1028.80" y2="105.00"/>
+<polyline data-piece="Lacing" points="128.80,89.00 144.80,105.00 160.80,89.00 176.80,105.00 192.80,89.00 208.80,105.00 224.80,89.00 240.80,105.00 256.80,89.00 272.80,105.00 288.80,89.00 304.80,105.00 320.80,89.00 336.80,105.00 352.80,89.00 368.80,105.00 384.80,89.00 400.80,105.00 416.80,89.00 432.80,105.00 448.80,89.00 464.80,105.00 480.80,89.00 496.80,105.00 512.80,89.00 528.80,105.00 544.80,89.00 560.80,105.00 576.80,89.00 592.80,105.00 608.80,89.00 624.80,105.00 640.80,89.00 656.80,105.00 672.80,89.00 688.80,105.00 704.80,89.00 720.80,105.00 736.80,89.00 752.80,105.00 768.80,89.00 784.80,105.00 800.80,89.00 816.80,105.00 832.80,89.00 848.80,105.00 864.80,89.00 880.80,105.00 896.80,89.00 912.80,105.00 928.80,89.00 944.80,105.00 960.80,89.00 976.80,105.00 992.80,89.00 1008.80,105.00 1024.80,89.00"/>
+<line data-piece="Lacing" x1="128.80" y1="89.00" x2="128.80" y2="105.00"/>
+<line data-piece="Lacing" x1="1028.80" y1="89.00" x2="1028.80" y2="105.00"/>
+<polygon data-piece="Trolley" points="416.80,107.00 440.80,107.00 440.80,87.00 416.80,87.00"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="710.00" cy="45.00" r="7.00"/>
+<circle data-piece="HookBlock" cx="428.80" cy="97.00" r="7.00"/>
 </g>
 </svg>

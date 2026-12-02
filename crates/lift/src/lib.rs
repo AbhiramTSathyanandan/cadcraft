@@ -19,7 +19,7 @@ pub use limits::{Limits, MAX_LABEL_CHARS, ObjectLimits, Range, Steps, limits, ob
 pub use params::*;
 pub use prim::{Part, Piece, Prim};
 pub use recipe::defaults::{PROVENANCE, Source, proportion_source};
-pub use recipe::{Anchors, anchors, build, faces_rear, is_placeholder};
+pub use recipe::{Anchors, anchors, build, faces_rear};
 
 #[cfg(test)]
 mod tests;

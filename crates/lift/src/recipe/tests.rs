@@ -36,10 +36,9 @@ fn outline(p: &Prim) -> Vec<Vec2> {
     }
 }
 
-/// The types with a recipe of their own (not the placeholder): the shared geometry tests run on
-/// each of them, and a type task adds its type by flipping `kind`.
+/// The types the shared geometry tests run on: every type, each with its own recipe.
 fn drawn() -> Vec<CraneType> {
-    CraneType::ALL.into_iter().filter(|t| !is_placeholder(*t)).collect()
+    CraneType::ALL.to_vec()
 }
 
 #[test]
@@ -619,24 +618,6 @@ fn build_is_total_and_deterministic_for_every_kind() {
         }
         let a = anchors(p);
         assert!(a.radius_m.is_finite() && a.tail_swing_m.is_finite());
-    }
-}
-
-#[test]
-fn placeholder_types_still_draw_chassis_boom_and_hook() {
-    // The types still drawn by the placeholder recipe; each type task takes one out (an empty set
-    // is fine once all ten have their own recipe).
-    for t in CraneType::ALL.into_iter().filter(|t| is_placeholder(*t)) {
-        for v in [View::Elevation, View::Plan] {
-            let p = LiftParams::default_for(t, v);
-            let prims = build(&p);
-            let a = anchors(&p);
-            for part in [Part::Chassis, Part::Superstructure, Part::Boom, Part::Hook] {
-                assert!(!of_part(&prims, part).is_empty(), "{t:?} {v:?} lacks {part:?}");
-            }
-            let line = prims.iter().find(|q| q.piece() == Piece::BoomLine).map(Prim::points).unwrap_or_default();
-            assert!(line.iter().any(|q| near(*q, a.boom_pivot, MM)) && line.iter().any(|q| near(*q, a.boom_tip, MM)), "{t:?} {v:?}");
-        }
     }
 }
 
@@ -1486,4 +1467,85 @@ fn tower_trolley_stays_on_the_jib() {
     let p = crane(t, View::Elevation, |c| c.boom.trolley_m = 0.0).clamped();
     let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
     assert!(c.boom.trolley_m > defaults::TOWER_MAST_W / 2.0, "trolley {} clears the mast", c.boom.trolley_m);
+}
+
+// ---------- Task 4.4: mobile tower; no placeholder left ----------
+
+#[test]
+fn must_show_mobile_tower() {
+    let t = CraneType::MobileTower;
+    let p = LiftParams::default_for(t, View::Elevation);
+    let LiftKind::Crane(c) = &p.clone().clamped().kind else { panic!("not a crane") };
+    let e = build(&p);
+    assert!(count(&e, Piece::CarrierBody) > 0 && count(&e, Piece::DriverCab) > 0, "a truck carrier with its cab");
+    assert_eq!(count(&e, Piece::Wheel) as u32, c.chassis.axles, "a wheel per axle");
+    // A vertical mast that folds at a hinge between its foot and top.
+    let mast = pieces(&e, Piece::Mast);
+    assert_eq!(xs_mm(&mast).len(), 2, "the mast chords are vertical");
+    let ys: Vec<f64> = mast.iter().flat_map(Prim::points).map(|q| q.y).collect();
+    let (m0, m1) = (ys.iter().copied().fold(f64::MAX, f64::min), ys.iter().copied().fold(f64::MIN, f64::max));
+    let hinge = pieces(&e, Piece::MastHinge);
+    assert!(!hinge.is_empty(), "a mast hinge");
+    for h in &hinge {
+        for q in h.points() {
+            assert!(q.y > m0 && q.y < m1, "the hinge {q:?} is between the mast's foot {m0} and top {m1}");
+        }
+    }
+    // The jib's foot at the mast top, along the jib angle, with the trolley on it.
+    let a = anchors(&p);
+    assert!((a.boom_pivot.y - m1).abs() < 0.5 && a.boom_pivot.x.abs() < MM, "the jib foot {:?} is at the mast top {m1}", a.boom_pivot);
+    for ang in [0.0, 15.0, 30.0] {
+        let p = crane(t, View::Elevation, |c| c.boom.angle_deg = ang);
+        let a = anchors(&p);
+        let d = (a.boom_tip - a.boom_pivot).normalized();
+        assert!((d.y.atan2(d.x).to_degrees() - ang).abs() < 1e-6, "jib direction at {ang}");
+        let (t0, t1) = x_range(&pieces(&build(&p), Piece::Trolley));
+        assert!(t0 > a.boom_pivot.x && t1 < a.boom_tip.x, "the trolley is on the jib at {ang}");
+    }
+    let plan = build(&crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Full));
+    assert_eq!(count(&plan, Piece::OutriggerPad), 4, "four pads at Full");
+}
+
+#[test]
+fn mast_height_sets_the_jib_pivot() {
+    let t = CraneType::MobileTower;
+    let at = |h: f64| anchors(&crane(t, View::Elevation, |c| c.chassis.mast_height_m = h)).boom_pivot.y;
+    let (low, high) = (at(15.0), at(35.0));
+    assert!((high - low - 20.0).abs() < MM, "20 m more mast raises the jib pivot 20 m: {low} -> {high}");
+}
+
+#[test]
+fn mobile_tower_hook_hangs_below_the_trolley_at_any_jib_angle() {
+    let t = CraneType::MobileTower;
+    for slew in [0.0, 180.0] {
+        for ang in [0.0, 10.0, 20.0, 30.0] {
+            for trolley in [3.0, 15.0, 1e6] {
+                let p = crane(t, View::Elevation, |c| {
+                    c.slew_deg = slew;
+                    c.boom.angle_deg = ang;
+                    c.boom.trolley_m = trolley;
+                })
+                .clamped();
+                let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+                let a = anchors(&p);
+                assert!((a.hook.x - a.hang.x).abs() < MM, "slew {slew} {ang}: the hook hangs below the trolley");
+                // The trolley is `trolley_m` along the jib, on its bottom chord.
+                let along = (a.hang - a.boom_pivot).len();
+                let want = c.boom.trolley_m.hypot(defaults::MT_JIB_DEPTH / 2.0);
+                assert!((along - want).abs() < MM, "{ang}: the trolley {along} m from the jib foot, want {want}");
+                assert!(c.boom.trolley_m < c.boom.length_m, "the trolley stays on the jib");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_crane_type_is_a_placeholder_any_more() {
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            let prims = build(&LiftParams::default_for(t, v));
+            // `Outline` is now only the loads' and site objects' piece; a crane never draws it.
+            assert!(prims.iter().all(|q| q.piece() != Piece::Outline), "{t:?} {v:?} still draws the placeholder outline");
+        }
+    }
 }
