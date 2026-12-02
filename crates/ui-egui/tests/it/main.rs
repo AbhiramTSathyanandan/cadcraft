@@ -8,6 +8,7 @@ mod context_menus;
 mod control_cmdline;
 mod control_cmdline_key;
 mod control_methods;
+mod craneye_defaults; // craneye: metric new drawings, old profiles
 mod dialog_dispatch;
 mod dimcon_inline_edit;
 mod dimension_menu;

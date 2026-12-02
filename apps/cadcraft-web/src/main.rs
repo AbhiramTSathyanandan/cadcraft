@@ -176,7 +176,9 @@ mod web {
                     Box::new(move |cc| {
                         cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                         // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
-                        let session = if app_bridge.is_some() { Session::empty() } else { Session::new() };
+                        // craneye: always start empty; the first drawing is made below, after the
+                        // profile is read, in the units it asks for (MEASUREINIT), as on the desktop.
+                        let session = Session::empty();
                         let control = crate::api::install(cc.egui_ctx.clone());
                         let mut app = CadApp::new(session, services()).with_control(control);
                         app.system_languages =
@@ -186,6 +188,11 @@ mod web {
                         }
                         if let Some(prefs) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::PREFS_KEY)) {
                             app.load_prefs(&prefs);
+                        }
+                        // craneye: the first drawing (none when embedded: the host sends one).
+                        if app_bridge.is_none() && app.session.docs.is_empty() {
+                            let metric = app.session.settings.measureinit;
+                            app.session.new_drawing(metric);
                         }
                         if let Some(layout) = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY))
                             && let Err(error) = crate::panel_layout::restore(&mut app.ui, &layout)

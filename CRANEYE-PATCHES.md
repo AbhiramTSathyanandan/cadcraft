@@ -189,3 +189,14 @@ checks everything the ERP's embed relies on (ready handshake, open, commands, DX
 control WebSocket, origin allow-list); see `tools/web-smoke/README.md`. Last run: 17/17. `SMOKE_DUMP_COMMANDS=<file>` also writes the live command catalogue that
 `tools/command-reference/build.sh <file>` turns into `docs/assistant-reference.md`.
 Re-run it after every change to the web build, the embed relay or the control protocol.
+
+UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
+
+| File | What | Why |
+|---|---|---|
+| `crates/engine/src/settings.rs` | `Settings::default` `measureinit: true` (was false); doc line | Craneye CAD's new drawings are metric: lift objects are drawn in metres, and an inch drawing showed a default crane at ~1,600 units in a 12-unit view, so it could not be seen or picked. The one hook: NEW, QNEW, the native first drawing and (now) the web first drawing all read MEASUREINIT; `new {metric:false}` and MEASUREINIT 0 still give imperial, and an opened file keeps its own header. |
+| `crates/engine/tests/measureinit.rs` | `imperial_by_default` → `metric_by_default` (also checks imperial on request); `an_opened_imperial_drawing_stays_imperial`; `only_zero_or_one` compares with the default; `kept_in_the_profile` saves 0 | Follow the new default without losing what each test guards. |
+| `apps/cadcraft-web/src/main.rs` | Starts from `Session::empty()` and makes the first drawing after the profile is read, in MEASUREINIT's units (none when embedded) | `Session::new()` always made an imperial Drawing1; the desktop app already did this. |
+| `crates/ui-egui/src/options.rs` | `profile_json` writes `"craneyeUnits": 1`; `load_profile` drops MEASUREINIT from a profile without it | A profile saved before the metric default carries upstream's default 0, which nobody chose; without this every existing browser profile turned new drawings imperial again. |
+| `crates/ui-egui/src/chrome.rs` | Start page: "New (metric)" became "New (imperial)" (`new {metric:false}`) | "New" is metric now, so the other choice is imperial. |
+| `crates/ui-egui/tests/it/main.rs` | `mod craneye_defaults;` | Tests of the Craneye defaults the interface keeps (new file). |

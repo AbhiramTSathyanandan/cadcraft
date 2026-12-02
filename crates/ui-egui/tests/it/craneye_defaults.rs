@@ -1,0 +1,49 @@
+//! Craneye CAD defaults the interface keeps: new drawings are metric (MEASUREINIT 1), including
+//! for a profile saved before that default, while a choice of imperial made since is kept.
+
+use cadcraft_engine::Session;
+use cadcraft_ui_egui::{CadApp, Services};
+use serde_json::{Value, json};
+
+fn app() -> CadApp {
+    CadApp::new(Session::empty(), Services::default())
+}
+
+fn insunits(app: &mut CadApp) -> Value {
+    app.session.execute("getvar", &json!({ "name": "INSUNITS" })).unwrap()["value"].clone()
+}
+
+#[test]
+fn new_from_the_interface_is_metric() {
+    let mut a = app();
+    a.start("new");
+    assert_eq!(a.session.docs.len(), 1, "no drawing was made");
+    assert_eq!(insunits(&mut a), json!(4), "a new drawing is in millimetres");
+}
+
+#[test]
+fn a_profile_from_before_the_metric_default_keeps_new_drawings_metric() {
+    // Saved by a build whose default was imperial: MEASUREINIT 0 nobody chose, no Craneye mark.
+    let mut old: Value = serde_json::from_str(&app().profile_json()).unwrap();
+    old["sysvars"]["MEASUREINIT"] = json!(0);
+    old.as_object_mut().unwrap().remove("craneyeUnits");
+    let mut b = app();
+    b.load_profile(&old.to_string());
+    assert!(b.session.settings.measureinit, "an old profile turned new drawings imperial");
+    // The rest of that profile is still restored.
+    old["sysvars"]["PICKBOX"] = json!(9);
+    let mut c = app();
+    c.load_profile(&old.to_string());
+    assert!((c.session.settings.pickbox - 9.0).abs() < 1e-9);
+}
+
+#[test]
+fn imperial_chosen_since_is_kept() {
+    let mut a = app();
+    a.session.execute("options", &json!({ "MEASUREINIT": 0 })).unwrap();
+    let mut b = app();
+    b.load_profile(&a.profile_json());
+    assert!(!b.session.settings.measureinit, "the user's choice of imperial was lost");
+    b.start("new");
+    assert_eq!(insunits(&mut b), json!(1));
+}

@@ -646,3 +646,73 @@ fn crane_saved_with_older_geometry_opens_as_saved_then_redraws() {
     s.undo().unwrap();
     assert_eq!(format!("{:?}", saved_kinds(&s, crane)), format!("{older:?}"), "one undo did not bring the saved geometry back");
 }
+
+/// The world box the screen shows (the view is untwisted in these tests).
+fn visible(s: &Session) -> Bounds2 {
+    let v = s.state().unwrap().view();
+    let (w, h) = s.viewport_px;
+    let half = Vec2::new(v.height * w / h / 2.0, v.height / 2.0);
+    Bounds2::new(v.center - half, v.center + half)
+}
+
+fn inside(outer: &Bounds2, inner: &Bounds2) -> bool {
+    !inner.is_empty() && outer.contains(inner.min) && outer.contains(inner.max)
+}
+
+fn object_bounds(s: &Session, h: Handle) -> Bounds2 {
+    let d = s.doc().unwrap();
+    entity_bounds(d, d.entity(h).unwrap(), 0)
+}
+
+#[test]
+fn interactive_placement_keeps_the_object_in_view() {
+    // In a fresh drawing of either unit: a crane is tens of metres, so tens of thousands of
+    // millimetres or over a thousand inches against a sheet-sized view.
+    for metric in [true, false] {
+        for (id, _) in TOOLS {
+            let mut s = Session::empty();
+            s.execute("new", &json!({ "metric": metric })).unwrap();
+            let before = s.state().unwrap().view();
+            s.start(id).unwrap();
+            s.input(Input::Enter).unwrap();
+            // The ghost at the middle of the screen is on the screen, whole.
+            let mid = s.state().unwrap().view().center;
+            let ghost = preview_bounds(&s, mid);
+            assert!(inside(&visible(&s), &ghost), "{id} (metric {metric}): the ghost {ghost:?} is not inside the view {:?}", visible(&s));
+            // Zooming only ever goes out, around the same centre.
+            let now = s.state().unwrap().view();
+            assert!(now.height >= before.height - 1e-9, "{id}: zoomed in");
+            assert!(now.center.dist(before.center) < 1e-9, "{id}: the view centre moved");
+            // Placed near a corner of the screen, the object is still all on screen.
+            let corner = visible(&s).min + (visible(&s).max - visible(&s).min) * 0.9;
+            s.input(Input::Point(corner)).unwrap();
+            s.input(Input::Enter).unwrap();
+            assert!(s.running.is_none(), "{id}");
+            let h = *lift_objects(&s).last().unwrap();
+            assert!(inside(&visible(&s), &object_bounds(&s, h)), "{id} (metric {metric}): the placed object is not inside the view");
+        }
+    }
+}
+
+#[test]
+fn a_small_object_in_a_wide_view_keeps_the_view() {
+    let mut s = Session::empty();
+    s.execute("new", &json!({ "metric": true })).unwrap();
+    s.state_mut().unwrap().set_view(cadcraft_engine::View { center: Vec2::new(0.0, 0.0), height: 1_000_000.0, twist: 0.0 });
+    let before = s.state().unwrap().view();
+    s.start("lift.place.rigging.shackle").unwrap();
+    s.input(Input::Enter).unwrap();
+    s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+    s.input(Input::Enter).unwrap();
+    assert_eq!(s.state().unwrap().view(), before, "a view that already shows the object was changed");
+}
+
+#[test]
+fn json_placement_never_changes_the_view() {
+    let mut s = Session::empty();
+    s.execute("new", &json!({ "metric": false })).unwrap();
+    let before = s.state().unwrap().view();
+    s.execute("lift.place.all_terrain", &json!({ "at": [5, 5] })).unwrap();
+    s.execute("lift.place", &json!({ "type": "tower", "view": "elevation", "at": [-50, 0] })).unwrap();
+    assert_eq!(s.state().unwrap().view(), before);
+}
