@@ -20,6 +20,7 @@ mod generic;
 mod hook;
 mod objects;
 pub(crate) mod outriggers;
+mod truck_mounted;
 
 use cadcraft_geom::Vec2;
 
@@ -102,6 +103,7 @@ pub fn is_placeholder(t: CraneType) -> bool {
 pub(crate) enum Kind {
     Carrier(Boom),
     Crawler(Boom),
+    TruckMounted,
     /// The placeholder outline (`generic.rs`), until the type gets its own recipe.
     Generic,
 }
@@ -121,12 +123,8 @@ pub(crate) fn kind(t: CraneType) -> Kind {
         CraneType::WheeledLattice => Kind::Carrier(Boom::Lattice),
         CraneType::CrawlerLattice => Kind::Crawler(Boom::Lattice),
         CraneType::CrawlerTelescopic => Kind::Crawler(Boom::Telescopic),
-        CraneType::RoughTerrain
-        | CraneType::TruckMounted
-        | CraneType::Tower
-        | CraneType::MobileTower
-        | CraneType::MiniSpider
-        | CraneType::PickAndCarry => Kind::Generic,
+        CraneType::TruckMounted => Kind::TruckMounted,
+        CraneType::RoughTerrain | CraneType::Tower | CraneType::MobileTower | CraneType::MiniSpider | CraneType::PickAndCarry => Kind::Generic,
     }
 }
 
@@ -134,7 +132,8 @@ pub(crate) fn kind(t: CraneType) -> Kind {
 fn boom_of(k: Kind) -> Boom {
     match k {
         Kind::Carrier(b) | Kind::Crawler(b) => b,
-        _ => Boom::Line,
+        Kind::TruckMounted => Boom::Telescopic,
+        Kind::Generic => Boom::Line,
     }
 }
 
@@ -144,6 +143,7 @@ fn boom_of(k: Kind) -> Boom {
 pub(crate) fn outrigger_style(c: &CraneParams) -> Option<outriggers::Style> {
     match kind(c.crane_type) {
         Kind::Carrier(_) => Some(carrier::style(c)),
+        Kind::TruckMounted => Some(truck_mounted::style(c)),
         _ => None,
     }
 }
@@ -167,6 +167,8 @@ pub(crate) struct Frame {
     /// Boom foot pin.
     pub pivot: Vec2,
     pub boom_depth: f64,
+    /// Retracted (base section) length of a telescopic boom.
+    pub boom_base: f64,
     /// Tail swing: the farthest any point of the slewing house or counterweight reaches from
     /// the slew centre in plan (rear corners included), as a positive distance.
     pub tail: f64,
@@ -199,7 +201,8 @@ impl Pose {
         let frame = match kind(c.crane_type) {
             Kind::Carrier(_) => carrier::frame(c),
             Kind::Crawler(_) => crawler::frame(c),
-            _ => generic::frame(c),
+            Kind::TruckMounted => truck_mounted::frame(c),
+            Kind::Generic => generic::frame(c),
         };
         let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
         let tip = frame.pivot + dir * c.boom.length_m;
@@ -254,7 +257,11 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     crawler::chassis_elevation(c, &mut base);
                     crawler::upper_elevation(c, &mut up);
                 }
-                _ => {
+                Kind::TruckMounted => {
+                    truck_mounted::chassis_elevation(c, &mut base);
+                    truck_mounted::upper_elevation(c, &mut up);
+                }
+                Kind::Generic => {
                     generic::chassis_elevation(c, &mut base);
                     generic::upper_elevation(&pose.frame, &mut up);
                 }
@@ -275,7 +282,11 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     crawler::chassis_plan(c, &mut base);
                     crawler::upper_plan(c, &mut up);
                 }
-                _ => {
+                Kind::TruckMounted => {
+                    truck_mounted::chassis_plan(c, &mut base);
+                    truck_mounted::upper_plan(c, &mut up);
+                }
+                Kind::Generic => {
                     generic::chassis_plan(c, &mut base);
                     generic::upper_plan(&mut up);
                 }
@@ -297,7 +308,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
 
 fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {
     match boom {
-        Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, s),
+        Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, pose.frame.boom_base, s),
         Boom::Lattice => {
             boom_lattice::aframe(&pose.frame.aframe, s);
             boom_lattice::draw(m, s);
@@ -312,7 +323,7 @@ fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut 
 
 fn boom_plan(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {
     match boom {
-        Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, s),
+        Boom::Telescopic => boom_telescopic::draw(m, c.boom.sections, pose.frame.boom_base, s),
         Boom::Lattice => {
             boom_lattice::aframe_plan(&pose.frame.aframe, s);
             boom_lattice::draw(m, s);

@@ -52,6 +52,8 @@ pub enum Piece {
     Track,
     TrackWheel,
     Carbody,
+    /// The crane subframe on a truck's rear deck.
+    SubFrame,
     // outriggers
     OutriggerBeam,
     OutriggerJack,

@@ -34,6 +34,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
     Frame {
         pivot: Vec2::new(CR.pivot_x, CR.pivot_h + lift(c)),
         boom_depth: CR.boom_depth,
+        boom_base: d::AT.boom_base,
         tail,
         aframe: AFrame {
             front_foot: Vec2::new(d::CRAWLER_AFRAME_FOOT, house_top(c)),

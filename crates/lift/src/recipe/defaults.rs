@@ -235,6 +235,70 @@ pub const FALL_DROP: f64 = 0.2;
 /// Craneye: the hook's throat radius.
 pub const HOOK_R: f64 = 0.2;
 
+// ── truck-mounted, from the Liebherr LTF 1060-4.1 brochure, page 2 ("Maße · Dimensions") ──
+//
+// Read off the dimensioned side elevation and plan of that page (millimetres there, metres here).
+// Proportions only; the drawing is our own. "Craneye" marks a number the page does not give.
+
+pub const TRUCK_DOC: &str = "Liebherr LTF 1060-4.1 brochure";
+/// Truck length, front bumper to rear end (9255).
+pub const TRUCK_LEN: f64 = 9.255;
+/// Truck width (2550).
+pub const TRUCK_W: f64 = 2.55;
+/// Slew centre from the front bumper: the 9255 less the 3095 behind the slew centre.
+pub const TRUCK_SLEW_FROM_FRONT: f64 = 6.160;
+/// Axles from the front bumper: the front pair at 1460 and 1460 + 1940; the rear group starting
+/// at 1460 + 1940 + 2760 (under the slew centre), pitched 1350.
+pub const TRUCK_AXLE_1: f64 = 1.460;
+pub const TRUCK_AXLE_FRONT_PITCH: f64 = 1.940;
+pub const TRUCK_AXLE_REAR_1: f64 = 6.160;
+pub const TRUCK_AXLE_REAR_PITCH: f64 = 1.350;
+/// Craneye: a road-truck tyre radius (the page gives no tyre size).
+pub const TRUCK_TYRE_R: f64 = 0.54;
+/// Frame top height at the rear (1066); Craneye: the frame rail depth.
+pub const TRUCK_FRAME_TOP: f64 = 1.066;
+pub const TRUCK_FRAME_DEPTH: f64 = 0.3;
+/// Top of the crane subframe, where the superstructure turns (1939).
+pub const TRUCK_DECK: f64 = 1.939;
+/// Driver cab roof height (2895); Craneye: cab length and the bumper (the page shows the cab but
+/// does not dimension its length; about 2.2 m on the drawing).
+pub const TRUCK_CAB_H: f64 = 2.895;
+pub const TRUCK_CAB_L: f64 = 2.2;
+/// Craneye: the cab never takes more than this share of the truck length.
+pub const TRUCK_CAB_SHARE: f64 = 0.24;
+pub const TRUCK_BUMPER_L: f64 = 0.25;
+pub const TRUCK_BUMPER_Y0: f64 = 0.45;
+/// Boom foot behind the slew centre: the 10160 retracted boom ends 2540 behind the slew centre on
+/// the drawing (measured on the page, not dimensioned).
+pub const TRUCK_PIVOT_X: f64 = -2.54;
+/// Boom foot height: the overall height (3965) less half the boom depth.
+pub const TRUCK_PIVOT_H: f64 = 3.515;
+/// Retracted boom, foot to head (10160).
+pub const TRUCK_BOOM_BASE: f64 = 10.16;
+/// Craneye: boom depth as the all-terrain's.
+pub const TRUCK_BOOM_DEPTH: f64 = 0.9;
+/// Tail swing radius (R = 3500), counterweight depth (550), house front ahead of the slew
+/// centre (500); Craneye: counterweight and house heights (under the 3727 top).
+pub const TRUCK_TAIL: f64 = 3.5;
+pub const TRUCK_CW_DEPTH: f64 = 0.55;
+pub const TRUCK_CW_H: f64 = 1.2;
+pub const TRUCK_CW_SLABS: u32 = 2;
+pub const TRUCK_HOUSE_FRONT: f64 = 0.5;
+pub const TRUCK_HOUSE_TOP: f64 = 3.3;
+/// Craneye: house half-width in plan, and the crane cab (beside the boom, ahead of the slew
+/// centre).
+pub const TRUCK_HOUSE_HALF_W: f64 = 1.2;
+pub const TRUCK_CRANE_CAB_X0: f64 = 0.2;
+pub const TRUCK_CRANE_CAB_X1: f64 = 1.9;
+pub const TRUCK_CRANE_CAB_H: f64 = 1.6;
+/// Outrigger stations from the slew centre: the front beams' pivots 3786 ahead; the rear pads
+/// 2750 behind. Transverse base fully out (6810 front, 6840 rear; the front figure).
+pub const TRUCK_OR_FRONT: f64 = 3.786;
+pub const TRUCK_OR_REAR: f64 = 2.75;
+pub const TRUCK_OR_TRANS: f64 = 6.81;
+/// Craneye: the front support jack under the bumper, this far behind the front.
+pub const TRUCK_FRONT_JACK: f64 = 0.35;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -260,7 +324,7 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("crawler_lattice", Source::Erp(PORTED_FROM_ERP)),
     ("crawler_telescopic", Source::Erp(PORTED_FROM_ERP)),
     ("rough_terrain", Source::Provisional(PLACEHOLDER)),
-    ("truck_mounted", Source::Provisional(PLACEHOLDER)),
+    ("truck_mounted", Source::Brochure { document: TRUCK_DOC, page: "2 (Maße · Dimensions)" }),
     ("tower", Source::Provisional(PLACEHOLDER)),
     ("mobile_tower", Source::Provisional(PLACEHOLDER)),
     ("mini_spider", Source::Provisional(PLACEHOLDER)),

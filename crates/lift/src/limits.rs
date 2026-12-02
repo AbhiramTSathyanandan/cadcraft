@@ -179,10 +179,11 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::TruckMounted => Limits {
-            chassis_length: Range::new(5.0, 14.0, 9.0),
-            chassis_width: Range::new(2.0, 2.6, 2.5),
-            axles: Steps::new(2, 5, 3),
-            boom_length: Range::new(8.0, 70.0, 25.0),
+            // LTF 1060-4.1 brochure p. 2: the truck's length and width are the defaults.
+            chassis_length: Range::new(7.0, 14.0, crate::recipe::defaults::TRUCK_LEN),
+            chassis_width: Range::new(2.3, 2.6, crate::recipe::defaults::TRUCK_W),
+            axles: Steps::new(2, 5, 4),
+            boom_length: Range::new(8.0, 70.0, 29.1),
             boom_sections: Steps::new(2, 7, 4),
             jib_kinds: &[SwingAway],
             jib_length: Range::new(4.0, 25.0, 7.0),

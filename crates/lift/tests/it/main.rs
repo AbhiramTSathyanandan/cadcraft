@@ -1,5 +1,6 @@
-//! Snapshot tests: one SVG per crane type and view at the type's defaults, and a second pose
-//! for the four ported types. Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
+//! Snapshot tests: one SVG per crane type and view at the type's defaults, a second pose for the
+//! ported types and each type with its own recipe, and a third, type-specific pose for the new
+//! types. Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
 mod poses;
@@ -11,9 +12,11 @@ use cadcraft_lift::{CraneType, LiftParams, View, build};
 use poses::{default_pose, second_pose, third_pose};
 
 /// Types with a third, type-specific pose snapshot (`_pose3`); each type task adds its type.
-const WITH_THIRD: [CraneType; 0] = [];
+const WITH_THIRD: [CraneType; 1] = [CraneType::TruckMounted];
 
-const PORTED: [CraneType; 4] = [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic];
+/// Types with the second pose snapshot (`_pose2`): the ported four and each new type.
+const WITH_SECOND: [CraneType; 5] =
+    [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic, CraneType::TruckMounted];
 
 fn type_name(t: CraneType) -> String {
     let s = format!("{t:?}");
@@ -42,7 +45,7 @@ fn cases() -> Vec<(String, LiftParams)> {
             if WITH_THIRD.contains(&t) {
                 out.push((format!("{}_{}_pose3", type_name(t), view_name(v)), third_pose(t, v)));
             }
-            if PORTED.contains(&t) {
+            if WITH_SECOND.contains(&t) {
                 out.push((format!("{}_{}_pose2", type_name(t), view_name(v)), second_pose(t, v)));
             }
         }

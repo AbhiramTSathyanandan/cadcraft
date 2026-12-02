@@ -1,7 +1,7 @@
 //! The poses every crane type is drawn in, shared by the snapshots and the lift engineer's review
 //! sheet (Task 4.10a).
 
-use cadcraft_lift::{CraneType, LiftKind, LiftParams, OutriggerPosition, View};
+use cadcraft_lift::{CraneType, JibKind, JibParams, LiftKind, LiftParams, OutriggerPosition, View, limits};
 
 /// The type's defaults.
 pub fn default_pose(t: CraneType, v: View) -> LiftParams {
@@ -24,5 +24,21 @@ pub fn second_pose(t: CraneType, v: View) -> LiftParams {
 /// A pose that shows what is particular to the type; each type task fills in its own. Until
 /// then, the second pose.
 pub fn third_pose(t: CraneType, v: View) -> LiftParams {
-    second_pose(t, v)
+    let mut p = LiftParams::default_for(t, v);
+    let LiftKind::Crane(c) = &mut p.kind else { return p };
+    let l = limits(t);
+    match t {
+        // Boom high and long, the swing-away jib on, outriggers full out on mats, slewed across
+        // the truck in plan.
+        CraneType::TruckMounted => {
+            c.boom.angle_deg = 75.0;
+            c.boom.sections = 6;
+            c.jib = Some(JibParams { kind: JibKind::SwingAway, length_m: l.jib_length.def, offset_deg: l.jib_offset.def });
+            c.outriggers.position = OutriggerPosition::Full;
+            c.outriggers.mats = true;
+            c.slew_deg = if v == View::Plan { 90.0 } else { 0.0 };
+        }
+        _ => return second_pose(t, v),
+    }
+    p
 }

@@ -127,6 +127,7 @@ Phase 3 (posing and the tool sections).
 - `crates/ui-egui/src/canvas/grips.rs`: `lift_ui::grips::draw` after `dyngrips::draw` (Task 3.2c; draws the selected cranes' lift grips and the hover tooltip).
 - `crates/ui-egui/src/palettes.rs` (Task 3.3b): `prop_row` and `edit_field` made `pub(crate)`; `properties_section` calls `lift_ui::panel::section` right after reading the selection (the Lift section at the top of Properties when one lift object is selected).
 - `crates/ui-egui/tests/accessibility_names.rs`: new test `lift_section_fields_are_labelled_and_reachable_by_keyboard` (Task 3.3b).
+- `ATTRIBUTION.md`: rows for the four new truck-mounted snapshots (`truck_mounted_{elevation,plan}_pose{2,3}.svg`) (Task 4.2; `cargo xtask assets`).
 
 ## Build facts
 

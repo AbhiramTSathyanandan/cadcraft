@@ -42,6 +42,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
     Frame {
         pivot: Vec2::new(0.0, base_top(c) + HOUSE_H / 2.0),
         boom_depth: 0.0,
+        boom_base: super::defaults::AT.boom_base,
         tail: super::tail_swing(-HOUSE_HALF_L, HOUSE_HALF_W, None),
         aframe: AFrame { front_foot: o, back_foot: o, apex: o },
         hang: super::Hang::JibTip,

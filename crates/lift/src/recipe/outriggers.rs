@@ -21,7 +21,6 @@ pub(crate) enum Style {
     Box { stations: [f64; 2], full_span: f64 },
     /// As `Box`, plus a single front support jack on the centreline at `front_jack_x`
     /// (truck-mounted).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the truck-mounted recipe (Task 4.2) is its first user"))]
     BoxWithFrontJack { stations: [f64; 2], full_span: f64, front_jack_x: f64 },
     /// Four legs hinged at the body corners, splayed `splay_deg` off the body axis in plan, the
     /// pads `reach_full` from the slew centre fully out.

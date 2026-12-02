@@ -5,7 +5,6 @@ use super::*;
 use crate::params::*;
 use crate::prim::{Part, Piece, Prim, Sink};
 
-const PORTED: [CraneType; 4] = [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic];
 const MM: f64 = 1e-3;
 
 fn crane(t: CraneType, v: View, edit: impl FnOnce(&mut CraneParams)) -> LiftParams {
@@ -37,9 +36,15 @@ fn outline(p: &Prim) -> Vec<Vec2> {
     }
 }
 
+/// The types with a recipe of their own (not the placeholder): the shared geometry tests run on
+/// each of them, and a type task adds its type by flipping `kind`.
+fn drawn() -> Vec<CraneType> {
+    CraneType::ALL.into_iter().filter(|t| !is_placeholder(*t)).collect()
+}
+
 #[test]
 fn boom_tip_matches_trig() {
-    for t in PORTED {
+    for t in drawn() {
         for v in [View::Elevation, View::Plan] {
             for (len, ang) in [(20.0, 0.0), (30.0, 33.0), (45.0, 60.0), (60.0, 85.0)] {
                 let p = crane(t, v, |c| {
@@ -84,7 +89,7 @@ fn jib_tip_is_reported_by_trig_and_carries_the_hook() {
 
 #[test]
 fn hook_hangs_vertical_below_tip() {
-    for t in PORTED {
+    for t in drawn() {
         for slew in [0.0, 180.0] {
             for ang in (0..=85).step_by(5) {
                 let p = crane(t, View::Elevation, |c| {
@@ -116,7 +121,7 @@ fn hook_hangs_vertical_below_tip() {
 #[test]
 fn slew_180_mirrors_superstructure_not_chassis() {
     let upper = [Part::Superstructure, Part::Counterweight, Part::Boom, Part::Jib, Part::Hook];
-    for t in PORTED {
+    for t in drawn() {
         let at = |slew: f64| build(&crane(t, View::Elevation, |c| c.slew_deg = slew));
         let front = at(0.0);
         for (slew, mirrored) in [(180.0, true), (90.0, true), (270.0, true), (89.0, false), (271.0, false)] {
@@ -135,7 +140,7 @@ fn slew_180_mirrors_superstructure_not_chassis() {
 
 #[test]
 fn plan_slew_rotates_the_upper_works_about_the_slew_centre() {
-    for t in PORTED {
+    for t in drawn() {
         let a0 = anchors(&crane(t, View::Plan, |_| {}));
         let a = anchors(&crane(t, View::Plan, |c| c.slew_deg = 90.0));
         assert!(near(a.hook, a0.hook.rotate(std::f64::consts::FRAC_PI_2), MM), "{t:?}");
@@ -516,10 +521,13 @@ fn nothing_is_drawn_below_ground_in_elevation() {
 #[test]
 fn wheels_touch_the_ground_only_off_outriggers() {
     use OutriggerPosition as O;
-    for (pos, on_ground) in [(O::Full, false), (O::Half, false), (O::Retracted, true), (O::None, true)] {
-        let e = build(&crane(CraneType::AllTerrain, View::Elevation, |c| c.outriggers.position = pos));
+    for (t, pos, on_ground) in [CraneType::AllTerrain, CraneType::TruckMounted]
+        .into_iter()
+        .flat_map(|t| [(t, O::Full, false), (t, O::Half, false), (t, O::Retracted, true), (t, O::None, true)])
+    {
+        let e = build(&crane(t, View::Elevation, |c| c.outriggers.position = pos));
         let low = e.iter().filter(|q| q.piece() == Piece::Wheel).map(Prim::min_y).fold(f64::MAX, f64::min);
-        assert_eq!(low.abs() < MM, on_ground, "{pos:?}: wheel bottom at {low}");
+        assert_eq!(low.abs() < MM, on_ground, "{t:?} {pos:?}: wheel bottom at {low}");
         if !on_ground {
             let pads = e.iter().filter(|q| q.piece() == Piece::OutriggerPad).map(Prim::min_y).fold(f64::MAX, f64::min);
             assert!(pads.abs() < MM, "{pos:?}: pads stand on the ground");
@@ -1019,4 +1027,80 @@ fn spider_legs_reach_grows_with_position() {
     }
     assert!(reaches[0] < reaches[1] && reaches[1] < reaches[2], "{reaches:?}");
     assert!((reaches[2] - 4.0).abs() < 1e-9 && ((reaches[0] + reaches[2]) / 2.0 - reaches[1]).abs() < 1e-9, "{reaches:?}");
+}
+
+// ---------- Task 4.2: truck-mounted ----------
+
+/// The x range a set of primitives covers.
+fn x_range(prims: &[Prim]) -> (f64, f64) {
+    prims.iter().flat_map(outline).map(|q| q.x).fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+}
+
+fn pieces(prims: &[Prim], piece: Piece) -> Vec<Prim> {
+    prims.iter().filter(|q| q.piece() == piece).cloned().collect()
+}
+
+#[test]
+fn must_show_truck_mounted() {
+    let t = CraneType::TruckMounted;
+    let p = LiftParams::default_for(t, View::Elevation);
+    let e = build(&p);
+    let LiftKind::Crane(c) = &p.clone().clamped().kind else { panic!("not a crane") };
+    // A commercial truck with its own cab, at the front.
+    let (rear, front) = x_range(&pieces(&e, Piece::CarrierBody));
+    let len = front - rear;
+    let cab = pieces(&e, Piece::DriverCab);
+    assert!(!cab.is_empty() && cab.iter().all(|q| q.part() == Part::Chassis), "a driver cab on the chassis");
+    let (cab0, cab1) = x_range(&cab);
+    assert!(cab0 >= front - 0.25 * len - MM && cab1 <= front + MM, "the cab is in the front quarter: {cab0}..{cab1} of {rear}..{front}");
+    // The crane on the rear deck.
+    assert!(pieces(&e, Piece::CraneCab).iter().any(|q| q.part() == Part::Superstructure), "a crane cab on the superstructure");
+    assert!(count(&e, Piece::BoomSection) > 0, "a telescopic boom");
+    assert!((rear + front) / 2.0 > 0.0, "the slew centre is behind the chassis middle (the crane on the rear deck)");
+    assert_eq!(count(&e, Piece::Wheel), c.chassis.axles as usize, "one wheel per axle");
+    // At boom angle 0, slew 0, the boom lies over the cab.
+    let flat = build(&crane(t, View::Elevation, |c| c.boom.angle_deg = 0.0));
+    let boom = of_part(&flat, Part::Boom);
+    let (b0, b1) = x_range(&boom);
+    assert!(b0 <= cab0 && b1 >= cab1, "the boom covers the cab: boom {b0}..{b1}, cab {cab0}..{cab1}");
+    let roof = pieces(&flat, Piece::DriverCab).iter().flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
+    let low = boom.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+    assert!(low > roof, "the boom lies above the cab roof: boom bottom {low}, roof {roof}");
+    // Plan at Full: four outrigger pads and the front jack's.
+    let plan = build(&crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Full));
+    assert_eq!(count(&plan, Piece::OutriggerPad), 5, "four pads and the front jack pad");
+    assert_eq!(count(&plan, Piece::FrontJack), 1);
+}
+
+#[test]
+fn truck_axles_draw_that_many_wheels() {
+    for n in 2..=5 {
+        for v in [View::Elevation, View::Plan] {
+            let p = crane(CraneType::TruckMounted, v, |c| c.chassis.axles = n);
+            let wheels = count(&build(&p), Piece::Wheel);
+            let want = if v == View::Elevation { n as usize } else { 2 * n as usize };
+            assert_eq!(wheels, want, "{n} axles, {v:?}");
+        }
+    }
+}
+
+#[test]
+fn truck_crane_sits_behind_the_cab() {
+    let l = crate::limits(CraneType::TruckMounted).chassis_length;
+    let mut len = l.min;
+    while len <= l.max + 1e-9 {
+        for axles in 2..=5 {
+            let e = build(&crane(CraneType::TruckMounted, View::Elevation, |c| {
+                c.chassis.length_m = len;
+                c.chassis.axles = axles;
+            }));
+            assert!(count(&e, Piece::House) > 0 && count(&e, Piece::DriverCab) > 0 && count(&e, Piece::CraneCab) > 0, "length {len}");
+            let (h0, h1) = x_range(&pieces(&e, Piece::House));
+            let (c0, _) = x_range(&pieces(&e, Piece::DriverCab));
+            assert!(h1 < c0, "length {len}, {axles} axles: the house {h0}..{h1} overlaps the cab from {c0}");
+            let (_, cc1) = x_range(&pieces(&e, Piece::CraneCab));
+            assert!(cc1 < c0, "length {len}: the crane cab reaches the driver cab");
+        }
+        len += 0.5;
+    }
 }
