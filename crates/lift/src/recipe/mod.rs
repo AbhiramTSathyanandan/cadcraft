@@ -1,9 +1,9 @@
 //! Recipes: a lift object's parameters turned into drawn primitives.
 //!
-//! A crane is a chassis recipe (`carrier`, `crawler`) plus a boom recipe (`boom_telescopic`,
-//! `boom_lattice`) plus the `hook`, as in the ERP's lift-plan sheet where what the crane stands
-//! on and what its boom is made of are independent. The six types without their own recipe yet
-//! are drawn by `generic`.
+//! Each crane type is drawn by its [`Kind`]: the ported types are a chassis recipe (`carrier`,
+//! `crawler`) plus a boom recipe (`boom_telescopic`, `boom_lattice`) plus the `hook`, as in the
+//! ERP's lift-plan sheet where what the crane stands on and what its boom is made of are
+//! independent. The types without their own recipe yet are drawn by `generic`.
 //!
 //! Coordinates are metres. Elevation: origin at the slew centre on the ground, +x the chassis
 //! front, +y up. Plan: origin at the slew centre, +x the chassis front, +y the crane's left.
@@ -33,6 +33,8 @@ pub struct Anchors {
     pub boom_tip: Vec2,
     /// The boom tip when there is no jib.
     pub jib_tip: Vec2,
+    /// Where the hoist line leaves the crane: the jib tip, or a trolley (towers).
+    pub hang: Vec2,
     pub hook: Vec2,
     /// Horizontal distance from the slew centre to the hook.
     pub radius_m: f64,
@@ -59,7 +61,7 @@ pub fn anchors(p: &LiftParams) -> Anchors {
     let p = p.clone().clamped();
     let LiftKind::Crane(c) = &p.kind else {
         let o = Vec2::ZERO;
-        return Anchors { slew_centre: o, boom_pivot: o, boom_tip: o, jib_tip: o, hook: o, radius_m: 0.0, tail_swing_m: 0.0 };
+        return Anchors { slew_centre: o, boom_pivot: o, boom_tip: o, jib_tip: o, hang: o, hook: o, radius_m: 0.0, tail_swing_m: 0.0 };
     };
     let pose = Pose::of(c);
     let place = |v: Vec2| -> Vec2 {
@@ -74,6 +76,7 @@ pub fn anchors(p: &LiftParams) -> Anchors {
         boom_pivot: place(pose.frame.pivot),
         boom_tip: place(pose.tip),
         jib_tip: place(pose.jib_tip),
+        hang: place(pose.hang),
         hook: place(pose.hook),
         radius_m: pose.hook.x.abs(),
         tail_swing_m: pose.frame.tail,
@@ -88,31 +91,63 @@ pub fn faces_rear(slew_deg: f64) -> bool {
 
 /// A type drawn by the placeholder recipe (`generic`) until it gets its own.
 pub fn is_placeholder(t: CraneType) -> bool {
-    family(t).0 == Chassis::Generic
+    kind(t) == Kind::Generic
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Chassis {
-    Carrier,
-    Crawler,
+/// How a crane type is drawn: the recipe it dispatches to. Each type task adds its type's own
+/// variant (`RoughTerrain`, `TruckMounted`, `Tower`, `MobileTower`, `MiniSpider`,
+/// `PickAndCarry`) when its recipe lands, and takes the type out of `Generic`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    Carrier(Boom),
+    Crawler(Boom),
+    /// The placeholder outline (`generic.rs`), until the type gets its own recipe.
     Generic,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Boom {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Boom {
     Telescopic,
     Lattice,
     Line,
 }
 
-fn family(t: CraneType) -> (Chassis, Boom) {
+/// The recipe of `t`. The six types without their own recipe yet are `Generic`; each type task
+/// switches its type to its own `Kind`.
+pub(crate) fn kind(t: CraneType) -> Kind {
     match t {
-        CraneType::AllTerrain => (Chassis::Carrier, Boom::Telescopic),
-        CraneType::WheeledLattice => (Chassis::Carrier, Boom::Lattice),
-        CraneType::CrawlerLattice => (Chassis::Crawler, Boom::Lattice),
-        CraneType::CrawlerTelescopic => (Chassis::Crawler, Boom::Telescopic),
-        _ => (Chassis::Generic, Boom::Line),
+        CraneType::AllTerrain => Kind::Carrier(Boom::Telescopic),
+        CraneType::WheeledLattice => Kind::Carrier(Boom::Lattice),
+        CraneType::CrawlerLattice => Kind::Crawler(Boom::Lattice),
+        CraneType::CrawlerTelescopic => Kind::Crawler(Boom::Telescopic),
+        CraneType::RoughTerrain
+        | CraneType::TruckMounted
+        | CraneType::Tower
+        | CraneType::MobileTower
+        | CraneType::MiniSpider
+        | CraneType::PickAndCarry => Kind::Generic,
     }
+}
+
+/// The boom recipe of a kind.
+fn boom_of(k: Kind) -> Boom {
+    match k {
+        Kind::Carrier(b) | Kind::Crawler(b) => b,
+        _ => Boom::Line,
+    }
+}
+
+/// Where the hoist line leaves the crane. The tower types add `Trolley` (a point on the boom or
+/// jib) with their recipes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Hang {
+    JibTip,
+}
+
+/// Height above ground of the hang point of `c` as it is: how far the hook can be lowered.
+pub(crate) fn hang_height(c: &CraneParams) -> f64 {
+    let y = Pose::of(c).hang.y;
+    if y.is_finite() { y.max(0.0) } else { 0.0 }
 }
 
 /// What a chassis gives the upper works, facing +x in elevation.
@@ -126,6 +161,8 @@ pub(crate) struct Frame {
     pub tail: f64,
     /// The mast a lattice boom's pendants run from.
     pub aframe: AFrame,
+    /// Where the hoist line leaves the crane.
+    pub hang: Hang,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -141,15 +178,17 @@ pub(crate) struct Pose {
     pub dir: Vec2,
     pub tip: Vec2,
     pub jib_tip: Vec2,
+    /// Where the hoist line leaves the crane: the jib tip, or the trolley on the boom or jib.
+    pub hang: Vec2,
     pub hook: Vec2,
 }
 
 impl Pose {
     pub(crate) fn of(c: &CraneParams) -> Pose {
-        let frame = match family(c.crane_type).0 {
-            Chassis::Carrier => carrier::frame(c),
-            Chassis::Crawler => crawler::frame(c),
-            Chassis::Generic => generic::frame(c),
+        let frame = match kind(c.crane_type) {
+            Kind::Carrier(_) => carrier::frame(c),
+            Kind::Crawler(_) => crawler::frame(c),
+            _ => generic::frame(c),
         };
         let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
         let tip = frame.pivot + dir * c.boom.length_m;
@@ -157,8 +196,11 @@ impl Pose {
             Some(j) => tip + Vec2::from_angle((c.boom.angle_deg - j.offset_deg).to_radians()) * j.length_m,
             None => tip,
         };
-        let hook = Vec2::new(jib_tip.x, (jib_tip.y - c.hook_drop_m).max(0.0));
-        Pose { frame, dir, tip, jib_tip, hook }
+        let hang = match frame.hang {
+            Hang::JibTip => jib_tip,
+        };
+        let hook = Vec2::new(hang.x, (hang.y - c.hook_drop_m).max(0.0));
+        Pose { frame, dir, tip, jib_tip, hang, hook }
     }
 }
 
@@ -186,42 +228,43 @@ impl Member {
 
 fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
     let pose = Pose::of(c);
-    let (chassis, boom) = family(c.crane_type);
+    let k = kind(c.crane_type);
+    let boom = boom_of(k);
     let mut base = Sink::new(Part::Chassis);
     let mut up = Sink::new(Part::Superstructure);
     match view {
         View::Elevation => {
-            match chassis {
-                Chassis::Carrier => {
+            match k {
+                Kind::Carrier(_) => {
                     carrier::chassis_elevation(c, &mut base);
                     carrier::upper_elevation(c, &mut up);
                 }
-                Chassis::Crawler => {
+                Kind::Crawler(_) => {
                     crawler::chassis_elevation(c, &mut base);
                     crawler::upper_elevation(c, &mut up);
                 }
-                Chassis::Generic => {
+                _ => {
                     generic::chassis_elevation(c, &mut base);
                     generic::upper_elevation(&pose.frame, &mut up);
                 }
             }
             let m = Member { foot: pose.frame.pivot, axis: pose.dir, length: c.boom.length_m, depth: pose.frame.boom_depth };
             boom_elevation(c, boom, &pose, &m, &mut up);
-            hook::elevation(pose.jib_tip, pose.hook, &mut up);
+            hook::elevation(pose.hang, pose.hook, &mut up);
             let mirror = faces_rear(c.slew_deg);
             base.prims.extend(up.prims.into_iter().map(|p| if mirror { p.mirrored_x() } else { p }));
         }
         View::Plan => {
-            match chassis {
-                Chassis::Carrier => {
+            match k {
+                Kind::Carrier(_) => {
                     carrier::chassis_plan(c, &mut base);
                     carrier::upper_plan(c, &mut up);
                 }
-                Chassis::Crawler => {
+                Kind::Crawler(_) => {
                     crawler::chassis_plan(c, &mut base);
                     crawler::upper_plan(c, &mut up);
                 }
-                Chassis::Generic => {
+                _ => {
                     generic::chassis_plan(c, &mut base);
                     generic::upper_plan(&mut up);
                 }

@@ -34,6 +34,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
             back_foot: Vec2::new(cw_front(), house_top()),
             apex: Vec2::new(-CR.tail * d::AFRAME_BACK, house_base() + d::CRAWLER_AFRAME_H),
         },
+        hang: super::Hang::JibTip,
     }
 }
 

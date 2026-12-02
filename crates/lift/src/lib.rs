@@ -18,6 +18,7 @@ pub use grips::{DragMods, GripId, GripShape, LiftGrip, Reach};
 pub use limits::{Limits, MAX_LABEL_CHARS, ObjectLimits, Range, Steps, limits, object_limits};
 pub use params::*;
 pub use prim::{Part, Piece, Prim};
+pub use recipe::defaults::{PROVENANCE, Source, proportion_source};
 pub use recipe::{Anchors, anchors, build, faces_rear, is_placeholder};
 
 #[cfg(test)]

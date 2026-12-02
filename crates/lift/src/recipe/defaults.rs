@@ -234,3 +234,66 @@ pub const FALL_SPREAD: f64 = 0.12;
 pub const FALL_DROP: f64 = 0.2;
 /// Craneye: the hook's throat radius.
 pub const HOOK_R: f64 = 0.2;
+
+// ── where each type's and each part's proportions come from ──
+
+/// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
+/// engineer knows which shapes rest on a source and which on our estimate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The ERP's own drawing code: file and lines.
+    Erp(&'static str),
+    /// A manufacturer's published brochure: its title and the page read (proportions only).
+    Brochure { document: &'static str, page: &'static str },
+    /// Craneye's own estimate: what is assumed and why. Replaced when a source arrives.
+    Provisional(&'static str),
+}
+
+const PORTED_FROM_ERP: &str = "drawing.ts:15-40 + LiftPlanSheet.tsx CarrierBase/CrawlerBase";
+const PLACEHOLDER: &str = "placeholder outline: the type has no recipe of its own yet";
+
+/// One entry per crane type (its snake_case name) and per drawn part family (`jib.*`,
+/// `superlift.*`, `outriggers.*`). Each type and part task replaces its entries.
+pub const PROVENANCE: &[(&str, Source)] = &[
+    ("all_terrain", Source::Erp(PORTED_FROM_ERP)),
+    ("wheeled_lattice", Source::Erp(PORTED_FROM_ERP)),
+    ("crawler_lattice", Source::Erp(PORTED_FROM_ERP)),
+    ("crawler_telescopic", Source::Erp(PORTED_FROM_ERP)),
+    ("rough_terrain", Source::Provisional(PLACEHOLDER)),
+    ("truck_mounted", Source::Provisional(PLACEHOLDER)),
+    ("tower", Source::Provisional(PLACEHOLDER)),
+    ("mobile_tower", Source::Provisional(PLACEHOLDER)),
+    ("mini_spider", Source::Provisional(PLACEHOLDER)),
+    ("pick_and_carry", Source::Provisional(PLACEHOLDER)),
+    ("jib.fixed_fly", Source::Provisional("not drawn yet")),
+    ("jib.luffing", Source::Provisional("not drawn yet")),
+    ("jib.swing_away", Source::Provisional("not drawn yet")),
+    ("superlift.tray", Source::Provisional("not drawn yet")),
+    ("superlift.wagon", Source::Provisional("not drawn yet")),
+    ("outriggers.box", Source::Erp("LiftPlanSheet.tsx CarrierBase (carrier outriggers, ported in Phase 2)")),
+    ("outriggers.front_jack", Source::Provisional("not drawn yet")),
+    ("outriggers.legs", Source::Provisional("not drawn yet")),
+];
+
+/// The PROVENANCE key of a crane type: its snake_case name (`all_terrain`).
+fn type_key(t: crate::params::CraneType) -> String {
+    let mut out = String::new();
+    for (i, ch) in format!("{t:?}").chars().enumerate() {
+        if ch.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
+/// Where the proportions of crane type `t` come from, in words, for the review sheet.
+pub fn proportion_source(t: crate::params::CraneType) -> String {
+    let key = type_key(t);
+    match PROVENANCE.iter().find(|(k, _)| *k == key).map(|(_, s)| *s) {
+        Some(Source::Erp(at)) => format!("ERP drawing code: {at}"),
+        Some(Source::Brochure { document, page }) => format!("Brochure: {document}, page {page}"),
+        Some(Source::Provisional(why)) => format!("Provisional: {why}"),
+        None => "Provisional: no source recorded".to_string(),
+    }
+}

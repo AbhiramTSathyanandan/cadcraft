@@ -2,11 +2,16 @@
 //! for the four ported types. Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
+mod poses;
 mod svg;
 
 use std::path::PathBuf;
 
-use cadcraft_lift::{CraneType, LiftKind, LiftParams, OutriggerPosition, View, build};
+use cadcraft_lift::{CraneType, LiftParams, View, build};
+use poses::{default_pose, second_pose, third_pose};
+
+/// Types with a third, type-specific pose snapshot (`_pose3`); each type task adds its type.
+const WITH_THIRD: [CraneType; 0] = [];
 
 const PORTED: [CraneType; 4] = [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic];
 
@@ -29,24 +34,14 @@ fn view_name(v: View) -> &'static str {
     }
 }
 
-/// Boom angle 30°, slew 180°, outriggers half out where the type has them.
-fn second_pose(t: CraneType, v: View) -> LiftParams {
-    let mut p = LiftParams::default_for(t, v);
-    if let LiftKind::Crane(c) = &mut p.kind {
-        c.boom.angle_deg = 30.0;
-        c.slew_deg = 180.0;
-        if cadcraft_lift::limits(t).outriggers.contains(&OutriggerPosition::Half) {
-            c.outriggers.position = OutriggerPosition::Half;
-        }
-    }
-    p
-}
-
 fn cases() -> Vec<(String, LiftParams)> {
     let mut out = Vec::new();
     for t in CraneType::ALL {
         for v in [View::Elevation, View::Plan] {
-            out.push((format!("{}_{}", type_name(t), view_name(v)), LiftParams::default_for(t, v)));
+            out.push((format!("{}_{}", type_name(t), view_name(v)), default_pose(t, v)));
+            if WITH_THIRD.contains(&t) {
+                out.push((format!("{}_{}_pose3", type_name(t), view_name(v)), third_pose(t, v)));
+            }
             if PORTED.contains(&t) {
                 out.push((format!("{}_{}_pose2", type_name(t), view_name(v)), second_pose(t, v)));
             }

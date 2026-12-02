@@ -194,20 +194,25 @@ fn pressing_enter_takes_elevation_and_no_rotation() {
 }
 
 #[test]
-fn placeholder_types_say_so_when_placed() {
-    let mut s = Session::new();
-    let tower = s.execute("lift.place.tower", &json!({"at": [0, 0]})).unwrap();
-    let note = tower["note"].as_str().unwrap_or_default();
-    assert!(note.contains("Tower crane") && note.contains("simple outline"), "{tower}");
-    let at = s.execute("lift.place.all_terrain", &json!({"at": [0, 0]})).unwrap();
-    assert!(at.get("note").is_none(), "{at}");
-    // The interactive form says it on the command line.
-    s.start("lift.place.mini_spider").unwrap();
-    for i in [Input::Enter, Input::Point(Vec2::new(0.0, 0.0)), Input::Enter] {
-        s.input(i).unwrap();
+fn placement_note_follows_is_placeholder() {
+    // From Phase 4 on, a type stops saying "simple outline" the moment its own recipe lands
+    // (`is_placeholder` turns false); this test follows by itself.
+    use cadcraft_engine::doc::lift::is_placeholder;
+    for (id, placed) in TOOLS {
+        let Placed::Crane(t) = placed else { continue };
+        let mut s = Session::new();
+        let r = s.execute(id, &json!({"at": [0, 0]})).unwrap();
+        let note = r.get("note").and_then(Value::as_str).unwrap_or_default();
+        assert_eq!(note.contains("simple outline"), is_placeholder(t), "{id}: {r}");
+        assert_eq!(r.get("note").is_some(), is_placeholder(t), "{id}: {r}");
+        // The interactive form says it on the command line, or says nothing of the kind.
+        s.start(id).unwrap();
+        for i in [Input::Enter, Input::Point(Vec2::new(0.0, 0.0)), Input::Enter] {
+            s.input(i).unwrap();
+        }
+        let said = s.log.join("\n");
+        assert_eq!(said.contains("simple outline"), is_placeholder(t), "{id}: {said}");
     }
-    let said = s.log.join("\n");
-    assert!(said.contains("simple outline"), "{said}");
 }
 
 #[test]
@@ -582,4 +587,62 @@ fn hostile_part_command_params_never_panic() {
         let p = s.doc().unwrap().lift_of(h).cloned().unwrap();
         assert_eq!(p.clone().clamped(), p, "{id}: out of range");
     }
+}
+
+/// Task 4.0, Review Focus 1: a crane saved by an earlier build, whose block holds the geometry an
+/// older recipe drew (fingerprint-consistent), opens with exactly that geometry; its first edit
+/// redraws it with the current recipe; one undo puts the saved geometry back.
+#[test]
+fn crane_saved_with_older_geometry_opens_as_saved_then_redraws() {
+    cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
+        read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
+        write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
+        plot: None,
+    });
+    let mut s = Session::new();
+    let h = handle_of(&s.execute("lift.place.tower", &json!({"at": [100, 200]})).unwrap());
+    // What an older recipe drew: the same kinds of entities in the same order, elsewhere.
+    let name = match &s.doc().unwrap().entity(h).unwrap().kind {
+        EntityKind::Insert(i) => i.block.clone(),
+        k => panic!("{k:?}"),
+    };
+    {
+        let d = s.doc_mut().unwrap();
+        let old = d.block(&name).cloned().unwrap();
+        let mut blk = (*old).clone();
+        let mut store = cadcraft_engine::doc::EntityStore::new();
+        for e in old.entities.iter() {
+            let mut e = (**e).clone();
+            e.kind.transform(&cadcraft_engine::geom::Mat3::translate(Vec2::new(250.0, 0.0)));
+            store.push(e);
+        }
+        blk.entities = store;
+        d.blocks.insert(name.clone(), std::sync::Arc::new(blk));
+    }
+    let saved_kinds = |s: &Session, h: Handle| -> Vec<EntityKind> {
+        let d = s.doc().unwrap();
+        let EntityKind::Insert(i) = &d.entity(h).unwrap().kind else { panic!("not a reference") };
+        d.block(&i.block).unwrap().entities.iter().map(|e| e.kind.clone()).collect()
+    };
+    let older = saved_kinds(&s, h);
+    let data = s.execute("document.bytes", &json!({"format": "dxf"})).unwrap()["data"].as_str().unwrap().to_string();
+    s.execute("open", &json!({"data": data, "name": "older.dxf"})).unwrap();
+    let crane = s
+        .doc()
+        .unwrap()
+        .model
+        .iter()
+        .map(|e| e.handle)
+        .find(|h| s.doc().unwrap().lift_of(*h).is_some())
+        .expect("the crane came back as a lift object");
+    let reopened = saved_kinds(&s, crane);
+    assert_eq!(reopened.len(), older.len());
+    for (a, b) in reopened.iter().zip(&older) {
+        assert_eq!(format!("{a:?}"), format!("{b:?}"), "the saved geometry was not kept as saved");
+    }
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"slewDeg": 90}})).unwrap();
+    let redrawn = saved_kinds(&s, crane);
+    assert_ne!(format!("{redrawn:?}"), format!("{older:?}"), "the edit did not redraw the crane");
+    s.undo().unwrap();
+    assert_eq!(format!("{:?}", saved_kinds(&s, crane)), format!("{older:?}"), "one undo did not bring the saved geometry back");
 }

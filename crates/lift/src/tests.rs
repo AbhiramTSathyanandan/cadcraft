@@ -105,7 +105,8 @@ fn options_a_type_does_not_take_are_removed_or_reset() {
     assert_eq!(tower.outriggers.position, OutriggerPosition::None);
     assert!(!tower.outriggers.mats);
     assert!(tower.boom.trolley_m <= tower.boom.length_m, "the trolley stays on the jib");
-    assert!(tower.hook_drop_m <= tower.chassis.mast_height_m);
+    // The hook may go down to the ground and no further (Phase 4): the drop stops at the hang point.
+    assert!(tower.hook_drop_m <= crate::recipe::hang_height(tower) + 1e-9);
 
     let spider = with_crane(CraneType::MiniSpider, |c| c.outriggers.position = OutriggerPosition::None).clamped();
     assert_eq!(crane(&spider).outriggers.position, OutriggerPosition::Full);
@@ -119,13 +120,16 @@ fn options_a_type_does_not_take_are_removed_or_reset() {
 }
 
 #[test]
-fn hook_drop_never_exceeds_the_boom_tip_height() {
+fn hook_drop_never_puts_the_hook_below_ground() {
     for t in CraneType::ALL {
         let p = wild(t).clamped();
         let c = crane(&p);
-        let base = if matches!(t, CraneType::Tower | CraneType::MobileTower) { c.chassis.mast_height_m } else { 0.0 };
-        let tip = base + c.boom.length_m * c.boom.angle_deg.to_radians().sin();
-        assert!(c.hook_drop_m <= tip + 1e-9, "{t:?}");
+        // The drop is held to the hang point's height (Phase 4, Open question 2): the hook may
+        // reach the ground and no lower.
+        assert!(c.hook_drop_m <= crate::recipe::hang_height(c) + 1e-9, "{t:?}");
+        let deepest = with_crane(t, |c| c.hook_drop_m = f64::MAX).clamped();
+        let hook = crate::anchors(&deepest).hook;
+        assert!(hook.y.abs() < 1e-9, "{t:?}: the hook stops at {} above the ground", hook.y);
     }
 }
 

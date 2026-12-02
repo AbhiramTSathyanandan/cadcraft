@@ -94,6 +94,9 @@ pub struct Limits {
     pub hook_drop: Range,
     /// The hook can drop from the boom tip; towers and mobile towers add the mast height.
     pub mast_adds_tip_height: bool,
+    /// The upper works slew. False for a type whose boom is fixed to its carrier (pick-and-carry,
+    /// Task 4.6); such a type offers no slew grip.
+    pub slews: bool,
 }
 
 use JibKind::{FixedFly, Luffing, SwingAway};
@@ -130,6 +133,7 @@ fn base() -> Limits {
         pad: Range::fixed(0.0),
         hook_drop: Range::new(0.0, f64::MAX, 4.0),
         mast_adds_tip_height: false,
+        slews: true,
     }
 }
 

@@ -77,7 +77,7 @@ pub fn grips(p: &LiftParams) -> Vec<LiftGrip> {
     let LiftKind::Crane(c) = &p.kind else { return Vec::new() };
     let a = anchors(&p);
     let grip = |id, at, shape| LiftGrip { id, at, shape };
-    match p.view {
+    let mut out = match p.view {
         View::Elevation => {
             let tail_x = if faces_rear(c.slew_deg) { a.tail_swing_m } else { -a.tail_swing_m };
             let mut out = vec![
@@ -95,6 +95,48 @@ pub fn grips(p: &LiftParams) -> Vec<LiftGrip> {
             grip(GripId::Slew, Vec2::from_angle(c.slew_deg.to_radians()) * -a.tail_swing_m, GripShape::Turn),
             grip(GripId::BoomLength, a.boom_tip, GripShape::Square),
         ],
+    };
+    // Only what can move has a grip: no boom-angle grip on a fixed boom, no slew grip on a type
+    // that does not slew.
+    out.retain(|g| offers(c, g.id));
+    out
+}
+
+/// Whether the type of `c` lets grip `id` move anything.
+fn offers(c: &CraneParams, id: GripId) -> bool {
+    let l = limits(c.crane_type);
+    match id {
+        GripId::BoomAngle => l.boom_angle.min < l.boom_angle.max,
+        GripId::Slew => l.slews,
+        _ => true,
+    }
+}
+
+/// How a crane type is named in a message.
+fn type_word(t: crate::params::CraneType) -> &'static str {
+    use crate::params::CraneType as T;
+    match t {
+        T::AllTerrain => "all-terrain",
+        T::RoughTerrain => "rough-terrain",
+        T::TruckMounted => "truck-mounted",
+        T::CrawlerLattice => "lattice-boom crawler",
+        T::CrawlerTelescopic => "telescopic crawler",
+        T::WheeledLattice => "wheeled lattice-boom",
+        T::Tower => "tower",
+        T::MobileTower => "mobile tower",
+        T::MiniSpider => "mini crawler (spider)",
+        T::PickAndCarry => "pick-and-carry",
+    }
+}
+
+/// How a grip is named in a message.
+fn grip_word(id: GripId) -> &'static str {
+    match id {
+        GripId::Slew => "slew",
+        GripId::BoomAngle => "boom angle",
+        GripId::BoomLength => "boom tip",
+        GripId::JibOffset => "jib offset",
+        GripId::HookDrop => "hook drop",
     }
 }
 
@@ -106,7 +148,9 @@ pub fn drag(p: &LiftParams, id: GripId, to: Vec2, mods: DragMods) -> LiftParams 
         return p;
     }
     let view = p.view;
-    if let LiftKind::Crane(c) = &mut p.kind {
+    if let LiftKind::Crane(c) = &mut p.kind
+        && offers(c, id)
+    {
         match view {
             View::Elevation => drag_elevation(c, id, to, mods),
             View::Plan => drag_plan(c, id, to),
@@ -129,7 +173,8 @@ fn fold_deg(deg: f64) -> f64 {
 
 fn drag_elevation(c: &mut CraneParams, id: GripId, to: Vec2, mods: DragMods) {
     if id == GripId::Slew {
-        c.slew_deg = if to.x < 0.0 { 180.0 } else { 0.0 };
+        // The tail follows the cursor (Phase 4 ruling 2): tail on the left is the boom facing +x.
+        c.slew_deg = if to.x < 0.0 { 0.0 } else { 180.0 };
         return;
     }
     // Everything else is measured with the upper works facing +x.
@@ -190,6 +235,9 @@ pub fn set_value(p: &LiftParams, id: GripId, value: f64) -> Result<LiftParams, S
     let LiftKind::Crane(c) = &mut p.kind else {
         return Err("Only a crane has grips.".to_string());
     };
+    if !offers(c, id) {
+        return Err(format!("A {} crane has no {} grip.", type_word(c.crane_type), grip_word(id)));
+    }
     match id {
         GripId::Slew => c.slew_deg = value,
         GripId::BoomAngle => c.boom.angle_deg = value,
@@ -543,15 +591,14 @@ mod tests {
             let a = anchors(&p);
             let up = drag(&p, GripId::HookDrop, a.jib_tip + Vec2::new(0.0, 10.0), DragMods::default());
             assert_eq!(crane(&up).hook_drop_m, 0.0, "{t:?}: dragged above the tip");
-            // Clamping holds the drop to the boom tip's height above its foot (Task 2.1), so the
-            // hook goes as low as that allows and no lower however far down the cursor is.
+            // Dragged below the ground, the hook stops on it (Phase 4, Open question 2).
             let down = drag(&p, GripId::HookDrop, Vec2::new(a.hook.x, -50.0), DragMods::default());
             let lowest = with(t, View::Elevation, |c| {
                 add_jib(c);
                 c.hook_drop_m = f64::MAX;
             });
             assert_eq!(crane(&down).hook_drop_m, crane(&lowest).hook_drop_m, "{t:?}: dragged below ground");
-            assert!(anchors(&down).hook.y >= 0.0 && anchors(&down).hook.y <= a.hook.y, "{t:?}: dragged below ground");
+            assert!(anchors(&down).hook.y.abs() < 1e-9, "{t:?}: dragged below ground, the hook stops at {}", anchors(&down).hook.y);
         }
     }
 
@@ -582,7 +629,11 @@ mod tests {
                         match v {
                             View::Elevation => {
                                 on(GripId::HookDrop, a.hook);
-                                on(GripId::BoomAngle, a.boom_pivot.mid(a.boom_tip));
+                                let open = limits(t).boom_angle.min < limits(t).boom_angle.max;
+                                assert_eq!(at(GripId::BoomAngle).is_some(), open, "{why}");
+                                if open {
+                                    on(GripId::BoomAngle, a.boom_pivot.mid(a.boom_tip));
+                                }
                                 assert_eq!(at(GripId::JibOffset).is_some(), has_jib, "{why}");
                                 if has_jib {
                                     on(GripId::JibOffset, a.jib_tip);
@@ -617,14 +668,38 @@ mod tests {
     }
 
     #[test]
-    fn elevation_slew_grip_has_two_positions() {
+    fn elevation_slew_grip_tail_follows_the_cursor() {
+        // Phase 4 ruling 2: in both views the tail follows the cursor. In elevation there are two
+        // positions: tail on the left (boom facing +x) or tail on the right (boom to the rear).
         for slew in [0.0, 180.0] {
             let p = with(CraneType::AllTerrain, View::Elevation, |c| c.slew_deg = slew);
-            let back = drag(&p, GripId::Slew, Vec2::new(-5.0, 2.0), DragMods::default());
-            assert!(faces_rear(crane(&back).slew_deg));
-            let front = drag(&p, GripId::Slew, Vec2::new(5.0, 2.0), DragMods::default());
-            assert!(!faces_rear(crane(&front).slew_deg));
+            for x in [-5.0, 5.0] {
+                let q = drag(&p, GripId::Slew, Vec2::new(x, 2.0), DragMods::default());
+                let tail = grip(&q, GripId::Slew).map_or(f64::NAN, |g| g.at.x);
+                assert!(tail * x > 0.0, "slew {slew}: cursor at x {x}, tail at x {tail}");
+                assert_eq!(faces_rear(crane(&q).slew_deg), x > 0.0, "slew {slew}: cursor at x {x}");
+            }
         }
+    }
+
+    #[test]
+    fn fixed_angle_types_offer_no_boom_angle_grip() {
+        let mut found = false;
+        for t in CraneType::ALL {
+            let r = limits(t).boom_angle;
+            for v in [View::Elevation, View::Plan] {
+                let p = LiftParams::default_for(t, v);
+                let has = grip(&p, GripId::BoomAngle).is_some();
+                if r.min >= r.max {
+                    found = true;
+                    assert!(!has, "{t:?} {v:?}: a boom-angle grip on a fixed boom");
+                    assert_eq!(drag(&p, GripId::BoomAngle, Vec2::new(3.0, 9.0), DragMods::default()), p.clone().clamped(), "{t:?}");
+                    let e = set_value(&p, GripId::BoomAngle, 20.0).err().unwrap_or_default();
+                    assert!(e.contains("boom angle"), "{t:?}: {e:?}");
+                }
+            }
+        }
+        assert!(found, "the tower has a fixed boom angle");
     }
 
     #[test]

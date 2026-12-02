@@ -600,7 +600,9 @@ fn build_is_total_and_deterministic_for_every_kind() {
 
 #[test]
 fn placeholder_types_still_draw_chassis_boom_and_hook() {
-    for t in CraneType::ALL.into_iter().filter(|t| !PORTED.contains(t)) {
+    // The types still drawn by the placeholder recipe; each type task takes one out (an empty set
+    // is fine once all ten have their own recipe).
+    for t in CraneType::ALL.into_iter().filter(|t| is_placeholder(*t)) {
         for v in [View::Elevation, View::Plan] {
             let p = LiftParams::default_for(t, v);
             let prims = build(&p);
@@ -612,4 +614,198 @@ fn placeholder_types_still_draw_chassis_boom_and_hook() {
             assert!(line.iter().any(|q| near(*q, a.boom_pivot, MM)) && line.iter().any(|q| near(*q, a.boom_tip, MM)), "{t:?} {v:?}");
         }
     }
+}
+
+/// A jib of the type's first kind, when the type takes one.
+fn with_jib(c: &mut CraneParams) {
+    let l = crate::limits(c.crane_type);
+    if let Some(&kind) = l.jib_kinds.first() {
+        c.jib = Some(JibParams { kind, length_m: l.jib_length.def, offset_deg: l.jib_offset.def });
+    }
+}
+
+#[test]
+fn hook_can_reach_the_ground() {
+    for t in CraneType::ALL {
+        for slew in [0.0, 180.0] {
+            for jib in [false, true] {
+                let p = crane(t, View::Elevation, |c| {
+                    c.slew_deg = slew;
+                    if jib {
+                        with_jib(c);
+                    }
+                    c.hook_drop_m = f64::MAX;
+                });
+                let hook = anchors(&p).hook;
+                assert!(hook.y.abs() < 1e-9, "{t:?} slew {slew} jib {jib}: the lowest hook is {} above the ground", hook.y);
+            }
+        }
+    }
+}
+
+#[test]
+fn hang_point_is_the_jib_tip_until_a_type_says_otherwise() {
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            for jib in [false, true] {
+                let p = crane(t, v, |c| {
+                    if jib {
+                        with_jib(c);
+                    }
+                });
+                let a = anchors(&p);
+                assert!(near(a.hang, a.jib_tip, 1e-12), "{t:?} {v:?} jib {jib}: hang {:?} jib tip {:?}", a.hang, a.jib_tip);
+            }
+        }
+    }
+}
+
+#[test]
+fn radius_is_the_horizontal_distance_to_the_hook() {
+    let poses: [&dyn Fn(&mut CraneParams); 3] = [
+        &|_| {},
+        &|c| {
+            c.boom.angle_deg = 30.0;
+            c.slew_deg = 180.0;
+        },
+        &|c| {
+            with_jib(c);
+            c.slew_deg = 135.0;
+        },
+    ];
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            for (i, pose) in poses.iter().enumerate() {
+                let p = crane(t, v, |c| pose(c));
+                let a = anchors(&p);
+                let horizontal = match v {
+                    View::Elevation => (a.hook.x - a.slew_centre.x).abs(),
+                    View::Plan => a.hook.dist(a.slew_centre),
+                };
+                assert!((a.radius_m - horizontal).abs() < 1e-9, "{t:?} {v:?} pose {i}: radius {} vs {horizontal}", a.radius_m);
+            }
+        }
+    }
+}
+
+/// `p` with one numeric field of its crane set to `x`, by index; `None` past the last field.
+fn set_field(c: &mut CraneParams, i: usize, x: f64) -> bool {
+    let slot: &mut f64 = match i {
+        0 => &mut c.chassis.length_m,
+        1 => &mut c.chassis.width_m,
+        2 => &mut c.chassis.track_gauge_m,
+        3 => &mut c.chassis.track_shoe_m,
+        4 => &mut c.chassis.mast_height_m,
+        5 => &mut c.chassis.articulation_deg,
+        6 => &mut c.outriggers.pad_m,
+        7 => &mut c.slew_deg,
+        8 => &mut c.boom.length_m,
+        9 => &mut c.boom.angle_deg,
+        10 => &mut c.boom.trolley_m,
+        11 => &mut c.counterweight.counter_jib_m,
+        12 => &mut c.hook_drop_m,
+        _ => return false,
+    };
+    *slot = x;
+    true
+}
+
+#[test]
+fn every_type_draws_something_finite_for_hostile_params() {
+    let hostile = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e9, -1e9, 0.0];
+    let check = |p: &LiftParams, why: &str| {
+        let prims = build(p);
+        assert!(!prims.is_empty(), "{why}: nothing drawn");
+        for q in &prims {
+            let pts = outline(q);
+            assert!(pts.iter().all(|v| v.x.is_finite() && v.y.is_finite()), "{why}: non-finite {q:?}");
+            if p.view == View::Elevation {
+                assert!(pts.iter().all(|v| v.y >= -1e-9), "{why}: {q:?} below the ground");
+            }
+        }
+        let a = anchors(p);
+        assert!(a.radius_m.is_finite() && a.tail_swing_m.is_finite() && a.hang.is_finite(), "{why}: anchors");
+    };
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            let mut i = 0;
+            loop {
+                let mut done = false;
+                for x in hostile {
+                    let p = crane(t, v, |c| done = !set_field(c, i, x));
+                    if done {
+                        break;
+                    }
+                    check(&p, &format!("{t:?} {v:?} field {i} = {x}"));
+                }
+                if done {
+                    break;
+                }
+                i += 1;
+            }
+            for axles in [0, 1, u32::MAX] {
+                check(&crane(t, v, |c| c.chassis.axles = axles), &format!("{t:?} {v:?} axles {axles}"));
+            }
+            for n in [0, u32::MAX] {
+                check(&crane(t, v, |c| c.boom.sections = n), &format!("{t:?} {v:?} sections {n}"));
+                check(&crane(t, v, |c| c.counterweight.slabs = n), &format!("{t:?} {v:?} slabs {n}"));
+            }
+            for position in [OutriggerPosition::None, OutriggerPosition::Retracted, OutriggerPosition::Half, OutriggerPosition::Full] {
+                for mats in [false, true] {
+                    check(
+                        &crane(t, v, |c| {
+                            c.outriggers.position = position;
+                            c.outriggers.mats = mats;
+                        }),
+                        &format!("{t:?} {v:?} outriggers {position:?} mats {mats}"),
+                    );
+                }
+            }
+            for carbody in [false, true] {
+                check(&crane(t, v, |c| c.counterweight.carbody = carbody), &format!("{t:?} {v:?} carbody {carbody}"));
+            }
+            for kind in [SuperliftKind::Tray, SuperliftKind::Wagon] {
+                check(
+                    &crane(t, v, |c| c.superlift = Some(SuperliftParams { kind, mast_m: f64::NAN, radius_m: 1e9 })),
+                    &format!("{t:?} {v:?} superlift {kind:?}"),
+                );
+            }
+            // Jibs: finite and drawn. (Whether a long jib low down stays above the ground is
+            // Task 4.7's `jib_tip_never_below_ground`; here only the jib's own hostile numbers.)
+            for kind in [JibKind::FixedFly, JibKind::Luffing, JibKind::SwingAway] {
+                for (len, off) in [(f64::NAN, f64::NAN), (1e9, 1e9), (-1e9, -1e9), (0.0, 0.0)] {
+                    let p = crane(t, v, |c| c.jib = Some(JibParams { kind, length_m: len, offset_deg: off }));
+                    let prims = build(&p);
+                    assert!(!prims.is_empty(), "{t:?} {v:?} jib {kind:?}");
+                    assert!(prims.iter().flat_map(outline).all(|q| q.x.is_finite() && q.y.is_finite()), "{t:?} {v:?} jib {kind:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_type_and_part_family_names_where_its_proportions_come_from() {
+    use super::defaults::{PROVENANCE, Source};
+    let nonempty = |s: &str| !s.trim().is_empty();
+    for (key, source) in PROVENANCE {
+        assert!(nonempty(key), "an entry without a name");
+        match source {
+            Source::Erp(at) | Source::Provisional(at) => assert!(nonempty(at), "{key}: empty source"),
+            Source::Brochure { document, page } => assert!(nonempty(document) && nonempty(page), "{key}: a brochure needs a document and a page"),
+        }
+    }
+    // Every type, and every part family a crane can carry, has an entry.
+    for t in CraneType::ALL {
+        let s = crate::proportion_source(t);
+        assert!(nonempty(&s), "{t:?} has no proportion source");
+    }
+    for family in ["jib", "superlift", "outriggers"] {
+        assert!(PROVENANCE.iter().any(|(k, _)| k.starts_with(&format!("{family}."))), "no entry for {family}");
+    }
+    let keys: Vec<&str> = PROVENANCE.iter().map(|(k, _)| *k).collect();
+    let mut unique = keys.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "an entry is listed twice");
 }

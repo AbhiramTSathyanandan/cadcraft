@@ -449,9 +449,10 @@ impl CraneParams {
             _ => None,
         };
 
-        let base = if l.mast_adds_tip_height { self.chassis.mast_height_m } else { 0.0 };
-        let tip = base + self.boom.length_m * self.boom.angle_deg.to_radians().sin();
-        self.hook_drop_m = l.hook_drop.fix_within(self.hook_drop_m, tip.max(0.0));
+        // Last, from every other field as clamped above: the hook may be lowered to the ground and
+        // no further (Phase 4, Open question 2), so the drop is held to the hang point's height.
+        let hang = crate::recipe::hang_height(&self);
+        self.hook_drop_m = l.hook_drop.fix_within(self.hook_drop_m, hang);
         self
     }
 }

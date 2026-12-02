@@ -44,6 +44,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
         boom_depth: 0.0,
         tail: super::tail_swing(-HOUSE_HALF_L, HOUSE_HALF_W, None),
         aframe: AFrame { front_foot: o, back_foot: o, apex: o },
+        hang: super::Hang::JibTip,
     }
 }
 
