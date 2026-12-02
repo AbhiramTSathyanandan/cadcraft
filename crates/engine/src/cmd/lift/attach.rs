@@ -3,7 +3,7 @@
 //!
 //! The link lives on the hanging object's own reference as xdata of application `CRANEYE`:
 //! `1000 LIFTATTACH`, `1005 <crane handle>`, `1005 <own handle>`, `1000 hook`, `1010/1020/1030
-//! <offset of the insertion point from the hook, drawing units, world>`. Xdata travels with the
+//! <offset of the hang point from the hook, drawing units, world>`. Xdata travels with the
 //! object (a copy carries it, a DXF file keeps it), so the record also names the object it was
 //! written on: a copy finds another handle there and is not attached (`follow`).
 
@@ -24,7 +24,8 @@ const DETACH: &str = "lift.detach";
 pub(crate) struct Attachment {
     pub crane: Handle,
     pub own: Handle,
-    /// The hanging object's insertion point minus the hook, drawing units, world.
+    /// The hanging object's hang point minus the hook, drawing units, world (zero as attached).
+    /// The hang point, not the insertion point, so a load resized while it hangs stays on the hook.
     pub offset: Vec2,
 }
 
@@ -91,14 +92,21 @@ pub(crate) fn hang_point_local(p: &LiftParams) -> Option<Vec2> {
     }
 }
 
-/// The hook of crane `h`, in drawing coordinates.
+/// The hook of crane `h`, in drawing coordinates; not finite when the reference is out of range.
+/// `None` when `h` is not a crane.
 pub(crate) fn hook_world(d: &Drawing, h: Handle) -> Option<Vec2> {
     let p = d.lift_of(h)?;
     if !matches!(p.kind, LiftKind::Crane(_)) {
         return None;
     }
-    let w = WorldFrame::of(d, h)?.to_world(anchors(p).hook);
-    w.is_finite().then_some(w)
+    Some(WorldFrame::of(d, h)?.to_world(anchors(p).hook))
+}
+
+/// Where lift object `h` hangs from, in drawing coordinates; not finite when the reference is out
+/// of range. `None` when it does not hang (a crane, a site object, not a lift object).
+pub(crate) fn hang_world(d: &Drawing, h: Handle) -> Option<Vec2> {
+    let local = hang_point_local(d.lift_of(h)?)?;
+    Some(WorldFrame::of(d, h)?.to_world(local))
 }
 
 fn view_word(v: View) -> &'static str {
@@ -126,7 +134,7 @@ fn attach(s: &mut Session, obj: Handle, crane: Handle) -> Result<()> {
     if d.space_of(obj) != d.space_of(crane) {
         return Err(bad(ATTACH, "they are in different spaces"));
     }
-    let hook = hook_world(d, crane).ok_or_else(|| bad(ATTACH, "the crane's hook is not a point in the drawing"))?;
+    let hook = hook_world(d, crane).filter(|v| v.is_finite()).ok_or_else(|| bad(ATTACH, "the crane's hook is not a point in the drawing"))?;
     let at = WorldFrame::of(d, obj)
         .map(|f| f.to_world(hang))
         .filter(|v| v.is_finite())
@@ -137,7 +145,8 @@ fn attach(s: &mut Session, obj: Handle, crane: Handle) -> Result<()> {
     if !insert.is_finite() {
         return Err(bad(ATTACH, "the object's position is out of range"));
     }
-    let common = with_attachment(&e, Some(Attachment { crane, own: obj, offset: insert - hook }));
+    // Hung with its hang point exactly on the hook.
+    let common = with_attachment(&e, Some(Attachment { crane, own: obj, offset: Vec2::ZERO }));
     s.doc_mut()?.modify_entity(obj, |e| {
         e.common = common;
         if let EntityKind::Insert(i) = &mut e.kind {

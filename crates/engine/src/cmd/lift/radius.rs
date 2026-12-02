@@ -21,7 +21,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 fn set_by(t: CraneType) -> &'static str {
     match t {
         CraneType::Tower => "a tower crane is fixed; its radius is set by the trolley position (boom.trolleyM)",
-        _ => "this crane is fixed; its radius is set by its boom length",
+        // No other type has a fixed boom angle today (a mobile tower luffs 0° to 30°, so its radius
+        // is solved like any other); a type given one later gets this.
+        _ => "this crane is fixed; its radius follows from its boom length and jib",
     }
 }
 

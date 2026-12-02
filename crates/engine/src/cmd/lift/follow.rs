@@ -13,11 +13,9 @@ use std::sync::Arc;
 use cadcraft_doc::{Drawing, EntityKind, Handle};
 use cadcraft_geom::Vec2;
 
-use super::attach::{attachment_of, has_record, hook_world, with_attachment};
+use super::attach::{attachment_of, hang_world, has_record, hook_world, with_attachment};
 use crate::Session;
 
-/// The most objects the pass looks at, so a huge drawing costs a bounded amount per command.
-const MAX_SCANNED: usize = 100_000;
 /// A hanging object closer than this to where it belongs is left alone.
 const SNAP: f64 = 1e-9;
 
@@ -61,13 +59,17 @@ fn insert_point(k: &EntityKind) -> Option<Vec2> {
     }
 }
 
-/// What the pass changes in `after`, applied; returns the messages for the command line.
+/// What the pass changes in `after`, applied; returns the messages for the command line. Every
+/// object of model space and the layouts is looked at (the check per object is a glance at its
+/// xdata), and so is every block definition, where a record can only be stale: an object put into
+/// a block (an associative array) no longer hangs from anything.
 fn update(after: &mut Arc<Drawing>, before: &Drawing) -> Vec<String> {
     let mut changes: Vec<(Handle, Change)> = Vec::new();
+    let mut in_blocks: Vec<String> = Vec::new();
     {
         let d: &Drawing = after;
         let stores = std::iter::once(&d.model).chain(d.layouts.iter().map(|l| &l.entities));
-        for e in stores.flat_map(|s| s.iter()).take(MAX_SCANNED) {
+        for e in stores.flat_map(|s| s.iter()) {
             if !has_record(e) {
                 continue;
             }
@@ -98,21 +100,32 @@ fn update(after: &mut Arc<Drawing>, before: &Drawing) -> Vec<String> {
             };
             // Moved on its own: it was attached the same way before, its position changed, and the
             // crane did not.
-            let was = before.entity(h);
-            let moved_alone = was.is_some_and(|b| {
+            let moved_alone = before.entity(h).is_some_and(|b| {
                 attachment_of(b) == Some(a) && insert_point(&b.kind).is_some_and(|p| (p - at).len() > SNAP) && crane_unchanged(before, d, a.crane)
             });
             if moved_alone {
                 changes.push((h, Change::Strip(Some(format!("Detached {}: it was moved away from the hook.", h.hex())))));
                 continue;
             }
-            let want = hook + a.offset;
-            if want.is_finite() && (want - at).len() > SNAP {
-                changes.push((h, Change::Move(want)));
+            // Its hang point goes on the hook (plus the recorded offset): wherever the crane put the
+            // hook, and wherever a change to the object itself (its size) put the hang point.
+            let target = hang_world(d, h).map(|hang| at + (hook + a.offset - hang));
+            match target {
+                Some(want) if want.is_finite() && hook.is_finite() => {
+                    if (want - at).len() > SNAP {
+                        changes.push((h, Change::Move(want)));
+                    }
+                }
+                _ => changes.push((h, Change::Strip(Some(format!("Detached {}: its position could not be computed.", h.hex()))))),
+            }
+        }
+        for b in d.blocks.values() {
+            if b.entities.iter().any(|e| has_record(e)) {
+                in_blocks.push(b.name.clone());
             }
         }
     }
-    if changes.is_empty() {
+    if changes.is_empty() && in_blocks.is_empty() {
         return Vec::new();
     }
     let d = Arc::make_mut(after);
@@ -134,6 +147,28 @@ fn update(after: &mut Arc<Drawing>, before: &Drawing) -> Vec<String> {
                     }
                 });
             }
+        }
+    }
+    for name in in_blocks {
+        let Some(old) = d.block(&name).cloned() else { continue };
+        let mut blk = (*old).clone();
+        let mut owners: Vec<String> = Vec::new();
+        let mut store = cadcraft_doc::EntityStore::new();
+        for e in old.entities.iter() {
+            let mut e = (**e).clone();
+            if has_record(&e) {
+                let who = attachment_of(&e).map_or(e.handle, |a| a.own).hex();
+                if !owners.contains(&who) {
+                    owners.push(who);
+                }
+                e.common = with_attachment(&e, None);
+            }
+            store.push(e);
+        }
+        blk.entities = store;
+        d.blocks.insert(name.clone(), Arc::new(blk));
+        for who in owners {
+            notes.push(format!("{who} was put into block {name} and is not attached to a crane any more."));
         }
     }
     notes

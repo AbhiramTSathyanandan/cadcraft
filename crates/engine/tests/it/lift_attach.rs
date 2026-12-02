@@ -349,3 +349,104 @@ fn hostile_attach_params_never_panic() {
     }
     s.cancel();
 }
+
+// ---------- Fix round 1 ----------
+
+/// The world point a lift object hangs from (load: top centre in elevation, centre in plan;
+/// rigging: its top), for an unturned, unscaled reference.
+fn hang_point(s: &Session, h: Handle) -> Vec2 {
+    let d = s.doc().unwrap();
+    let k = metres_scale(d.header.i64("INSUNITS", 0));
+    let up = match d.lift_of(h).map(|p| (&p.kind, p.view)) {
+        Some((LiftKind::Load(l), cadcraft_engine::doc::lift::View::Elevation)) => l.height_m,
+        _ => 0.0,
+    };
+    insert_at(s, h) + Vec2::new(0.0, up * k)
+}
+
+#[test]
+fn an_attachment_past_a_hundred_thousand_objects_still_follows() {
+    let mut s = Session::new();
+    {
+        let d = s.doc_mut().unwrap();
+        for i in 0..120_000u32 {
+            let h = d.new_handle();
+            let y = f64::from(i);
+            d.model.push(cadcraft_engine::doc::Entity {
+                handle: h,
+                common: Default::default(),
+                kind: EntityKind::Line(cadcraft_engine::doc::Line {
+                    a: cadcraft_engine::geom::Vec3::new(-1e6, y, 0.0),
+                    b: cadcraft_engine::geom::Vec3::new(-1e6 + 1.0, y, 0.0),
+                }),
+            });
+        }
+    }
+    let (crane, load) = crane_and_load(&mut s);
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"boom": {"angleDeg": 40}}})).unwrap();
+    assert_hanging(&mut s, crane, load, "past the old scan cap");
+    // And a copy that far down is still found and detached.
+    s.execute("copy", &json!({"handles": [load.hex()], "delta": [0, -20_000]})).unwrap();
+    let copy = s.doc().unwrap().model.iter().last().map(|e| e.handle).unwrap();
+    assert_eq!(attached_to(&mut s, copy), Value::Null);
+}
+
+#[test]
+fn a_hanging_object_resized_stays_on_the_hook() {
+    let mut s = Session::new();
+    let (crane, load) = crane_and_load(&mut s);
+    s.execute("lift.set", &json!({"handle": load.hex(), "params": {"heightM": 9}})).unwrap();
+    assert!((hang_point(&s, load) - hook(&mut s, crane)).len() < 1e-6, "the resized load left the hook");
+    assert_eq!(attached_to(&mut s, load), json!(crane.hex()));
+    // Rigging likewise (its hang point does not move with its size, but it must stay put).
+    let sling = place(&mut s, json!({"type": "rigging", "view": "elevation", "at": [60_000, 0]}));
+    let c2 = place(&mut s, json!({"type": "crawler_lattice", "view": "elevation", "at": [90_000, 0]}));
+    s.execute("lift.attach", &json!({"handle": sling.hex(), "to": c2.hex()})).unwrap();
+    s.execute("lift.set", &json!({"handle": sling.hex(), "params": {"lengthM": 12, "spreadM": 6}})).unwrap();
+    assert!((hang_point(&s, sling) - hook(&mut s, c2)).len() < 1e-6);
+    // And the crane moving afterwards still carries the resized load on its hook.
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"boom": {"angleDeg": 50}}})).unwrap();
+    assert!((hang_point(&s, load) - hook(&mut s, crane)).len() < 1e-6);
+}
+
+#[test]
+fn a_hanging_object_whose_position_cannot_be_computed_is_detached() {
+    let mut s = Session::new();
+    let (crane, load) = crane_and_load(&mut s);
+    // A crane pushed beyond what a number holds: its hook is not a point.
+    s.doc_mut()
+        .unwrap()
+        .modify_entity(crane, |e| {
+            if let EntityKind::Insert(i) = &mut e.kind {
+                i.scale = cadcraft_engine::geom::Vec3::new(f64::MAX, f64::MAX, 1.0);
+            }
+        })
+        .unwrap();
+    let log = s.log.len();
+    s.execute("line", &json!({"points": [[0, 0], [1, 1]]})).unwrap();
+    assert_eq!(attached_to(&mut s, load), Value::Null);
+    assert!(s.log[log..].join("\n").contains("its position could not be computed"), "{:?}", &s.log[log..]);
+}
+
+#[test]
+fn arraying_a_hanging_load_detaches_it_with_a_message() {
+    let mut s = Session::new();
+    let (_crane, load) = crane_and_load(&mut s);
+    let log = s.log.len();
+    s.execute("arrayrect", &json!({"handles": [load.hex()], "rows": 1, "cols": 3, "rowSpacing": 10_000, "colSpacing": 10_000, "associative": true}))
+        .unwrap();
+    let said = s.log[log..].join("\n");
+    assert!(said.contains(&load.hex()) && said.contains("not attached"), "{said}");
+    let d = s.doc().unwrap();
+    let stale = d.blocks.values().flat_map(|b| b.entities.iter()).any(|e| e.common.xdata.iter().any(|t| t.value == "LIFTATTACH"));
+    assert!(!stale, "an array block still holds an attachment record");
+}
+
+#[test]
+fn a_mobile_tower_radius_is_solved_not_refused() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "mobile_tower", "view": "elevation", "at": [0, 0]}));
+    let r = s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap()["anchors"]["radiusM"].as_f64().unwrap();
+    let r2 = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": r * 0.97}));
+    assert!(r2.is_ok(), "{r2:?}");
+}
