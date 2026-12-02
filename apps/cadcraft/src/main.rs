@@ -294,6 +294,12 @@ fn filters_for_save(name: &str) -> [(&'static str, &'static str); 6] {
     filters
 }
 
+/// craneye: eframe's storage (prefs, recent files, window) is `app.ron` in the settings folder
+/// whenever there is one, so Craneye CAD never reads or writes CADCraft's; portable mode keeps its own file.
+fn persistence_path(vars: &env::Env) -> Option<std::path::PathBuf> {
+    vars.portable_storage_file.clone().or_else(|| vars.config_dir.as_ref().map(|d| d.join("app.ron")))
+}
+
 /// Whether eframe's storage file (`app.ron`, a map of keys to strings) holds a saved main window
 /// state. An unreadable or malformed file counts as none, as it does for eframe.
 fn saved_window(app_ron: &str) -> bool {
@@ -571,10 +577,7 @@ fn main() -> eframe::Result {
     // XWayland when it's there (see below), unless CADCRAFT_WAYLAND=1 keeps the native Wayland backend.
     let forced_x11 = cfg!(all(unix, not(target_os = "macos"))) && std::env::var_os("DISPLAY").is_some() && vars.wayland != Switch::On;
     let frame = cadcraft_ui_egui::framework::frame_decision(forced_x11);
-    let persistence_path = vars
-        .portable_storage_file
-        .clone()
-        .or_else(|| std::env::var_os("CADCRAFT_CONFIG_DIR").and_then(|_| vars.config_dir.as_ref().map(|d| d.join("app.ron"))));
+    let persistence_path = persistence_path(&vars); // craneye: app.ron in the settings folder, never CADCraft's storage
     let mut options = eframe::NativeOptions {
         // The crosshair is drawn by the app: present without a queue on Linux/BSD, where X11
         // swapchains hold two frames back under vsync (`CADCRAFT_VSYNC=1` restores vsync).
@@ -759,7 +762,17 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::{filters_for_save, follow_desktop, nightly_version_line, saved_window, version_string, window_options, without_tiny_window};
+    use super::{env, persistence_path}; // craneye
     use crate::renderer::STENCIL_BITS;
+
+    // craneye: prefs and recent files live with the rest of Craneye CAD's settings.
+    #[test]
+    fn prefs_are_stored_in_the_settings_folder() {
+        let vars = env::Env::from_vars(|k: &str| (k == "CADCRAFT_CONFIG_DIR").then(|| std::ffi::OsString::from("/s")));
+        assert_eq!(persistence_path(&vars), Some(std::path::PathBuf::from("/s/app.ron")));
+        let none = env::Env::from_vars(|k: &str| (k == "CADCRAFT_CONFIG_DIR").then(|| std::ffi::OsString::from("")));
+        assert_eq!(persistence_path(&none), None, "no settings folder: eframe's own default");
+    }
 
     #[test]
     fn save_dialog_offers_dwg_with_the_drawing_format_first() {

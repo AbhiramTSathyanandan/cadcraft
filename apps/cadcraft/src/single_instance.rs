@@ -117,14 +117,14 @@ pub fn claim(files: &[String], may_hand_off: bool, profile: Option<&std::path::P
     }
 }
 
-/// The socket in `%LOCALAPPDATA%\CADCraft`, or `<profile>\single-instance` for a Nightly launch.
+/// The socket in `%LOCALAPPDATA%\Craneye CAD`, or `<profile>\single-instance` for a Nightly launch.
 #[cfg(windows)]
 fn socket_path(profile: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
     let name = socket_name(std::env::var("SESSIONNAME").ok().as_deref());
     if let Some(root) = profile {
         return Some(root.join("single-instance").join(name));
     }
-    std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|d| std::path::PathBuf::from(d).join("CADCraft").join(name))
+    std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|d| std::path::PathBuf::from(d).join("Craneye CAD").join(name)) // craneye: was CADCraft
 }
 
 /// The socket's file name for a Windows session (`SESSIONNAME`: `Console`, `RDP-Tcp#3`…): a 64-bit

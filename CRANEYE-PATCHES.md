@@ -147,6 +147,9 @@ Phase 3 (posing and the tool sections).
 | `crates/ui-egui/src/chrome.rs` | Start page version line shows `brand::VERSION` | Same version everywhere. |
 | `crates/ui-egui/src/chrome.rs` | Start page buttons come from `brand::START_ACTIONS` (New blank drawing, Open...); the buttons and the Recent rows get accessible names (`widget_info`) | Craneye Start wording; New (imperial) and the sample drawing stay in the menus; buttons reachable by name (AGENTS.md rule 21). |
 | `crates/ui-egui/tests/it/main.rs` | `mod start_page;` | Register the new test module. |
+| `crates/engine/src/settings_dir.rs` | `platform` folders are `Craneye CAD` (macOS `~/Library/Application Support`, Windows `%APPDATA%`) and `craneye-cad` (XDG); the existing per-platform tests expect the new names; new test `settings_folder_is_craneyes_own` | Settings, logs, autosave and plotter files never shared with a CADCraft on the same machine. Earlier test builds' files are not migrated (ruling 6). |
+| `apps/cadcraft/src/single_instance.rs` | Windows socket folder `%LOCALAPPDATA%\Craneye CAD` | A Craneye launch never hands files to a running CADCraft. |
+| `apps/cadcraft/src/main.rs` | `persistence_path(&vars)`: eframe's `app.ron` (prefs, recent files, window) in the settings folder whenever there is one, for both `NativeOptions::persistence_path` and `restores_window`; test `prefs_are_stored_in_the_settings_folder` | Was eframe's `ai.storyteller.cadcraft` storage folder unless `CADCRAFT_CONFIG_DIR` was set. |
 
 ## Build facts
 
