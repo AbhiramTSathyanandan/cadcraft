@@ -166,7 +166,10 @@ fn pad_reach(prims: &[Prim]) -> Option<f64> {
 #[test]
 fn plan_outrigger_span_matches_params() {
     use OutriggerPosition as O;
-    for t in [CraneType::AllTerrain, CraneType::WheeledLattice] {
+    // Full transverse base and pad count: the truck adds its front jack's pad.
+    for (t, or_trans, pads) in
+        [(CraneType::AllTerrain, AT.or_trans, 4), (CraneType::WheeledLattice, AT.or_trans, 4), (CraneType::TruckMounted, defaults::TRUCK_OR_TRANS, 5)]
+    {
         let span = |pos: O| {
             let p = crane(t, View::Plan, |c| c.outriggers.position = pos);
             let prims = build(&p);
@@ -178,8 +181,8 @@ fn plan_outrigger_span_matches_params() {
         };
         let w = width(&LiftParams::default_for(t, View::Plan));
         let (full, prims) = span(O::Full);
-        assert_eq!(count(&prims, Piece::OutriggerPad), 4, "{t:?}: four pads");
-        assert!((full.unwrap_or(0.0) * 2.0 - AT.or_trans).abs() < MM, "{t:?}: full span is the ERP's transverse base");
+        assert_eq!(count(&prims, Piece::OutriggerPad), pads, "{t:?}: {pads} pads");
+        assert!((full.unwrap_or(0.0) * 2.0 - or_trans).abs() < MM, "{t:?}: full span is the transverse base");
         let half = span(O::Half).0.unwrap_or(0.0) * 2.0;
         let retracted = span(O::Retracted).0.unwrap_or(0.0) * 2.0;
         // The drawn pads are where `outriggers::span` says.
@@ -189,17 +192,18 @@ fn plan_outrigger_span_matches_params() {
             let said = super::outrigger_style(c).map(|s| super::outriggers::span(c, &s));
             assert!(said.is_some_and(|s| (s - drawn).abs() < MM), "{t:?} {pos:?}: span {said:?} vs drawn {drawn}");
         }
-        assert!(AT.or_trans > half && half > retracted, "{t:?}: full > half > retracted");
+        assert!(or_trans > half && half > retracted, "{t:?}: full > half > retracted");
         assert!((retracted - w).abs() < MM, "{t:?}: retracted pads sit at the carrier sides");
         assert!(of_part(&span(O::None).1, Part::Outrigger).is_empty(), "{t:?}: None draws no outriggers");
 
-        // pad size follows the parameter
-        let p = crane(t, View::Plan, |c| c.outriggers.pad_m = 1.2);
+        // pad size follows the parameter (the largest the type takes)
+        let big = crate::limits(t).pad.max;
+        let p = crane(t, View::Plan, |c| c.outriggers.pad_m = big);
         let pad = build(&p).into_iter().find(|q| q.piece() == Piece::OutriggerPad).map(|q| {
             let xs: Vec<f64> = q.points().iter().map(|v| v.x).collect();
             xs.iter().copied().fold(f64::MIN, f64::max) - xs.iter().copied().fold(f64::MAX, f64::min)
         });
-        assert!((pad.unwrap_or(0.0) - 1.2).abs() < MM, "{t:?}: pad {pad:?}");
+        assert!((pad.unwrap_or(0.0) - big).abs() < MM, "{t:?}: pad {pad:?}");
     }
     for t in [CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
         for v in [View::Plan, View::Elevation] {
@@ -972,7 +976,7 @@ fn style_box_with_front_jack_adds_one_centre_jack() {
     use OutriggerPosition as O;
     let mut c = CraneParams::default_for(CraneType::AllTerrain);
     let boxed = Style::Box { stations: [3.0, -3.0], full_span: 7.0 };
-    let jacked = Style::BoxWithFrontJack { stations: [3.0, -3.0], full_span: 7.0, front_jack_x: 5.0 };
+    let jacked = Style::BoxWithFrontJack { stations: [3.0, -3.0], full_span: 7.0, front_jack_x: 5.0, front_jack_top: 0.8 };
     for pos in [O::Retracted, O::Half, O::Full] {
         c.outriggers.position = pos;
         c.outriggers.mats = true;
@@ -1338,4 +1342,47 @@ fn pick_and_carry_offers_no_slew() {
     let LiftKind::Crane(c) = &dragged.kind else { panic!("not a crane") };
     assert_eq!(c.slew_deg, 0.0, "the bearing is fixed");
     assert!((anchors(&dragged).radius_m - (r0 + 1.0)).abs() < 1e-6, "the radius follows the cursor's distance");
+}
+
+// ---------- Task 4.2 fix round 1: what LTF 1060-4.1 page 2 says ----------
+
+#[test]
+fn truck_slew_centre_and_outriggers_follow_the_brochure() {
+    let t = CraneType::TruckMounted;
+    let e = build(&crane(t, View::Elevation, |c| c.chassis.axles = 4));
+    // The slew centre lies midway between axles 3 and 4 (675 mm either side), so the rear
+    // overhang behind it is 2.42 m, not 3.1.
+    let mut xs: Vec<f64> = e.iter().filter_map(|q| if let Prim::Circle { c, piece: Piece::Wheel, .. } = q { Some(c.x) } else { None }).collect();
+    xs.sort_by(|a, b| b.total_cmp(a));
+    assert_eq!(xs.len(), 4);
+    let (a3, a4) = (xs[2], xs[3]);
+    assert!(a3 > 0.0 && a4 < 0.0, "axles 3 and 4 either side of the slew centre: {a3}, {a4}");
+    assert!((a3 + a4).abs() < 0.01, "the slew centre is midway between them: {a3}, {a4}");
+    let (rear, _) = x_range(&pieces(&e, Piece::CarrierBody));
+    assert!(-rear < 2.6, "the rear overhang behind the slew centre is {}", -rear);
+    // Full pads 6.955 m apart along the truck (4205 ahead, 2750 behind), the front beam clear of
+    // the driver cab.
+    let plan = build(&crane(t, View::Plan, |c| c.outriggers.position = OutriggerPosition::Full));
+    let beams: Vec<f64> = plan
+        .iter()
+        .filter(|q| q.piece() == Piece::OutriggerPad)
+        .map(extent)
+        .filter(|(lo, hi)| (lo.y + hi.y).abs() > MM)
+        .map(|(lo, hi)| (lo.x + hi.x) / 2.0)
+        .collect();
+    let along = beams.iter().copied().fold(f64::MIN, f64::max) - beams.iter().copied().fold(f64::MAX, f64::min);
+    assert!((along - 6.955).abs() < MM, "full pads {along} m apart along the truck");
+    let (cab0, _) = x_range(&pieces(&plan, Piece::DriverCab));
+    let (_, beam1) = x_range(&pieces(&plan, Piece::OutriggerBeam));
+    assert!(beam1 < cab0, "the front beam {beam1} is clear of the driver cab {cab0}");
+    // The front jack stays under the bumper, below the driver cab, in every position.
+    for pos in [OutriggerPosition::Full, OutriggerPosition::Half, OutriggerPosition::Retracted] {
+        let e = build(&crane(t, View::Elevation, |c| c.outriggers.position = pos));
+        let cab_floor = pieces(&e, Piece::DriverCab).iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MAX, f64::min);
+        let jack_top = pieces(&e, Piece::FrontJack).iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+        assert!(jack_top < cab_floor, "{pos:?}: the front jack {jack_top} reaches into the cab {cab_floor}");
+    }
+    // The boom foot pin is 2.0 m behind the slew centre (2500 - 500).
+    let a = anchors(&LiftParams::default_for(t, View::Elevation));
+    assert!((a.boom_pivot.x + 2.0).abs() < MM, "boom foot at {}", a.boom_pivot.x);
 }

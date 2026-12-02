@@ -19,9 +19,10 @@ pub(crate) enum Style {
     /// Box beams out of the carrier sides at two stations along x (front, rear), jacks and pads
     /// at the beam ends; `full_span` is the pad-to-pad base fully extended.
     Box { stations: [f64; 2], full_span: f64 },
-    /// As `Box`, plus a single front support jack on the centreline at `front_jack_x`
-    /// (truck-mounted).
-    BoxWithFrontJack { stations: [f64; 2], full_span: f64, front_jack_x: f64 },
+    /// As `Box`, plus a single front support jack on the centreline at `front_jack_x`, mounted
+    /// under the bumper whose underside is `front_jack_top` above the ground (truck-mounted: the
+    /// jack stays below the driver cab).
+    BoxWithFrontJack { stations: [f64; 2], full_span: f64, front_jack_x: f64, front_jack_top: f64 },
     /// Four legs hinged at the body corners, splayed `splay_deg` off the body axis in plan, the
     /// pads `reach_full` from the slew centre fully out.
     SpiderLegs { corners: [Vec2; 4], splay_deg: f64, reach_full: f64 },
@@ -105,10 +106,12 @@ pub(crate) fn elevation(c: &CraneParams, style: &Style, deck_h: f64, s: &mut Sin
                 s.rect(Piece::OutriggerPad, x - pad / 2.0, pad_y, x + pad / 2.0, pad_y + d::PAD_T);
                 s.rect(Piece::OutriggerJack, x - d::JACK_HALF_W, pad_y + d::PAD_T, x + d::JACK_HALF_W, jack_top);
             }
-            if let Style::BoxWithFrontJack { front_jack_x: x, .. } = *style {
+            if let Style::BoxWithFrontJack { front_jack_x: x, front_jack_top: top, .. } = *style {
                 mat_elevation(c, x, s);
                 s.rect(Piece::OutriggerPad, x - pad / 2.0, pad_y, x + pad / 2.0, pad_y + d::PAD_T);
-                s.rect(Piece::FrontJack, x - d::JACK_HALF_W, pad_y + d::PAD_T, x + d::JACK_HALF_W, jack_top);
+                // Never shorter than the pad's thickness, so a stowed jack still draws.
+                let top = top.max(pad_y + 2.0 * d::PAD_T);
+                s.rect(Piece::FrontJack, x - d::JACK_HALF_W, pad_y + d::PAD_T, x + d::JACK_HALF_W, top);
             }
         }
         Style::SpiderLegs { .. } => {

@@ -248,10 +248,13 @@ pub const TRUCK_DOC: &str = "Liebherr LTF 1060-4.1 brochure";
 pub const TRUCK_LEN: f64 = 9.255;
 /// Truck width (2550).
 pub const TRUCK_W: f64 = 2.55;
-/// Slew centre from the front bumper: the 9255 less the 3095 behind the slew centre.
-pub const TRUCK_SLEW_FROM_FRONT: f64 = 6.160;
+/// Slew centre from the front bumper: 1460 + 4700 to axle 3, plus the 675 the elevation shows from
+/// axle 3 to the slew line (half the 1350 tandem pitch), so midway between axles 3 and 4. (The
+/// page's 3095 runs from axle 3 to the rear end, not from the slew centre.) Rear overhang behind
+/// the slew centre: 9255 - 6835 = 2420.
+pub const TRUCK_SLEW_FROM_FRONT: f64 = 6.835;
 /// Axles from the front bumper: the front pair at 1460 and 1460 + 1940; the rear group starting
-/// at 1460 + 1940 + 2760 (under the slew centre), pitched 1350.
+/// at 1460 + 1940 + 2760 = 6160 (axle 3, 675 ahead of the slew centre), pitched 1350.
 pub const TRUCK_AXLE_1: f64 = 1.460;
 pub const TRUCK_AXLE_FRONT_PITCH: f64 = 1.940;
 pub const TRUCK_AXLE_REAR_1: f64 = 6.160;
@@ -271,18 +274,22 @@ pub const TRUCK_CAB_L: f64 = 2.2;
 pub const TRUCK_CAB_SHARE: f64 = 0.24;
 pub const TRUCK_BUMPER_L: f64 = 0.25;
 pub const TRUCK_BUMPER_Y0: f64 = 0.45;
-/// Boom foot behind the slew centre: the 10160 retracted boom ends 2540 behind the slew centre on
-/// the drawing (measured on the page, not dimensioned).
-pub const TRUCK_PIVOT_X: f64 = -2.54;
+/// Boom foot pin behind the slew centre: the page gives the house front 500 ahead of the slew
+/// line and 2500 from the house front to the boom foot pin, so 2500 - 500 = 2000 behind.
+pub const TRUCK_PIVOT_X: f64 = -2.0;
 /// Boom foot height: the overall height (3965) less half the boom depth.
 pub const TRUCK_PIVOT_H: f64 = 3.515;
 /// Retracted boom, foot to head (10160).
 pub const TRUCK_BOOM_BASE: f64 = 10.16;
 /// Craneye: boom depth as the all-terrain's.
 pub const TRUCK_BOOM_DEPTH: f64 = 0.9;
-/// Tail swing radius (R = 3500), counterweight depth (550), house front ahead of the slew
-/// centre (500); Craneye: counterweight and house heights (under the 3727 top).
+/// Tail swing radius (R = 3500, the plan's corner radius: a clearance, not the counterweight's
+/// back in elevation), counterweight depth (550), house front ahead of the slew centre (500);
+/// the counterweight's back 3000 behind the slew centre (the elevation's 3500 runs from the house
+/// front to the counterweight back: 3500 - 500); Craneye: counterweight and house heights (under
+/// the 3727 top).
 pub const TRUCK_TAIL: f64 = 3.5;
+pub const TRUCK_CW_BACK: f64 = 3.0;
 pub const TRUCK_CW_DEPTH: f64 = 0.55;
 pub const TRUCK_CW_H: f64 = 1.2;
 pub const TRUCK_CW_SLABS: u32 = 2;
@@ -294,9 +301,10 @@ pub const TRUCK_HOUSE_HALF_W: f64 = 1.2;
 pub const TRUCK_CRANE_CAB_X0: f64 = 0.2;
 pub const TRUCK_CRANE_CAB_X1: f64 = 1.9;
 pub const TRUCK_CRANE_CAB_H: f64 = 1.6;
-/// Outrigger stations from the slew centre: the front beams' pivots 3786 ahead; the rear pads
-/// 2750 behind. Transverse base fully out (6810 front, 6840 rear; the front figure).
-pub const TRUCK_OR_FRONT: f64 = 3.786;
+/// Outrigger stations from the slew centre, pads fully out: 4205 ahead and 2750 behind (the full
+/// pad base 4205 + 2750 = 6955 along, with 6810 across; the page's 3786 + 1988 = 5774 is a shorter
+/// extension's base). Transverse base fully out (6810 front, 6840 rear; the front figure).
+pub const TRUCK_OR_FRONT: f64 = 4.205;
 pub const TRUCK_OR_REAR: f64 = 2.75;
 pub const TRUCK_OR_TRANS: f64 = 6.81;
 /// Craneye: the front support jack under the bumper, this far behind the front.
