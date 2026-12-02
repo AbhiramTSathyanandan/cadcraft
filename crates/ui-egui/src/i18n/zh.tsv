@@ -1583,3 +1583,7 @@ menu	View	视图
 
 # craneye: Craneye CAD lift.radius (crates/engine/src/cmd/lift/radius.rs)
 	Set Lift Radius	设置吊装半径
+
+# craneye: Craneye CAD hanging loads (crates/engine/src/cmd/lift/attach.rs)
+	Attach to Hook	挂到吊钩
+	Detach from Hook	从吊钩取下

@@ -118,6 +118,10 @@ Phase 3 (posing and the tool sections).
 - `crates/engine/src/file_access/commands.rs`: `lift.grip` and `lift.grips` in `NO_FILES` (Task 3.2b).
 - `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for `lift.grip` and `lift.grips` (Task 3.2b).
 - `crates/engine/src/file_access/commands.rs` and `crates/ui-egui/src/i18n/zh.tsv`: `lift.radius` in `NO_FILES` and its Chinese label (Task 3.3a; registry-wide tests).
+- `crates/engine/src/cmd.rs`: `mod lift;` → `pub(crate) mod lift;` on its existing marked line (Task 3.4; the session's post-command pass calls `cmd::lift::follow`).
+- `crates/engine/src/session/interactive.rs`: one line in `Session::after_command`, after `assoc::after_command`: `cmd::lift::follow::after_command(self, before, uid);` (Task 3.4; loads and rigging follow their crane's hook in the same undo step as the command that moved the crane).
+- `crates/engine/tests/it/main.rs`: `mod lift_attach;` (Task 3.4; the attachment tests, new file).
+- `crates/engine/src/file_access/commands.rs` and `crates/ui-egui/src/i18n/zh.tsv`: `lift.attach`, `lift.detach` in `NO_FILES` and their Chinese labels (Task 3.4; registry-wide tests).
 
 ## Build facts
 

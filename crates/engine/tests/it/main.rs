@@ -99,6 +99,7 @@ mod layout_prompts;
 mod leader_command;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod leader_text_scale;
+mod lift_attach; // craneye: loads and rigging hang from a crane's hook
 mod lift_commands; // craneye: lift.place, lift.set, lift.inspect and the DWG question
 mod lift_copy; // craneye: a copied lift object is independent
 mod lift_grips; // craneye: the lift grip edit, lift.grip and lift.grips
