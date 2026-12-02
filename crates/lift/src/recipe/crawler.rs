@@ -17,7 +17,7 @@ fn lift(c: &CraneParams) -> f64 {
 }
 
 /// Superstructure base height: the top of the carbody.
-fn house_base(c: &CraneParams) -> f64 {
+pub(crate) fn house_base(c: &CraneParams) -> f64 {
     lift(c) + CR.track_h + d::CARBODY_H
 }
 
@@ -70,6 +70,11 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
     }
     let cb = carbody_half(c);
     s.rect(Piece::Carbody, -cb, y0 + h, cb, house_base(c));
+    if c.counterweight.carbody {
+        // Carbody ballast: a block hung on either end of the carbody (it does not slew).
+        let l = d::CARBODY_W_L;
+        s.rect(Piece::CarbodyWeight, cb, y0 + h, cb + l, house_base(c)).rect(Piece::CarbodyWeight, -cb - l, y0 + h, -cb, house_base(c));
+    }
 }
 
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
@@ -109,6 +114,11 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
     }
     let cb = carbody_half(c);
     s.rect(Piece::Carbody, -cb, -(g - w), cb, g - w);
+    if c.counterweight.carbody {
+        // Two blocks across the carbody between the tracks, at its ends.
+        let (l, y) = (d::CARBODY_W_L, (g - w - d::CARBODY_W_INSET).max(0.0));
+        s.rect(Piece::CarbodyWeight, cb, -y, cb + l, y).rect(Piece::CarbodyWeight, -cb - l, -y, -cb, y);
+    }
 }
 
 pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {

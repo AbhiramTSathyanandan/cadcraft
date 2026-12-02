@@ -4,12 +4,9 @@
 //! [`set`](super::set), so it is clamped and is one undo step, and a command that changes nothing
 //! says why and records no step.
 //!
-//! Superlifts are not drawn yet (Phase 4, until Task 4.8): while the recipe draws no part for one,
-//! the command says so in its result (`note`) and on the command line, and its label says so too.
-//! Jibs are drawn (Task 4.7).
 
 use cadcraft_doc::Handle;
-use cadcraft_doc::lift::{CraneParams, CraneType, JibKind, LiftKind, Part, SuperliftKind, build, limits};
+use cadcraft_doc::lift::{CraneParams, CraneType, JibKind, LiftKind, SuperliftKind, limits};
 use serde_json::{Map, Value, json};
 
 use super::{CommandSpec, bad, lift_handle, set};
@@ -43,13 +40,13 @@ const PARTS: [PartTool; 12] = [
     PartTool { id: "lift.counterweight.add", label: "Add a counterweight slab", action: Action::Slabs(1) },
     PartTool { id: "lift.counterweight.remove", label: "Remove a counterweight slab", action: Action::Slabs(-1) },
     PartTool { id: "lift.counterweight.carbody", label: "Carbody counterweight on or off", action: Action::Carbody },
-    PartTool { id: "lift.superlift.tray", label: "Superlift with tray (not drawn yet)", action: Action::Superlift(SuperliftKind::Tray) },
-    PartTool { id: "lift.superlift.wagon", label: "Superlift with wagon (not drawn yet)", action: Action::Superlift(SuperliftKind::Wagon) },
+    PartTool { id: "lift.superlift.tray", label: "Superlift with tray", action: Action::Superlift(SuperliftKind::Tray) },
+    PartTool { id: "lift.superlift.wagon", label: "Superlift with wagon", action: Action::Superlift(SuperliftKind::Wagon) },
     PartTool { id: "lift.superlift.remove", label: "Remove superlift", action: Action::SuperliftRemove },
 ];
 
-const PARAMS: &str = "{handle?: the crane (default: the one crane selected)} → {handle, changed, note?, message?}. `message` says why nothing \
-     changed; `note` says when the part is set but not drawn yet";
+const PARAMS: &str = "{handle?: the crane (default: the one crane selected)} → {handle, changed, message?}. `message` says why nothing \
+     changed, or how the part is drawn when that differs from its name (an all-terrain's superlift is boom guying)";
 
 fn run_n<const N: usize>(s: &mut Session, p: &Value) -> Result<Value> {
     let t = PARTS.get(N).ok_or_else(|| EngineError::Other("unknown lift part command".into()))?;
@@ -210,27 +207,12 @@ fn apply(s: &mut Session, h: Handle, t: &PartTool) -> Result<Value> {
         Ok(p) => {
             let changed = set(s, h, &p)?;
             out.insert("changed".into(), json!(changed));
-            if let Some(note) = undrawn_note(s, h, t.action) {
-                out.insert("note".into(), json!(note));
+            if matches!(t.action, Action::Superlift(_)) && c.crane_type == CraneType::AllTerrain {
+                out.insert("message".into(), json!("An all-terrain superlift is drawn as boom guying: struts on the boom, no ballast tray."));
             }
         }
     }
     Ok(Value::Object(out))
-}
-
-/// The note for a part the crane now has that its drawing does not show yet. Read from what the
-/// recipe draws, so it goes away by itself once the part is drawn.
-fn undrawn_note(s: &Session, h: Handle, action: Action) -> Option<String> {
-    let p = s.doc().ok()?.lift_of(h)?.clone();
-    let LiftKind::Crane(c) = &p.kind else { return None };
-    let drawn = |part: Part| build(&p).iter().any(|prim| prim.part() == part);
-    match action {
-        Action::Jib(_) if c.jib.is_some() && !drawn(Part::Jib) => {
-            Some("The jib is set (the hook now hangs from its tip) but is not drawn yet.".into())
-        }
-        Action::Superlift(_) if c.superlift.is_some() && !drawn(Part::Superlift) => Some("The superlift is set but is not drawn yet.".into()),
-        _ => None,
-    }
 }
 
 /// The interactive form: the selected crane at once, or a crane picked in the drawing.
@@ -244,10 +226,8 @@ impl PartM {
     fn finish(&self, s: &mut Session, h: Handle) -> Result<Step> {
         match apply(s, h, self.tool) {
             Ok(r) => {
-                for key in ["message", "note"] {
-                    if let Some(m) = r.get(key).and_then(Value::as_str) {
-                        s.echo(m.to_string());
-                    }
+                if let Some(m) = r.get("message").and_then(Value::as_str) {
+                    s.echo(m.to_string());
                 }
             }
             Err(EngineError::BadParams { msg, .. }) => s.echo(msg),

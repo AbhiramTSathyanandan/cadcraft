@@ -14,7 +14,7 @@ use crate::params::CraneParams;
 use crate::prim::{Part, Piece, Sink};
 
 /// Superstructure base height (the deck) and top.
-fn house_base() -> f64 {
+pub(crate) fn house_base() -> f64 {
     AT.deck_h
 }
 

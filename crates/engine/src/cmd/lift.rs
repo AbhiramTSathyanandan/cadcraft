@@ -54,7 +54,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(INSPECT, "Inspect Lift Object", run_inspect)
             .params(
                 "{handle} → {handle, params (lengths in metres, angles in degrees; craneType in its camelCase form, such as allTerrain), anchors: {slewCentre, boomPivot, boomTip, jibTip, hook: [x, y] \
-                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM: metres}, attachedTo: the crane it hangs from (handle) or null}",
+                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM, rearReachM (the tail swing, or a superlift tray behind it when farther): metres}, attachedTo: the crane it hangs from (handle) or null}",
             )
             .noundo(),
     ];
@@ -391,6 +391,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
             "hook": world(a.hook)?,
             "radiusM": a.radius_m,
             "tailSwingM": a.tail_swing_m,
+            "rearReachM": a.rear_reach_m,
         },
     }))
 }

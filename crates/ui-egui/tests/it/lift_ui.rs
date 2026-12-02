@@ -525,3 +525,12 @@ fn jib_button_label_has_no_not_drawn() {
         }
     }
 }
+
+// ---------- Task 4.8: nothing is left undrawn ----------
+
+#[test]
+fn no_lift_tool_says_not_drawn() {
+    for (_, id, label) in tools() {
+        assert!(!label.contains("not drawn"), "{id}: {label}");
+    }
+}

@@ -28,10 +28,26 @@
 <polygon data-piece="CraneCab" points="100.00,1429.26 126.00,1429.26 126.00,1397.26 100.00,1397.26"/>
 </g>
 <g data-part="counterweight">
-<polygon data-piece="Slab" points="20.00,1451.26 48.00,1451.26 48.00,1443.76 20.00,1443.76"/>
-<polygon data-piece="Slab" points="20.00,1443.76 48.00,1443.76 48.00,1436.26 20.00,1436.26"/>
-<polygon data-piece="Slab" points="20.00,1436.26 48.00,1436.26 48.00,1428.76 20.00,1428.76"/>
-<polygon data-piece="Slab" points="20.00,1428.76 48.00,1428.76 48.00,1421.26 20.00,1421.26"/>
+<polygon data-piece="Slab" points="20.00,1451.26 48.00,1451.26 48.00,1448.26 20.00,1448.26"/>
+<polygon data-piece="Slab" points="20.00,1448.26 48.00,1448.26 48.00,1445.26 20.00,1445.26"/>
+<polygon data-piece="Slab" points="20.00,1445.26 48.00,1445.26 48.00,1442.26 20.00,1442.26"/>
+<polygon data-piece="Slab" points="20.00,1442.26 48.00,1442.26 48.00,1439.26 20.00,1439.26"/>
+<polygon data-piece="Slab" points="20.00,1439.26 48.00,1439.26 48.00,1436.26 20.00,1436.26"/>
+<polygon data-piece="Slab" points="20.00,1436.26 48.00,1436.26 48.00,1433.26 20.00,1433.26"/>
+<polygon data-piece="Slab" points="20.00,1433.26 48.00,1433.26 48.00,1430.26 20.00,1430.26"/>
+<polygon data-piece="Slab" points="20.00,1430.26 48.00,1430.26 48.00,1427.26 20.00,1427.26"/>
+<polygon data-piece="Slab" points="20.00,1427.26 48.00,1427.26 48.00,1424.26 20.00,1424.26"/>
+<polygon data-piece="Slab" points="20.00,1424.26 48.00,1424.26 48.00,1421.26 20.00,1421.26"/>
+<polygon data-piece="Slab" points="20.00,1421.26 48.00,1421.26 48.00,1418.26 20.00,1418.26"/>
+<polygon data-piece="Slab" points="20.00,1418.26 48.00,1418.26 48.00,1415.26 20.00,1415.26"/>
+<polygon data-piece="Slab" points="20.00,1415.26 48.00,1415.26 48.00,1412.26 20.00,1412.26"/>
+<polygon data-piece="Slab" points="20.00,1412.26 48.00,1412.26 48.00,1409.26 20.00,1409.26"/>
+<polygon data-piece="Slab" points="20.00,1409.26 48.00,1409.26 48.00,1406.26 20.00,1406.26"/>
+<polygon data-piece="Slab" points="20.00,1406.26 48.00,1406.26 48.00,1403.26 20.00,1403.26"/>
+<polygon data-piece="Slab" points="20.00,1403.26 48.00,1403.26 48.00,1400.26 20.00,1400.26"/>
+<polygon data-piece="Slab" points="20.00,1400.26 48.00,1400.26 48.00,1397.26 20.00,1397.26"/>
+<polygon data-piece="Slab" points="20.00,1397.26 48.00,1397.26 48.00,1394.26 20.00,1394.26"/>
+<polygon data-piece="Slab" points="20.00,1394.26 48.00,1394.26 48.00,1391.26 20.00,1391.26"/>
 </g>
 <g data-part="boom">
 <polygon data-piece="BoomSection" points="63.44,1435.46 142.79,1217.45 159.70,1223.61 80.35,1441.62"/>
@@ -50,6 +66,12 @@
 <line data-piece="JibLacing" x1="713.23" y1="20.00" x2="722.42" y2="27.71"/>
 <line data-piece="JibStrut" x1="486.42" y1="299.63" x2="478.22" y2="251.63"/>
 <line data-piece="JibStay" x1="478.22" y1="251.63" x2="717.83" y2="23.86"/>
+</g>
+<g data-part="superlift">
+<line data-piece="GuyingFrame" x1="219.65" y1="1032.59" x2="76.14" y2="959.08"/>
+<line data-piece="GuyingFrame" x1="219.65" y1="1032.59" x2="62.46" y2="996.66"/>
+<line data-piece="SuperliftPendant" x1="76.14" y1="959.08" x2="486.42" y2="299.63"/>
+<line data-piece="SuperliftPendant" x1="62.46" y1="996.66" x2="86.26" y2="1399.07"/>
 </g>
 <g data-part="hook">
 <line data-piece="HoistLine" x1="716.03" y1="27.86" x2="714.23" y2="73.86"/>

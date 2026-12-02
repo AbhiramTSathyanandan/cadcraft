@@ -25,6 +25,7 @@ mod objects;
 pub(crate) mod outriggers;
 mod pick_and_carry;
 mod rough_terrain;
+mod superlift;
 mod tower;
 mod truck_mounted;
 
@@ -47,8 +48,11 @@ pub struct Anchors {
     /// Horizontal distance from the slew centre to the hook.
     pub radius_m: f64,
     /// Distance from the slew centre to the rearmost point of the superstructure or
-    /// counterweight.
+    /// counterweight (what lift plans call tail swing).
     pub tail_swing_m: f64,
+    /// The farthest the crane reaches behind the slew centre: the tail swing, or a superlift
+    /// tray's or wagon's rear edge when that is farther (Phase 5's exclusion zone).
+    pub rear_reach_m: f64,
 }
 
 /// The primitives that draw `p`. Total for any input (the parameters are clamped first) and
@@ -69,7 +73,17 @@ pub fn anchors(p: &LiftParams) -> Anchors {
     let p = p.clone().clamped();
     let LiftKind::Crane(c) = &p.kind else {
         let o = Vec2::ZERO;
-        return Anchors { slew_centre: o, boom_pivot: o, boom_tip: o, jib_tip: o, hang: o, hook: o, radius_m: 0.0, tail_swing_m: 0.0 };
+        return Anchors {
+            slew_centre: o,
+            boom_pivot: o,
+            boom_tip: o,
+            jib_tip: o,
+            hang: o,
+            hook: o,
+            radius_m: 0.0,
+            tail_swing_m: 0.0,
+            rear_reach_m: 0.0,
+        };
     };
     let pose = Pose::of(c);
     let place = |v: Vec2| -> Vec2 {
@@ -88,6 +102,7 @@ pub fn anchors(p: &LiftParams) -> Anchors {
         hook: place(pose.hook),
         radius_m: pose.hook.x.abs(),
         tail_swing_m: pose.frame.tail,
+        rear_reach_m: superlift::rear_edge(c).map_or(pose.frame.tail, |r| r.max(pose.frame.tail)),
     }
 }
 
@@ -301,6 +316,12 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             let m = Member { foot: pose.frame.pivot, axis: pose.dir, length: c.boom.length_m, depth: pose.frame.boom_depth };
             boom_elevation(c, boom, &pose, &m, &mut up);
             jib::elevation(c, &pose, &mut up);
+            let house_base = match k {
+                Kind::Carrier(_) => carrier::house_base(),
+                Kind::Crawler(_) => crawler::house_base(c),
+                _ => 0.0,
+            };
+            superlift::elevation(c, &pose, house_base, &mut up);
             if pose.frame.hang == Hang::Trolley {
                 tower::trolley_elevation(pose.hang, &mut up);
             }
@@ -351,6 +372,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             };
             boom_plan(c, boom, &pose, &m, &mut up);
             jib::plan(c, &pose, &mut up);
+            superlift::plan(c, &pose, &mut up);
             if pose.frame.hang == Hang::Trolley {
                 tower::trolley_plan(pose.hang.x, &mut up);
             }

@@ -1730,3 +1730,135 @@ fn jib_drawn_in_plan_along_the_boom() {
         }
     }
 }
+
+// ---------- Task 4.8: counterweights, carbody ballast and superlift ----------
+
+#[test]
+fn slab_count_draws_that_many_slabs() {
+    for t in CraneType::ALL {
+        let r = crate::limits(t).slabs;
+        if r.min >= r.max {
+            continue;
+        }
+        for n in r.min..=r.max {
+            let e = build(&crane(t, View::Elevation, |c| c.counterweight.slabs = n));
+            assert_eq!(count(&e, Piece::Slab) as u32, n, "{t:?}: {n} slabs");
+        }
+    }
+}
+
+/// The centre of the superlift tray or wagon body.
+fn tray_centre(prims: &[Prim]) -> Option<Vec2> {
+    prims.iter().find(|q| matches!(q.piece(), Piece::SuperliftTray | Piece::SuperliftWagon)).map(|q| {
+        let (lo, hi) = extent(q);
+        (lo + hi) * 0.5
+    })
+}
+
+fn with_superlift(t: CraneType, v: View, kind: SuperliftKind, radius: f64, edit: impl FnOnce(&mut CraneParams)) -> LiftParams {
+    crane(t, v, |c| {
+        let l = crate::limits(t);
+        c.superlift = Some(SuperliftParams { kind, mast_m: l.superlift_mast.def, radius_m: radius });
+        edit(c);
+    })
+}
+
+#[test]
+fn superlift_radius_places_tray() {
+    for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice] {
+        let r = crate::limits(t).superlift_radius;
+        for kind in [SuperliftKind::Tray, SuperliftKind::Wagon] {
+            for radius in [r.min, (r.min + r.max) / 2.0, r.max] {
+                for slew in [0.0, 180.0] {
+                    let e = build(&with_superlift(t, View::Elevation, kind, radius, |c| c.slew_deg = slew));
+                    let at = tray_centre(&e).unwrap_or_else(|| panic!("{t:?} {kind:?}: no tray"));
+                    let want = if slew == 0.0 { -radius } else { radius };
+                    assert!((at.x - want).abs() < MM, "{t:?} {kind:?} {radius} slew {slew}: tray at {}", at.x);
+                    for slew in [0.0, 90.0, 225.0] {
+                        let p = build(&with_superlift(t, View::Plan, kind, radius, |c| c.slew_deg = slew));
+                        let at = tray_centre(&p).unwrap_or_default();
+                        let want = Vec2::from_angle(f64::to_radians(slew)) * -radius;
+                        assert!(near(at, want, MM), "{t:?} {kind:?} plan slew {slew}: tray at {at:?}, want {want:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn types_without_superlift_refuse_it() {
+    for t in CraneType::ALL.into_iter().filter(|t| !crate::limits(*t).superlift) {
+        let p = with_superlift(t, View::Elevation, SuperliftKind::Tray, 10.0, |_| {}).clamped();
+        let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+        assert!(c.superlift.is_none(), "{t:?} kept a superlift");
+        assert_eq!(count(&build(&p), Piece::SuperliftTray), 0);
+    }
+}
+
+#[test]
+fn carbody_ballast_drawn_only_when_set() {
+    for t in CraneType::ALL {
+        for on in [false, true] {
+            for v in [View::Elevation, View::Plan] {
+                let p = crane(t, v, |c| c.counterweight.carbody = on);
+                let n = count(&build(&p), Piece::CarbodyWeight);
+                let want = on && crate::limits(t).carbody;
+                assert_eq!(n > 0, want, "{t:?} {v:?} carbody {on}: {n} blocks");
+                if want {
+                    assert_eq!(n, 2, "{t:?} {v:?}: a block either side");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn all_terrain_superlift_is_boom_guying() {
+    let t = CraneType::AllTerrain;
+    for kind in [SuperliftKind::Tray, SuperliftKind::Wagon] {
+        let p = with_superlift(t, View::Elevation, kind, 12.0, |_| {});
+        let e = build(&p);
+        assert_eq!(count(&e, Piece::SuperliftTray) + count(&e, Piece::SuperliftWagon), 0, "no ground tray");
+        assert!(count(&e, Piece::GuyingFrame) >= 2, "a guying frame of two struts");
+        let tip = anchors(&p).boom_tip;
+        let pendants = pieces(&e, Piece::SuperliftPendant);
+        assert!(pendants.iter().flat_map(Prim::points).any(|q| near(q, tip, MM)), "a pendant to the boom head");
+        assert!(pendants.len() >= 2, "pendants to the head and to the foot region");
+    }
+}
+
+#[test]
+fn wagon_has_wheels_and_a_guide_bar() {
+    for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice] {
+        let e = build(&with_superlift(t, View::Elevation, SuperliftKind::Wagon, 15.0, |_| {}));
+        let sl = of_part(&e, Part::Superlift);
+        assert!(sl.iter().filter(|q| q.piece() == Piece::Wheel).count() >= 2, "{t:?}: the wagon's wheels");
+        assert_eq!(sl.iter().filter(|q| q.piece() == Piece::WagonBar).count(), 1, "{t:?}: the guide bar");
+        let tray = build(&with_superlift(t, View::Elevation, SuperliftKind::Tray, 15.0, |_| {}));
+        assert_eq!(count(&tray, Piece::WagonBar), 0, "{t:?}: a tray has no guide bar");
+    }
+}
+
+#[test]
+fn rear_reach_includes_the_superlift() {
+    for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice] {
+        let r = crate::limits(t).superlift_radius.max;
+        let p = with_superlift(t, View::Plan, SuperliftKind::Tray, r, |_| {});
+        let a = anchors(&p);
+        let rear = tray_centre(&build(&p)).map_or(0.0, |q| q.len()) + defaults::SUPERLIFT_TRAY_L / 2.0;
+        assert!((a.rear_reach_m - rear.max(a.tail_swing_m)).abs() < MM, "{t:?}: rear reach {} vs tray rear {rear}", a.rear_reach_m);
+        assert!(a.rear_reach_m > a.tail_swing_m, "{t:?}: the tray reaches past the tail");
+        let bare = anchors(&LiftParams::default_for(t, View::Plan));
+        assert!((bare.rear_reach_m - bare.tail_swing_m).abs() < MM, "{t:?}: without a superlift, the tail");
+    }
+}
+
+#[test]
+fn tail_swing_ignores_the_superlift() {
+    for t in [CraneType::CrawlerLattice, CraneType::WheeledLattice, CraneType::AllTerrain] {
+        let bare = anchors(&LiftParams::default_for(t, View::Plan));
+        let with = anchors(&with_superlift(t, View::Plan, SuperliftKind::Wagon, crate::limits(t).superlift_radius.max, |_| {}));
+        assert!((with.tail_swing_m - bare.tail_swing_m).abs() < MM, "{t:?}: tail swing moved");
+    }
+}

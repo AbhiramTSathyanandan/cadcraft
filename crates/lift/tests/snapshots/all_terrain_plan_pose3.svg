@@ -51,6 +51,10 @@
 <line data-piece="JibLacing" x1="99.20" y1="258.40" x2="108.80" y2="258.40"/>
 <line data-piece="JibLacing" x1="99.20" y1="27.00" x2="108.80" y2="27.00"/>
 </g>
+<g data-part="superlift">
+<line data-piece="GuyingFrame" x1="134.00" y1="525.18" x2="74.00" y2="525.18"/>
+<line data-piece="SuperliftPendant" x1="104.00" y1="525.18" x2="104.00" y2="258.40"/>
+</g>
 <g data-part="hook">
 <circle data-piece="HookBlock" cx="104.00" cy="27.00" r="7.00"/>
 </g>

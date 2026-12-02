@@ -1573,8 +1573,8 @@ menu	View	视图
 	Add a counterweight slab	增加一块配重
 	Remove a counterweight slab	减少一块配重
 	Carbody counterweight on or off	车身配重开关
-	Superlift with tray (not drawn yet)	带托盘的超起装置（尚未绘制）
-	Superlift with wagon (not drawn yet)	带拖车的超起装置（尚未绘制）
+	Superlift with tray	带托盘的超起装置
+	Superlift with wagon	带拖车的超起装置
 	Remove superlift	移除超起装置
 
 # craneye: Craneye CAD lift grip commands (crates/engine/src/cmd/lift/grip.rs)

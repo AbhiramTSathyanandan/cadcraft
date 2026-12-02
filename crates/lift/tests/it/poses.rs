@@ -1,7 +1,7 @@
 //! The poses every crane type is drawn in, shared by the snapshots and the lift engineer's review
 //! sheet (Task 4.10a).
 
-use cadcraft_lift::{CraneType, JibKind, JibParams, LiftKind, LiftParams, OutriggerPosition, View, limits};
+use cadcraft_lift::{CraneType, JibKind, JibParams, LiftKind, LiftParams, OutriggerPosition, SuperliftKind, SuperliftParams, View, limits};
 
 /// The type's defaults.
 pub fn default_pose(t: CraneType, v: View) -> LiftParams {
@@ -40,6 +40,9 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
             c.boom.angle_deg = 70.0;
             c.boom.length_m = 60.0;
             c.jib = Some(JibParams { kind: JibKind::FixedFly, length_m: 18.0, offset_deg: 20.0 });
+            // The all-terrain's superlift: boom guying (Phase 4 ruling 3).
+            c.superlift = Some(SuperliftParams { kind: SuperliftKind::Tray, mast_m: l.superlift_mast.def, radius_m: 0.0 });
+            c.counterweight.slabs = l.slabs.max;
             c.outriggers.position = OutriggerPosition::Full;
             c.outriggers.mats = true;
             c.slew_deg = if v == View::Plan { 90.0 } else { 0.0 };
@@ -48,6 +51,12 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
         CraneType::CrawlerLattice | CraneType::WheeledLattice => {
             c.boom.angle_deg = 80.0;
             c.jib = Some(JibParams { kind: JibKind::Luffing, length_m: 30.0, offset_deg: 45.0 });
+            // Superlift: a tray on the crawler, a wagon on the wheeled lattice; all the slabs, and
+            // the crawler's carbody ballast.
+            let kind = if t == CraneType::CrawlerLattice { SuperliftKind::Tray } else { SuperliftKind::Wagon };
+            c.superlift = Some(SuperliftParams { kind, mast_m: l.superlift_mast.def, radius_m: l.superlift_radius.def });
+            c.counterweight.slabs = l.slabs.max;
+            c.counterweight.carbody = l.carbody;
             c.outriggers.mats = true;
             if l.outriggers.contains(&OutriggerPosition::Full) {
                 c.outriggers.position = OutriggerPosition::Full;

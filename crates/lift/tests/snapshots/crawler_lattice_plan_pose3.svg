@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="703.10" height="703.10" viewBox="0 0 703.10 703.10" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="543.10" x2="703.10" y2="543.10" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="543.10" y1="0.00" x2="543.10" y2="703.10" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="819.07" height="819.07" viewBox="0 0 819.07 819.07" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="543.10" x2="819.07" y2="543.10" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="543.10" y1="0.00" x2="543.10" y2="819.07" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="outrigger">
 <polygon data-piece="Mat" points="447.10,491.10 639.10,491.10 639.10,455.10 447.10,455.10"/>
 <polygon data-piece="Mat" points="447.10,631.10 639.10,631.10 639.10,595.10 447.10,595.10"/>
@@ -9,6 +9,8 @@
 <polygon data-piece="Track" points="453.10,485.10 633.10,485.10 633.10,461.10 453.10,461.10"/>
 <polygon data-piece="Track" points="453.10,625.10 633.10,625.10 633.10,601.10 453.10,601.10"/>
 <polygon data-piece="Carbody" points="493.10,601.10 593.10,601.10 593.10,485.10 493.10,485.10"/>
+<polygon data-piece="CarbodyWeight" points="593.10,595.10 613.10,595.10 613.10,491.10 593.10,491.10"/>
+<polygon data-piece="CarbodyWeight" points="473.10,595.10 493.10,595.10 493.10,491.10 473.10,491.10"/>
 </g>
 <g data-part="superstructure">
 <polygon data-piece="House" points="627.95,588.35 540.27,500.67 500.67,540.27 588.35,627.95"/>
@@ -39,6 +41,10 @@
 <polyline data-piece="JibLacing" points="368.31,380.76 365.47,353.02 337.73,350.18 334.88,322.44 307.15,319.59 304.30,291.86 276.56,289.01 273.72,261.27 245.98,258.43 243.13,230.69 215.40,227.84 212.55,200.11 184.81,197.26 181.97,169.52 154.23,166.68 151.39,138.94 123.65,136.09 120.80,108.36 93.07,105.51 90.22,77.77 62.48,74.93 59.64,47.19 31.90,44.34"/>
 <line data-piece="JibLacing" x1="368.31" y1="380.76" x2="380.76" y2="368.31"/>
 <line data-piece="JibLacing" x1="20.78" y1="33.22" x2="33.22" y2="20.78"/>
+</g>
+<g data-part="superlift">
+<line data-piece="SuperliftMast" x1="560.07" y1="560.07" x2="638.55" y2="638.55"/>
+<polygon data-piece="SuperliftTray" points="799.07,756.64 753.81,711.39 711.39,753.81 756.64,799.07"/>
 </g>
 <g data-part="hook">
 <circle data-piece="HookBlock" cx="27.00" cy="27.00" r="7.00"/>

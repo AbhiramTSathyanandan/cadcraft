@@ -509,18 +509,74 @@ fn each_part_command_is_one_undo_step() {
 }
 
 #[test]
-fn undrawn_parts_say_so() {
-    // The superlift half, until Task 4.8 draws it.
-    let mut s = Session::new();
-    let h = crane_at(&mut s, "lift.place.crawler_lattice", [0.0, 0.0]);
-    let r = s.execute("lift.superlift.wagon", &json!({"handle": h.hex()})).unwrap();
-    assert!(r["note"].as_str().is_some_and(|n| n.contains("superlift") && n.contains("not drawn yet")), "{r}");
-    let r = s.execute("lift.counterweight.add", &json!({"handle": h.hex()})).unwrap();
-    assert!(r.get("note").is_none(), "{r}");
-    for id in ["lift.superlift.tray", "lift.superlift.wagon"] {
-        let label = cadcraft_engine::find_command(id).map(|c| c.label).unwrap_or_default();
-        assert!(label.contains("not drawn yet"), "{id}: {label}");
+fn part_commands_never_say_not_drawn() {
+    // Every part is drawn (Task 4.8): no part command returns a note, and no registered command's
+    // label says anything is not drawn.
+    let ids = [
+        "lift.jib.fixed_fly",
+        "lift.jib.luffing",
+        "lift.jib.remove",
+        "lift.boom.extend",
+        "lift.boom.retract",
+        "lift.counterweight.add",
+        "lift.counterweight.remove",
+        "lift.counterweight.carbody",
+        "lift.superlift.tray",
+        "lift.superlift.wagon",
+        "lift.superlift.remove",
+    ];
+    for place in ["lift.place.crawler_lattice", "lift.place.wheeled_lattice", "lift.place.all_terrain"] {
+        let mut s = Session::new();
+        let h = crane_at(&mut s, place, [0.0, 0.0]);
+        for id in ids {
+            if let Ok(r) = s.execute(id, &json!({"handle": h.hex()})) {
+                assert!(r.get("note").is_none(), "{place} {id}: {r}");
+            }
+        }
+        assert!(!s.log.join("\n").contains("not drawn"), "{place}");
     }
+    for c in cadcraft_engine::command_specs() {
+        assert!(!c.label.contains("not drawn"), "{}: {}", c.id, c.label);
+    }
+}
+
+#[test]
+fn types_without_superlift_refuse_it() {
+    for (place, name) in [
+        ("lift.place.rough_terrain", "Rough-terrain"),
+        ("lift.place.truck_mounted", "Truck-mounted"),
+        ("lift.place.crawler_telescopic", "Telescopic crawler"),
+        ("lift.place.tower", "Tower"),
+        ("lift.place.mobile_tower", "Mobile tower"),
+        ("lift.place.mini_spider", "Mini crawler (spider)"),
+        ("lift.place.pick_and_carry", "Pick-and-carry"),
+    ] {
+        let mut s = Session::new();
+        let h = crane_at(&mut s, place, [0.0, 0.0]);
+        let before = crane_params(&s, h);
+        for id in ["lift.superlift.tray", "lift.superlift.wagon"] {
+            let e = s.execute(id, &json!({"handle": h.hex()})).unwrap_err().to_string();
+            assert!(e.contains(name), "{place} {id}: {e}");
+        }
+        assert_eq!(crane_params(&s, h), before, "{place}: nothing changed");
+    }
+}
+
+#[test]
+fn an_all_terrain_superlift_says_it_is_boom_guying() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.all_terrain", [0.0, 0.0]);
+    let r = s.execute("lift.superlift.tray", &json!({"handle": h.hex()})).unwrap();
+    assert_eq!(r["changed"], json!(true), "{r}");
+    assert!(r["message"].as_str().is_some_and(|m| m.contains("boom guying")), "{r}");
+    // lift.inspect reports the rear reach; with guying there is no tray behind, so it is the tail.
+    let i = s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap();
+    let (rear, tail) = (i["anchors"]["rearReachM"].as_f64(), i["anchors"]["tailSwingM"].as_f64());
+    assert!(rear.is_some() && rear == tail, "{i}");
+    let cl = crane_at(&mut s, "lift.place.crawler_lattice", [0.0, 0.0]);
+    s.execute("lift.superlift.tray", &json!({"handle": cl.hex()})).unwrap();
+    let i = s.execute("lift.inspect", &json!({"handle": cl.hex()})).unwrap();
+    assert!(i["anchors"]["rearReachM"].as_f64() > i["anchors"]["tailSwingM"].as_f64(), "{i}");
 }
 
 #[test]

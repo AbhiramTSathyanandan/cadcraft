@@ -164,8 +164,10 @@ pub fn limits(t: CraneType) -> Limits {
             jib_offset_luffing: luffing,
             slabs: Steps::new(0, 20, 4),
             superlift: true,
-            superlift_mast: Range::new(5.0, 40.0, 15.0),
-            superlift_radius: Range::new(3.0, 30.0, 12.0),
+            // An all-terrain superlift is boom guying (Phase 4 ruling 3): the mast is the guying
+            // struts' length, and it has no ground radius.
+            superlift_mast: Range::new(4.0, 15.0, 8.0),
+            superlift_radius: Range::fixed(0.0),
             outriggers: ALL_OUTRIGGERS,
             pad: Range::new(0.4, 1.5, 0.6),
             ..b

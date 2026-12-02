@@ -75,6 +75,21 @@ pub enum Piece {
     AFrame,
     // counterweight
     Slab,
+    /// A carbody ballast block on a lattice crawler's carbody.
+    CarbodyWeight,
+    // superlift
+    /// The superlift mast behind the boom foot.
+    SuperliftMast,
+    /// The superlift ballast tray on the ground.
+    SuperliftTray,
+    /// The superlift ballast wagon (the tray on wheels).
+    SuperliftWagon,
+    /// A superlift pendant or tie: mast top to boom head, mast top to tray, or a guying stay.
+    SuperliftPendant,
+    /// The wagon's guide bar back to the house.
+    WagonBar,
+    /// An all-terrain's boom guying frame: the struts standing off the base section.
+    GuyingFrame,
     // boom
     BoomSection,
     Chord,

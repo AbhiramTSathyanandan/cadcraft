@@ -261,6 +261,34 @@ pub const JIB_SHORT_M: f64 = 10.0;
 pub const JIB_MAST_H: f64 = 4.0;
 pub const JIB_MAST_SPREAD: f64 = 1.2;
 pub const JIB_BACKSTAY_AT: f64 = 0.6;
+
+// ── superlift and carbody ballast (Task 4.8) ──
+
+/// The superlift tray: length along the boom line and height (the ERP sheet's 3.2 × 1.2 m), and
+/// its width in plan (Craneye).
+pub const SUPERLIFT_TRAY_L: f64 = 3.2;
+pub const SUPERLIFT_TRAY_H: f64 = 1.2;
+pub const SUPERLIFT_TRAY_W: f64 = 3.0;
+/// The superlift mast's foot behind and above the boom foot, and how far back it leans: its top
+/// towards `x = −SUPERLIFT_MAST_LEAN × radius` (the ERP sheet's).
+pub const SUPERLIFT_MAST_FOOT_X: f64 = -1.2;
+pub const SUPERLIFT_MAST_FOOT_UP: f64 = 1.6;
+pub const SUPERLIFT_MAST_LEAN: f64 = 0.45;
+/// The wagon: wheel radius and axle half-spacing (Craneye).
+pub const WAGON_WHEEL_R: f64 = 0.4;
+pub const WAGON_AXLE_HALF: f64 = 1.0;
+/// All-terrain boom guying: the frame stands off the base section at this share of the boom
+/// (0.35, provisional; the plan's suggested source is the LTM 1750-9.1 superlift page, not read),
+/// its two struts this far apart along the boom, the back stay meets the boom this far up from the
+/// foot, and the frame's half width in plan (Craneye).
+pub const GUY_AT_SHARE: f64 = 0.35;
+pub const GUY_SPREAD: f64 = 1.0;
+pub const GUY_FOOT_AT: f64 = 1.5;
+pub const GUY_PLAN_HALF_W: f64 = 1.5;
+/// Carbody ballast blocks: length along the carbody and inset from the tracks in plan (Craneye;
+/// the plan's suggested source, the LR 1400-2 central ballast page, was not read).
+pub const CARBODY_W_L: f64 = 1.0;
+pub const CARBODY_W_INSET: f64 = 0.3;
 /// Craneye: the hook's throat radius.
 pub const HOOK_R: f64 = 0.2;
 
@@ -649,8 +677,15 @@ pub const PROVENANCE: &[(&str, Source)] = &[
         ),
     ),
     ("jib.swing_away", Source::Provisional("Craneye: the fixed fly's construction plus a folding hinge at the boom head; no strut under 10 m")),
-    ("superlift.tray", Source::Provisional("not drawn yet")),
-    ("superlift.wagon", Source::Provisional("not drawn yet")),
+    ("superlift.tray", Source::Erp("LiftPlanSheet.tsx CrawlerBase: superlift mast, pendant, tie and 3.2 x 1.2 m tray (ported in Phase 4)")),
+    ("superlift.wagon", Source::Provisional("Craneye: the ERP sheet's tray on two axles with a guide bar back to the house")),
+    (
+        "superlift.guying",
+        Source::Provisional(
+            "Craneye: all-terrain boom guying (Phase 4 ruling 3), a two-strut frame at 0.35 of the boom with stays to the head and the foot region",
+        ),
+    ),
+    ("counterweight.carbody", Source::Provisional("Craneye: a ballast block on either end of the lattice crawler's carbody")),
     ("outriggers.box", Source::Erp("LiftPlanSheet.tsx CarrierBase (carrier outriggers, ported in Phase 2)")),
     (
         "outriggers.front_jack",
