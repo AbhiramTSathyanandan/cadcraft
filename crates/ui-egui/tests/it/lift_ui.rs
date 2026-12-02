@@ -513,6 +513,23 @@ fn size_rows_follow_the_type() {
     assert!(h.query_by_label("Outriggers").is_none(), "a crawler has no outriggers");
 }
 
+#[test]
+fn site_rows_follow_the_kind() {
+    let mut h = harness();
+    let field = |h: &Harness<'_, CadApp>, label: &str| h.query_by_role_and_label(Role::TextInput, label).is_some();
+    place_selected(&mut h, json!({"type": "site", "view": "elevation", "at": CRANE_AT, "params": {"kind": "tank"}}));
+    assert!(field(&h, "Diameter (m)") && !field(&h, "Width (m)"), "a tank shows its diameter");
+    place_selected(&mut h, json!({"type": "site", "view": "elevation", "at": CRANE_AT, "params": {"kind": "fence"}}));
+    assert!(field(&h, "Length (m)") && !field(&h, "Width (m)"), "a fence shows its length");
+    place_selected(&mut h, json!({"type": "site", "view": "elevation", "at": CRANE_AT, "params": {"kind": "building"}}));
+    assert!(field(&h, "Width (m)") && field(&h, "Height (m)") && !field(&h, "Depth (m)"), "a building in elevation has no depth row");
+    let b = place_selected(&mut h, json!({"type": "site", "view": "plan", "at": CRANE_AT, "params": {"kind": "building"}}));
+    assert!(field(&h, "Depth (m)"), "a building in plan shows its depth");
+    type_into(&mut h, "Depth (m)", "20");
+    let p = h.state().session.doc().unwrap().lift_of(b).cloned();
+    assert!(matches!(p.map(|p| p.kind), Some(LiftKind::Site(s)) if s.depth_m == Some(20.0)), "typing the depth did not set it");
+}
+
 // ---------- Task 4.3: the tower's trolley grip ----------
 
 #[test]

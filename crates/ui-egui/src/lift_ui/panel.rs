@@ -8,7 +8,7 @@
 //! section says so on the command line and the field shows the clamped value.
 
 use cadcraft_engine::doc::Handle;
-use cadcraft_engine::doc::lift::{CraneParams, JibKind, LiftKind, LiftParams, OutriggerPosition, View, limits};
+use cadcraft_engine::doc::lift::{CraneParams, JibKind, LiftKind, LiftParams, OutriggerPosition, SiteKind, View, limits};
 use egui::{Sense, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -198,7 +198,19 @@ fn object_fields(p: &LiftParams) -> Vec<Field> {
             vec![Field::new("Length (m)", Unit::Metres, r.length_m, &["lengthM"]), Field::new("Spread (m)", Unit::Metres, r.spread_m, &["spreadM"])]
         }
         LiftKind::Site(s) => {
-            vec![Field::new("Width (m)", Unit::Metres, s.width_m, &["widthM"]), Field::new("Height (m)", Unit::Metres, s.height_m, &["heightM"])]
+            // What `width` measures depends on the kind; a plan extent across only where the plan
+            // draws one (a building, a pipe rack, a road).
+            let along = match s.kind {
+                SiteKind::Tank => "Diameter (m)",
+                SiteKind::Fence | SiteKind::Road | SiteKind::GroundLine => "Length (m)",
+                SiteKind::Building | SiteKind::PipeRack => "Width (m)",
+            };
+            let mut rows =
+                vec![Field::new(along, Unit::Metres, s.width_m, &["widthM"]), Field::new("Height (m)", Unit::Metres, s.height_m, &["heightM"])];
+            if p.view == View::Plan && matches!(s.kind, SiteKind::Building | SiteKind::PipeRack | SiteKind::Road) {
+                rows.push(Field::new("Depth (m)", Unit::Metres, s.depth(), &["depthM"]));
+            }
+            rows
         }
         LiftKind::Crane(_) => Vec::new(),
     }

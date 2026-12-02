@@ -334,6 +334,8 @@ pub struct ObjectLimits {
     pub rigging_drop: Range,
     pub site_width: Range,
     pub site_height: Range,
+    /// A site object's plan extent across.
+    pub site_depth: Range,
 }
 
 pub fn object_limits() -> ObjectLimits {
@@ -347,5 +349,6 @@ pub fn object_limits() -> ObjectLimits {
         rigging_drop: Range::new(0.1, 50.0, 1.0),
         site_width: size(10.0),
         site_height: size(6.0),
+        site_depth: size(6.0),
     }
 }

@@ -348,8 +348,12 @@ pub struct RiggingParams {
 #[serde(rename_all = "camelCase", default)]
 pub struct SiteParams {
     pub kind: SiteKind,
+    /// Along x: a building's or rack's width, a fence's, road's or ground line's length, a
+    /// tank's diameter.
     pub width_m: f64,
     pub height_m: f64,
+    /// The plan extent across (y). `None` (as Phase 3 saved it): the height, as Phase 3 drew it.
+    pub depth_m: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -573,7 +577,7 @@ impl RiggingParams {
 impl Default for SiteParams {
     fn default() -> SiteParams {
         let l = object_limits();
-        SiteParams { kind: SiteKind::Building, width_m: l.site_width.def, height_m: l.site_height.def }
+        SiteParams { kind: SiteKind::Building, width_m: l.site_width.def, height_m: l.site_height.def, depth_m: None }
     }
 }
 
@@ -582,7 +586,13 @@ impl SiteParams {
         let l = object_limits();
         self.width_m = l.site_width.fix(self.width_m);
         self.height_m = l.site_height.fix(self.height_m);
+        self.depth_m = self.depth_m.map(|v| l.site_depth.fix(v));
         self
+    }
+
+    /// The plan extent across (`depth_m`, or the height when unset).
+    pub fn depth(&self) -> f64 {
+        self.depth_m.unwrap_or(self.height_m)
     }
 }
 

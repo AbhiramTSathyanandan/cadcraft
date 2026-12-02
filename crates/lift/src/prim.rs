@@ -167,6 +167,26 @@ pub enum Piece {
     DropSling,
     /// A hook under a lifting beam's end.
     BeamHook,
+    /// A building's wall line (in plan, the inner face).
+    Wall,
+    /// A building's floor line.
+    Floor,
+    /// A building's parapet, or a tank's roof.
+    Roof,
+    /// A pipe rack's portal bent.
+    Bent,
+    /// A pipe rack's tier beam.
+    Tier,
+    /// A fence post.
+    Post,
+    /// A fence rail.
+    Rail,
+    /// A road's edge.
+    RoadEdge,
+    /// A road's centre line, drawn as dashes.
+    CentreLine,
+    /// The hatch ticks under a ground line.
+    GroundHatch,
 }
 
 /// One drawn primitive. Coordinates are metres; arcs run counter-clockwise from `start` to

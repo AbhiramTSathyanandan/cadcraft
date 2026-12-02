@@ -2041,7 +2041,8 @@ fn every_object_draws_something_finite_for_hostile_params() {
                 pts.extend([lo, hi]);
             }
             assert!(pts.iter().all(|v| v.x.is_finite() && v.y.is_finite()), "{why}: non-finite {q:?}");
-            if p.view == View::Elevation && !matches!(p.kind, LiftKind::Rigging(_)) {
+            // Rigging hangs below its hook, and a ground line's hatch marks the ground under it.
+            if p.view == View::Elevation && !matches!(p.kind, LiftKind::Rigging(_)) && q.piece() != Piece::GroundHatch {
                 assert!(pts.iter().all(|v| v.y >= -1e-9), "{why}: {q:?} below the ground");
             }
         }
@@ -2079,7 +2080,11 @@ fn every_object_draws_something_finite_for_hostile_params() {
                 }
             }
             for kind in SiteKind::ALL {
-                for o in [SiteParams { kind, width_m: x, ..SiteParams::default() }, SiteParams { kind, height_m: x, ..SiteParams::default() }] {
+                for o in [
+                    SiteParams { kind, width_m: x, ..SiteParams::default() },
+                    SiteParams { kind, height_m: x, ..SiteParams::default() },
+                    SiteParams { kind, depth_m: Some(x), ..SiteParams::default() },
+                ] {
                     check(&LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(o) }, &format!("{kind:?} {v:?} {x}"));
                 }
             }
@@ -2644,4 +2649,139 @@ fn rigging_for_picks_meets_the_load_picks() {
     assert!(crate::rigging_for_picks(RiggingKind::Shackle, View::Elevation, &[Vec2::ZERO], None).is_none());
     assert!(crate::rigging_for_picks(RiggingKind::Sling2Leg, View::Elevation, &[], None).is_none());
     assert!(crate::rigging_for_picks(RiggingKind::Sling2Leg, View::Elevation, &[Vec2::new(f64::NAN, 0.0)], None).is_none());
+}
+
+// ---------- Task 5.3: site objects ----------
+
+fn site_obj(kind: SiteKind, v: View, (w, h): (f64, f64), depth: Option<f64>) -> LiftParams {
+    LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(SiteParams { kind, width_m: w, height_m: h, depth_m: depth }) }
+}
+
+fn lines(prims: &[Prim], piece: Piece) -> Vec<(Vec2, Vec2)> {
+    pieces(prims, piece).iter().filter_map(line_ends).collect()
+}
+
+#[test]
+fn must_show_building() {
+    use super::defaults::SITE_FLOOR_H;
+    for (w, h) in [(10.0, 6.0), (30.0, 10.0), (8.0, 20.5)] {
+        let e = build(&site_obj(SiteKind::Building, View::Elevation, (w, h), None));
+        let floors = lines(&e, Piece::Floor);
+        assert!(floors.iter().all(|(a, b)| (a.y - b.y).abs() < 1e-12 && a.y > 0.0 && a.y < h), "{w} {h}: a floor line outside the building");
+        assert_eq!(floors.len(), (h / SITE_FLOOR_H).floor() as usize, "{w} {h}: floors");
+        let roof = pieces(&e, Piece::Roof);
+        assert!(!roof.is_empty() && roof.iter().all(|q| q.min_y() >= h - MM), "{w} {h}: no parapet at the roof");
+        let p = build(&site_obj(SiteKind::Building, View::Plan, (w, h), Some(12.0)));
+        let (ol, oh) = svg_bounds(&pieces(&p, Piece::Outline));
+        let (wl, wh) = svg_bounds(&pieces(&p, Piece::Wall));
+        assert!(wl.x > ol.x && wl.y > ol.y && wh.x < oh.x && wh.y < oh.y, "{w} {h}: the inner wall line is not inside the outline");
+    }
+}
+
+#[test]
+fn must_show_pipe_rack() {
+    let count = |w: f64| lines(&build(&site_obj(SiteKind::PipeRack, View::Elevation, (w, 8.0), None)), Piece::Bent).len();
+    assert!(count(40.0) > count(10.0), "more bents on a longer rack");
+    assert!(count(10.0) >= 2, "a rack stands on a bent at each end");
+    for (w, h) in [(10.0, 8.0), (40.0, 12.5), (6.0, 3.0)] {
+        let e = build(&site_obj(SiteKind::PipeRack, View::Elevation, (w, h), None));
+        let tiers = lines(&e, Piece::Tier);
+        assert!(!tiers.is_empty(), "{w} {h}: no tiers");
+        assert!(tiers.iter().all(|(a, b)| a.y <= h + 1e-9 && b.y <= h + 1e-9 && a.y > 0.0), "{w} {h}: a tier above the rack");
+        let p = build(&site_obj(SiteKind::PipeRack, View::Plan, (w, h), Some(5.0)));
+        assert_eq!(lines(&p, Piece::Bent).len(), lines(&e, Piece::Bent).len(), "{w} {h}: the bents in plan are the bents in elevation");
+        let edges = lines(&p, Piece::Outline);
+        assert_eq!(edges.len(), 2);
+        assert!(((edges[0].0.y - edges[1].0.y).abs() - 5.0).abs() < MM, "the rack's edges are not its depth apart");
+    }
+}
+
+#[test]
+fn must_show_tank() {
+    for (w, h) in [(10.0, 6.0), (30.0, 15.0)] {
+        let e = build(&site_obj(SiteKind::Tank, View::Elevation, (w, h), None));
+        let shell_top = pieces(&e, Piece::Wall).iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+        let roof = pieces(&e, Piece::Roof);
+        assert!(!roof.is_empty() && roof.iter().all(|q| q.min_y() >= shell_top - MM), "{w}: the roof is not on the shell");
+        assert!(roof.iter().flat_map(Prim::points).any(|q| q.y > shell_top + MM), "{w}: the roof is flat");
+        let p = build(&site_obj(SiteKind::Tank, View::Plan, (w, h), None));
+        assert!(p.iter().any(|q| matches!(q, Prim::Circle { r, .. } if (*r - w / 2.0).abs() < MM)), "{w}: the tank's circle");
+        assert!(!pieces(&p, Piece::Roof).is_empty(), "{w}: the roof's centre mark");
+    }
+}
+
+#[test]
+fn must_show_fence() {
+    use super::defaults::SITE_POST_SPACING;
+    for w in [10.0, 7.3, 2.0, 50.0] {
+        let e = build(&site_obj(SiteKind::Fence, View::Elevation, (w, 2.0), None));
+        let mut xs: Vec<f64> = lines(&e, Piece::Post).iter().map(|(a, _)| a.x).collect();
+        xs.sort_by(f64::total_cmp);
+        assert!(xs.len() >= 2, "{w}: posts");
+        assert!((xs[0] + w / 2.0).abs() < MM && (xs[xs.len() - 1] - w / 2.0).abs() < MM, "{w}: no post at an end");
+        let gaps: Vec<f64> = xs.windows(2).map(|p| p[1] - p[0]).collect();
+        assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < MM && *g <= SITE_POST_SPACING + MM), "{w}: posts not even: {gaps:?}");
+        assert_eq!(lines(&e, Piece::Rail).len(), 2, "{w}: a top and a bottom rail");
+        let p = build(&site_obj(SiteKind::Fence, View::Plan, (w, 2.0), None));
+        assert_eq!(lines(&p, Piece::Post).len(), xs.len(), "{w}: a tick at each post in plan");
+    }
+}
+
+#[test]
+fn must_show_road() {
+    let e1 = build(&site_obj(SiteKind::Road, View::Elevation, (40.0, 2.0), None));
+    let e2 = build(&site_obj(SiteKind::Road, View::Elevation, (40.0, 9.0), None));
+    assert_eq!(e1, e2, "a road's height changes its elevation");
+    for depth in [7.0, 12.0] {
+        let p = build(&site_obj(SiteKind::Road, View::Plan, (40.0, 2.0), Some(depth)));
+        let edges = lines(&p, Piece::RoadEdge);
+        assert_eq!(edges.len(), 2);
+        for (a, b) in &edges {
+            assert!((a.y - b.y).abs() < 1e-12, "an edge is not straight along the road");
+        }
+        assert!(((edges[0].0.y - edges[1].0.y).abs() - depth).abs() < MM, "the edges are not the depth apart");
+        let centre = lines(&p, Piece::CentreLine);
+        assert!(centre.len() > 1, "the centre line is not dashed");
+        let (lo, hi) = (edges[0].0.y.min(edges[1].0.y), edges[0].0.y.max(edges[1].0.y));
+        assert!(centre.iter().all(|(a, b)| a.y > lo && a.y < hi && b.y > lo && b.y < hi), "the centre line is not between the edges");
+    }
+}
+
+#[test]
+fn must_show_ground_line() {
+    for v in [View::Elevation, View::Plan] {
+        for w in [10.0, 3.0] {
+            let p = build(&site_obj(SiteKind::GroundLine, v, (w, 2.0), None));
+            let hatch = lines(&p, Piece::GroundHatch);
+            assert!(!hatch.is_empty(), "{v:?} {w}: no hatch");
+            for (a, b) in hatch {
+                assert!(a.y <= 1e-9 && b.y <= 1e-9 && a.y.min(b.y) < 0.0, "{v:?} {w}: hatch above the line");
+                assert!(
+                    a.x >= -w / 2.0 - 1e-9 && b.x >= -w / 2.0 - 1e-9 && a.x <= w / 2.0 + 1e-9 && b.x <= w / 2.0 + 1e-9,
+                    "{v:?} {w}: hatch past the ends"
+                );
+            }
+        }
+    }
+}
+
+fn across(p: &LiftParams) -> f64 {
+    let (lo, hi) = svg_bounds(&build(p));
+    hi.y - lo.y
+}
+
+#[test]
+fn plan_footprint_uses_depth() {
+    for kind in [SiteKind::Building, SiteKind::PipeRack, SiteKind::Road] {
+        let p = site_obj(kind, View::Plan, (30.0, 12.0), Some(20.0));
+        assert!((across(&p) - 20.0).abs() < 0.5, "{kind:?}: plan extent {}", across(&p));
+    }
+}
+
+#[test]
+fn site_saved_without_depth_redraws_as_before() {
+    let old: SiteParams = serde_json::from_str(r#"{"kind":"building","widthM":30.0,"heightM":12.0}"#).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(old.depth_m, None);
+    let p = LiftParams { version: LIFT_VERSION, view: View::Plan, kind: LiftKind::Site(old) };
+    assert!((across(&p) - 12.0).abs() < 1e-9, "a Phase 3 building's plan depth is its height: {}", across(&p));
 }

@@ -3,5 +3,7 @@
 <line x1="120.00" y1="0.00" x2="120.00" y2="240.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="site">
 <circle data-piece="Outline" cx="120.00" cy="120.00" r="100.00"/>
+<line data-piece="Roof" x1="115.00" y1="120.00" x2="125.00" y2="120.00"/>
+<line data-piece="Roof" x1="120.00" y1="125.00" x2="120.00" y2="115.00"/>
 </g>
 </svg>

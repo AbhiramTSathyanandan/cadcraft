@@ -343,7 +343,7 @@ fn hostile_object_params_never_panic() {
     let numbers = [json!(1e308), json!(-1e308), json!(-1), json!(0), json!("NaN"), json!("inf"), json!(null), json!([]), json!({})];
     let mut bodies = Vec::new();
     for n in &numbers {
-        for field in ["widthM", "heightM", "lengthM", "spreadM"] {
+        for field in ["widthM", "heightM", "lengthM", "spreadM", "spreadWidthM", "dropM", "depthM"] {
             bodies.push(json!({ field: n }));
         }
         bodies.push(json!({"label": n}));

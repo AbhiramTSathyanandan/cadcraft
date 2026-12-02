@@ -671,6 +671,37 @@ pub const RIG_DEFAULT_LEG_ANGLE_DEG: f64 = 60.0;
 /// A lifting beam's link from the hook when `lift.rig` is not given one.
 pub(crate) const RIG_LINK_DEF: f64 = 1.0;
 
+// ── site objects (Craneye's own proportions, metres) ──
+
+/// A building's storey height: a floor line at each.
+pub(crate) const SITE_FLOOR_H: f64 = 3.5;
+/// A building's parapet, above its roof.
+pub(crate) const SITE_PARAPET_H: f64 = 0.6;
+/// A building's wall thickness, its inner wall line in plan.
+pub(crate) const SITE_WALL_T: f64 = 0.3;
+/// The longest a pipe rack's bay is: a portal bent at least this often along it.
+pub(crate) const SITE_BENT_SPACING: f64 = 6.0;
+/// A pipe rack's tier spacing.
+pub(crate) const SITE_TIER_H: f64 = 2.5;
+/// A tank's cone roof: its rise per metre of radius.
+pub(crate) const SITE_ROOF_SLOPE: f64 = 0.2;
+/// The size of a tank's roof centre mark in plan.
+pub(crate) const SITE_CENTRE_MARK: f64 = 0.5;
+/// The longest a fence's bay is.
+pub(crate) const SITE_POST_SPACING: f64 = 2.5;
+/// A fence's bottom rail, as a share of its height.
+pub(crate) const SITE_RAIL_LOW: f64 = 0.15;
+/// A fence post's tick across the fence line in plan.
+pub(crate) const SITE_POST_TICK: f64 = 0.3;
+/// A road's pavement in elevation.
+pub(crate) const SITE_ROAD_T: f64 = 0.3;
+/// A road centre line's dashes and the gaps between them.
+pub(crate) const SITE_DASH: f64 = 3.0;
+pub(crate) const SITE_DASH_GAP: f64 = 3.0;
+/// The hatch ticks under a ground line: how often, and how far down.
+pub(crate) const SITE_HATCH_SPACING: f64 = 0.5;
+pub(crate) const SITE_HATCH_LEN: f64 = 0.35;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -788,6 +819,18 @@ pub const PROVENANCE: &[(&str, Source)] = &[
             "Craneye: one link from the master link to a lug at the beam's centre, a hook and a drop sling with a shackle under each end",
         ),
     ),
+    (
+        "site.building",
+        Source::Provisional("Craneye: a floor line every 3.5 m, a 0.6 m parapet above the roof, a 0.3 m wall line inside the plan outline"),
+    ),
+    ("site.pipe_rack", Source::Provisional("Craneye: portal bents at most 6 m apart, tier beams every 2.5 m up to the top")),
+    ("site.tank", Source::Provisional("Craneye: a shell under a cone roof rising 0.2 m per metre of radius; a centre mark in plan")),
+    ("site.fence", Source::Provisional("Craneye: posts at most 2.5 m apart, a top rail and a bottom rail at 15 % of the height")),
+    (
+        "site.road",
+        Source::Provisional("Craneye: a 0.3 m pavement in elevation; edges its depth apart and a dashed centre line (3 m dashes, 3 m gaps) in plan"),
+    ),
+    ("site.ground_line", Source::Provisional("Craneye: the line with 45° hatch ticks under it every 0.5 m")),
     ("load.box", Source::Provisional("Craneye: the outline with a lug a tenth of the length in from each end (each corner in plan)")),
     (
         "load.vessel_horizontal",
