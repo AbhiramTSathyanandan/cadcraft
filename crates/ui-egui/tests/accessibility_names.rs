@@ -98,3 +98,40 @@ fn accesskit_root_carries_the_interface_language() {
     assert_eq!(h.state().language(), "de");
     assert_eq!(h.root().accesskit_node().data().language(), Some("de"), "the root node carries the shown language");
 }
+
+/// craneye: the Lift section of Properties: every field is named by its visible label, Tab walks
+/// the pose fields in order, and the view switch says which view is on.
+#[test]
+fn lift_section_fields_are_labelled_and_reachable_by_keyboard() {
+    let mut app = CadApp::new(Session::new(), Services::default());
+    let r = app.run("lift.place", json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]})).unwrap();
+    let c = r["handle"].as_str().and_then(cadcraft_engine::doc::Handle::parse_hex).unwrap();
+    app.session.set_selection(vec![c]);
+    let mut h = harness(app);
+    h.run_steps(4);
+    let unnamed = unnamed_text_inputs(&h);
+    assert!(unnamed.is_empty(), "unnamed text inputs: {unnamed:?}");
+    let order = ["Boom angle (°)", "Boom length (m)", "Slew (°)", "Hook drop (m)", "Radius (m)"];
+    for label in order {
+        let field = h.get_by_role_and_label(Role::TextInput, label);
+        assert!(field.accesskit_node().label().is_some_and(|l| l.starts_with(label)), "{label}");
+    }
+    h.get_by_role_and_label(Role::TextInput, order[0]).focus();
+    h.run_steps(2);
+    for pair in order.windows(2) {
+        assert!(h.get_by_role_and_label(Role::TextInput, pair[0]).is_focused(), "{} is not focused", pair[0]);
+        let before = h.ctx.memory(|m| m.focused());
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert_ne!(h.ctx.memory(|m| m.focused()), before, "Tab did not move egui focus from {}", pair[0]);
+        assert!(h.get_by_role_and_label(Role::TextInput, pair[1]).is_focused(), "Tab from {} did not reach {}", pair[0], pair[1]);
+    }
+    let elevation = h.get_by_role_and_label(Role::Button, "Elevation view");
+    let plan = h.get_by_role_and_label(Role::Button, "Plan view");
+    let on = |n: &egui_kittest::Node<'_>| {
+        let n = n.accesskit_node();
+        n.toggled() == Some(egui::accesskit::Toggled::True) || n.is_selected() == Some(true)
+    };
+    assert!(on(&elevation), "the current view is not marked");
+    assert!(!on(&plan), "the other view is marked");
+}

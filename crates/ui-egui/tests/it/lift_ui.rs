@@ -365,3 +365,139 @@ fn dynamic_and_ordinary_grips_still_work() {
     let now = anchor(&mut h, c, "slewCentre");
     assert!((now - want).len() < 1.0, "the crane did not move with its insertion grip: {now:?} vs {want:?}");
 }
+
+// ---------- Task 3.3b: the Lift section in Properties ----------
+
+/// Types `text` into the Properties field labelled `label` and commits it with Enter.
+fn type_into(h: &mut Harness<'_, CadApp>, label: &str, text: &str) {
+    h.get_by_role_and_label(Role::TextInput, label).focus();
+    steps(h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    steps(h, 1);
+    if !text.is_empty() {
+        h.get_by_role_and_label(Role::TextInput, label).type_text(text);
+    } else {
+        h.key_press(Key::Backspace);
+    }
+    steps(h, 2);
+    h.key_press(Key::Enter);
+    steps(h, 3);
+}
+
+fn field_value(h: &Harness<'_, CadApp>, label: &str) -> String {
+    h.get_by_role_and_label(Role::TextInput, label).accesskit_node().value().unwrap_or_default().to_string()
+}
+
+fn undo_depth(h: &Harness<'_, CadApp>) -> usize {
+    h.state().session.state().unwrap().undo.len()
+}
+
+fn radius_m(h: &mut Harness<'_, CadApp>, c: Handle) -> f64 {
+    let r = h.state_mut().session.execute("lift.inspect", &json!({"handle": c.hex()})).unwrap();
+    r["anchors"]["radiusM"].as_f64().unwrap()
+}
+
+fn last_lines(h: &Harness<'_, CadApp>, n: usize) -> String {
+    let log = &h.state().session.log;
+    log[log.len().saturating_sub(n)..].join("\n")
+}
+
+#[test]
+fn section_shows_for_exactly_one_lift_object() {
+    let mut h = harness();
+    assert!(h.query_by_label("Lift object").is_none(), "nothing selected");
+    let line = h.state_mut().session.execute("line", &json!({"points": [[0, 0], [10, 0]]})).unwrap()["handles"][0]
+        .as_str()
+        .and_then(Handle::parse_hex)
+        .unwrap();
+    h.state_mut().session.set_selection(vec![line]);
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Lift object").is_none(), "a line");
+    let a = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    assert!(h.query_by_label("Lift object").is_some(), "one crane");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Boom angle (°)").is_some());
+    let b = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": [20_000, -30_000]}));
+    h.state_mut().session.set_selection(vec![a, b]);
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Lift object").is_none(), "two cranes");
+    place_selected(&mut h, json!({"type": "load", "view": "elevation", "at": [0, 0]}));
+    assert!(h.query_by_label("Lift object").is_some(), "one load");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Height (m)").is_some());
+    assert!(h.query_by_role_and_label(Role::TextInput, "Boom angle (°)").is_none());
+}
+
+#[test]
+fn typing_radius_sets_angle() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"boom": {"lengthM": 40}}}));
+    let p0 = crane_params(&h, c);
+    type_into(&mut h, "Radius (m)", "20");
+    assert!((radius_m(&mut h, c) - 20.0).abs() < 1e-3, "radius {}", radius_m(&mut h, c));
+    let p1 = crane_params(&h, c);
+    assert_eq!(p1.boom.length_m, p0.boom.length_m);
+    assert_ne!(p1.boom.angle_deg, p0.boom.angle_deg);
+}
+
+#[test]
+fn radius_beyond_boom_length_is_refused_with_a_message() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"boom": {"lengthM": 40}}}));
+    let (p0, d0) = (crane_params(&h, c), undo_depth(&h));
+    type_into(&mut h, "Radius (m)", "500");
+    assert_eq!((crane_params(&h, c), undo_depth(&h)), (p0, d0));
+    assert!(last_lines(&h, 3).contains("out of reach"), "{}", last_lines(&h, 3));
+}
+
+#[test]
+fn typing_boom_angle_commits_one_undo_step() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let d0 = undo_depth(&h);
+    type_into(&mut h, "Boom angle (°)", "45");
+    assert!((crane_params(&h, c).boom.angle_deg - 45.0).abs() < 1e-9);
+    assert_eq!(undo_depth(&h), d0 + 1);
+    // A unit typed after the number is accepted.
+    type_into(&mut h, "Boom angle (°)", "50°");
+    assert!((crane_params(&h, c).boom.angle_deg - 50.0).abs() < 1e-9);
+}
+
+#[test]
+fn typed_values_are_clamped_and_shown_clamped() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    type_into(&mut h, "Boom angle (°)", "200");
+    let max = cadcraft_engine::doc::lift::limits(CraneType::AllTerrain).boom_angle.max;
+    assert!((crane_params(&h, c).boom.angle_deg - max).abs() < 1e-9);
+    assert_eq!(field_value(&h, "Boom angle (°)"), format!("{max:.1}"), "the field shows the clamped value");
+    let said = last_lines(&h, 3);
+    assert!(said.contains("Boom angle limited to") && said.contains(&format!("{max:.0}")), "{said}");
+}
+
+#[test]
+fn typed_nonsense_is_refused_and_changes_nothing() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let (p0, d0) = (crane_params(&h, c), undo_depth(&h));
+    for text in ["abc", "NaN", "1e400", ""] {
+        let before = h.state().session.log.len();
+        type_into(&mut h, "Boom angle (°)", text);
+        assert_eq!((crane_params(&h, c), undo_depth(&h)), (p0.clone(), d0), "{text:?}");
+        let said = h.state().session.log[before..].join("\n");
+        assert!(said.contains("Boom angle: enter a number of degrees."), "{text:?}: {said}");
+    }
+}
+
+#[test]
+fn size_rows_follow_the_type() {
+    let mut h = harness();
+    place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    assert!(h.query_by_role_and_label(Role::TextInput, "Axles").is_some());
+    assert!(h.query_by_role_and_label(Role::TextInput, "Carrier length (m)").is_some());
+    assert!(h.query_by_label("Outriggers").is_some());
+    assert!(h.query_by_role_and_label(Role::TextInput, "Track gauge (m)").is_none());
+    place_selected(&mut h, json!({"type": "crawler_lattice", "view": "elevation", "at": CRANE_AT}));
+    assert!(h.query_by_role_and_label(Role::TextInput, "Track gauge (m)").is_some());
+    assert!(h.query_by_role_and_label(Role::TextInput, "Track length (m)").is_some());
+    assert!(h.query_by_role_and_label(Role::TextInput, "Axles").is_none());
+    assert!(h.query_by_label("Outriggers").is_none(), "a crawler has no outriggers");
+}

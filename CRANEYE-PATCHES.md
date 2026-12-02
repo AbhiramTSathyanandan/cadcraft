@@ -125,6 +125,8 @@ Phase 3 (posing and the tool sections).
 - `crates/ui-egui/src/canvas.rs` (Task 3.2c): `lift_grips` cache field beside `dyn_grips`; a click on a lift grip starts the lift grip edit, between the dynamic-grip and ordinary-grip branches, in both click paths; `press_takes` counts a lift grip as owned (so a press on one is not a selection pick).
 - `crates/ui-egui/src/canvas/cycle.rs`: a lift grip under the press is not a selection-cycling pick (Task 3.2c).
 - `crates/ui-egui/src/canvas/grips.rs`: `lift_ui::grips::draw` after `dyngrips::draw` (Task 3.2c; draws the selected cranes' lift grips and the hover tooltip).
+- `crates/ui-egui/src/palettes.rs` (Task 3.3b): `prop_row` and `edit_field` made `pub(crate)`; `properties_section` calls `lift_ui::panel::section` right after reading the selection (the Lift section at the top of Properties when one lift object is selected).
+- `crates/ui-egui/tests/accessibility_names.rs`: new test `lift_section_fields_are_labelled_and_reachable_by_keyboard` (Task 3.3b).
 
 ## Build facts
 
