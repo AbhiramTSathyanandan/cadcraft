@@ -10,7 +10,7 @@ use cadcraft_lift::Prim;
 const PX: f64 = 20.0;
 const MARGIN: f64 = 1.0;
 
-fn extent(p: &Prim) -> (Vec2, Vec2) {
+pub fn extent(p: &Prim) -> (Vec2, Vec2) {
     match p {
         Prim::Circle { c, r, .. } | Prim::Arc { c, r, .. } => (*c - Vec2::new(*r, *r), *c + Vec2::new(*r, *r)),
         _ => {
@@ -28,10 +28,21 @@ fn n(v: f64) -> String {
     if s == "-0.00" { "0.00".to_string() } else { s }
 }
 
-pub fn render(prims: &[Prim]) -> String {
-    let (lo, hi) = prims.iter().map(extent).fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(a, b), (l, h)| {
+/// The box holding every primitive in `prims`, metres.
+pub fn bounds<'a>(prims: impl IntoIterator<Item = &'a Prim>) -> (Vec2, Vec2) {
+    prims.into_iter().map(extent).fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(a, b), (l, h)| {
         (Vec2::new(a.x.min(l.x), a.y.min(l.y)), Vec2::new(b.x.max(h.x), b.y.max(h.y)))
-    });
+    })
+}
+
+pub fn render(prims: &[Prim]) -> String {
+    let (lo, hi) = bounds(prims);
+    render_window(prims, lo, hi)
+}
+
+/// `prims` drawn in the window `lo`..`hi` (metres) plus the margin; what lies outside is cut off
+/// by the SVG's own viewport.
+pub fn render_window(prims: &[Prim], lo: Vec2, hi: Vec2) -> String {
     let (x0, y1) = (lo.x - MARGIN, hi.y + MARGIN);
     let (w, h) = ((hi.x - lo.x + 2.0 * MARGIN) * PX, (hi.y - lo.y + 2.0 * MARGIN) * PX);
     let px = |v: Vec2| format!("{},{}", n((v.x - x0) * PX), n((y1 - v.y) * PX));

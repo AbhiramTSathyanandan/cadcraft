@@ -92,7 +92,8 @@ fn review_sheet_has_twenty_boxes_and_three_poses_each() {
     let html = review::sheet();
     assert_eq!(html.matches("<section class=\"page\"").count(), 10, "a page per crane type");
     assert_eq!(html.matches("Reads as the right type").count(), 20, "a box per type and view");
-    assert_eq!(html.matches("<svg").count(), 60, "three poses in each of two views for ten types");
+    let close_ups = html.matches("close-up, different scale").count();
+    assert_eq!(html.matches("<svg").count() - close_ups, 60, "three poses in each of two views for ten types");
     for t in CraneType::ALL {
         let source = cadcraft_lift::proportion_source(t);
         let shown = source.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -132,4 +133,10 @@ fn review_sheet_names_each_drawn_parts_sources() {
         assert!(page(name).contains(": jib ") && !page(name).contains(": boom "), "{name}: its captions call the boom the jib");
     }
     assert!(page("All-terrain").contains(": boom "), "an all-terrain keeps its boom");
+    // A machine drawn too small to judge at its column's scale gets a close-up; one already
+    // large does not.
+    for name in ["All-terrain", "Crawler, lattice boom", "Wheeled lattice boom"] {
+        assert_eq!(page(name).matches("close-up, different scale").count(), 1, "{name}: its chassis needs a close-up");
+    }
+    assert!(!page("Pick-and-carry").contains("close-up"), "the pick-and-carry is large enough");
 }

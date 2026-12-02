@@ -6,7 +6,11 @@
 
 use std::fmt::Write;
 
-use cadcraft_lift::{CraneType, JibKind, LiftKind, LiftParams, OutriggerPosition, Piece, Prim, View, build, limits, proportion_source, source_text};
+use cadcraft_geom::Vec2;
+
+use cadcraft_lift::{
+    CraneType, JibKind, LiftKind, LiftParams, OutriggerPosition, Part, Piece, Prim, View, build, limits, proportion_source, source_text,
+};
 
 use crate::{poses, svg};
 
@@ -150,6 +154,40 @@ fn parts_drawn(p: &LiftParams, prims: &[Prim]) -> Vec<&'static str> {
     keys
 }
 
+/// Below this many millimetres on the page an elevation's chassis is too small to judge, and the
+/// view gets a close-up of its machine.
+const CLOSE_UP_BELOW: f64 = 40.0;
+/// The close-up's largest height on the page, millimetres.
+const CLOSE_UP_H: f64 = 80.0;
+/// The height the poses give up beside a close-up, for their captions' second lines, millimetres.
+const CLOSE_UP_WRAP: f64 = 14.0;
+
+/// The window of a close-up on the machine of `prims` (an elevation), metres: the chassis,
+/// outriggers, superstructure and counterweight, cut off above the house so a tower's mast or a
+/// boom does not take the window over.
+fn machine_window(prims: &[Prim]) -> Option<(Vec2, Vec2)> {
+    let machine = |p: &&Prim| matches!(p.part(), Part::Chassis | Part::Outrigger | Part::Superstructure | Part::Counterweight);
+    let chassis: Vec<&Prim> = prims.iter().filter(|p| p.part() == Part::Chassis).collect();
+    if chassis.is_empty() {
+        return None;
+    }
+    let (clo, chi) = svg::bounds(chassis);
+    let top = clo.y + (0.6 * (chi.x - clo.x)).max(11.0);
+    let low = |p: &&Prim| svg::extent(p).1.y <= top;
+    let (lo, hi) = svg::bounds(prims.iter().filter(machine).filter(low));
+    // A base whose superstructure stands at the top of a mast (a tower's cross frame): show the
+    // foot of the mast too.
+    let house = prims.iter().filter(low).any(|p| p.part() == Part::Superstructure);
+    let hi_y = if house { hi.y } else { clo.y + 0.8 * (chi.x - clo.x) };
+    Some((lo, Vec2::new(hi.x, hi_y.min(top))))
+}
+
+/// The length of the chassis in `prims`, metres.
+fn chassis_length(prims: &[Prim]) -> f64 {
+    let (lo, hi) = svg::bounds(prims.iter().filter(|p| p.part() == Part::Chassis));
+    (hi.x - lo.x).max(0.0)
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -168,6 +206,7 @@ pub fn sheet_for(commit: &str, date: &str) -> String {
          .view { flex: 1; border: 0.3mm solid #999; padding: 2mm; }\n\
          .view h3 { font-size: 11pt; margin: 0 0 1mm; }\n\
          .poses { display: flex; flex-direction: column; gap: 1mm; }\n\
+         figure.close { float: right; margin: 0 0 1mm 4mm; border: 0.3mm dotted #999; padding: 1mm; }\n\
          figure { margin: 0 0 1mm; } figcaption { font-size: 8pt; color: #333; max-width: 186mm; }\n\
          .mark { margin-top: 2mm; font-size: 11pt; } .box { display: inline-block; width: 5mm; height: 5mm; border: 0.4mm solid #111; vertical-align: middle; margin: 0 1mm 0 3mm; }\n\
          .notes { margin-top: 1mm; height: 14mm; border: 0.3mm dashed #999; font-size: 8pt; color: #777; padding: 1mm; }\n\
@@ -187,7 +226,9 @@ pub fn sheet_for(commit: &str, date: &str) -> String {
     out.push_str(
         "<p><strong>Mark each of the twenty boxes; a \u{2018}no\u{2019} needs a note saying what reads wrong.</strong> The drawings are \
          proportions only: no capacities, no load charts. A page's source line says where its proportions come from: a brochure page, the \
-         ERP's drawing code, or published web figures and estimates (marked provisional).</p>\n<h2>What each type must show</h2>\n<ul>\n",
+         ERP's drawing code, or published web figures and estimates (marked provisional). Each view column has its own scale, shown by \
+         its 5 m bar under the three poses; where a machine would be too small to judge, a close-up of its default pose sits beside the \
+         poses at a larger, different scale with its own bar.</p>\n<h2>What each type must show</h2>\n<ul>\n",
     );
     for (_, name, must) in MUST_SHOW {
         let _ = writeln!(out, "<li><strong>{}</strong>: {}</li>", escape(name), escape(must));
@@ -220,12 +261,33 @@ pub fn sheet_for(commit: &str, date: &str) -> String {
         let _ = writeln!(out, "<p class=\"source\">Must show: {}.<br>Proportions: {}</p>", escape(must), escape(&proportion_source(t)));
         // The sources of every part family drawn on the page, beyond the type's own.
         let parts: Vec<&str> = cadcraft_lift::PROVENANCE.iter().map(|(k, _)| *k).filter(|k| keys.contains(k)).collect();
+        let base = build(&poses::default_pose(t, View::Elevation));
         out.push_str("<div class=\"views\">\n");
         for (v, poses) in views.iter().zip(&drawn) {
             let (mw, sh) = poses.iter().map(|(s, _)| svg_size(s)).fold((1.0_f64, 0.0_f64), |(a, b), (w, h)| (a.max(w), b + h));
-            let mm_per_px = (CELL_W / mw).min(DRAW_H / sh.max(1.0));
+            let scale = |room_h: f64| (CELL_W / mw).min(room_h / sh.max(1.0));
+            // A machine too small to judge at the column's scale gets a close-up beside the poses;
+            // the captions beside it wrap, so the poses give up a little height.
+            let close_up = *v == View::Elevation && chassis_length(&base) * PX_PER_M * scale(DRAW_H) < CLOSE_UP_BELOW;
+            let mm_per_px = scale(if close_up { DRAW_H - CLOSE_UP_WRAP } else { DRAW_H });
             let vname = if *v == View::Elevation { "Elevation" } else { "Plan" };
-            let _ = writeln!(out, "<div class=\"view\">\n<h3>{vname}</h3>\n<div class=\"poses\">");
+            let _ = writeln!(out, "<div class=\"view\">\n<h3>{vname}</h3>");
+            if close_up && let Some((lo, hi)) = machine_window(&base) {
+                let s = svg::render_window(&base, lo, hi);
+                let (w, h) = svg_size(&s);
+                let room = CELL_W - mw * mm_per_px - 8.0;
+                let k = (room / w).min(CLOSE_UP_H / h);
+                let (bar_m, bar) = if 5.0 * PX_PER_M * k <= 0.5 * w * k { (5, 5.0 * PX_PER_M * k) } else { (1, PX_PER_M * k) };
+                let _ = writeln!(
+                    out,
+                    "<figure class=\"close\" style=\"width:{:.1}mm\">{}<figcaption>Elevation default, close-up, different scale: the chassis and \
+                     superstructure</figcaption><div class=\"bar\"><span style=\"width:{bar:.1}mm\"></span>{bar_m} m (close-up \
+                     scale)</div></figure>",
+                    (w * k).max(45.0),
+                    sized(&s, w * k, h * k)
+                );
+            }
+            out.push_str("<div class=\"poses\">\n");
             for (i, (s, cap)) in poses.iter().enumerate() {
                 let (w, h) = svg_size(s);
                 let _ = writeln!(
