@@ -41,13 +41,13 @@
 <polygon data-piece="Trolley" points="92.00,128.00 68.00,128.00 68.00,112.00 92.00,112.00"/>
 </g>
 <g data-part="hook">
-<line data-piece="HoistLine" x1="81.80" y1="116.00" x2="83.60" y2="242.00"/>
-<line data-piece="HoistLine" x1="80.60" y1="116.00" x2="81.20" y2="242.00"/>
-<line data-piece="HoistLine" x1="79.40" y1="116.00" x2="78.80" y2="242.00"/>
-<line data-piece="HoistLine" x1="78.20" y1="116.00" x2="76.40" y2="242.00"/>
-<polygon data-piece="HookBlock" points="87.00,262.00 73.00,262.00 73.00,242.00 87.00,242.00"/>
-<line data-piece="Hook" x1="76.00" y1="262.00" x2="76.00" y2="268.00"/>
-<path data-piece="Hook" d="M 76.00,268.00 A 4.00 4.00 0 0 0 84.00,268.00"/>
-<line data-piece="Hook" x1="84.00" y1="268.00" x2="84.00" y2="265.60"/>
+<line data-piece="HoistLine" x1="81.80" y1="115.20" x2="82.88" y2="248.00"/>
+<line data-piece="HoistLine" x1="80.60" y1="115.20" x2="80.96" y2="248.00"/>
+<line data-piece="HoistLine" x1="79.40" y1="115.20" x2="79.04" y2="248.00"/>
+<line data-piece="HoistLine" x1="78.20" y1="115.20" x2="77.12" y2="248.00"/>
+<polygon data-piece="HookBlock" points="85.60,264.00 74.40,264.00 74.40,248.00 85.60,248.00"/>
+<line data-piece="Hook" x1="76.80" y1="264.00" x2="76.80" y2="268.80"/>
+<path data-piece="Hook" d="M 76.80,268.80 A 3.20 3.20 0 0 0 83.20,268.80"/>
+<line data-piece="Hook" x1="83.20" y1="268.80" x2="83.20" y2="266.88"/>
 </g>
 </svg>

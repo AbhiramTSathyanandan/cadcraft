@@ -1563,3 +1563,30 @@ fn no_crane_type_is_a_placeholder_any_more() {
         }
     }
 }
+
+// ---------- Review follow-up P3: the hook block in proportion to the machine ----------
+
+/// The height of the hook block drawn in elevation.
+fn block_height(t: CraneType) -> f64 {
+    let e = build(&LiftParams::default_for(t, View::Elevation));
+    pieces(&e, Piece::HookBlock)
+        .first()
+        .map(|q| {
+            let (lo, hi) = extent(q);
+            hi.y - lo.y
+        })
+        .unwrap_or(0.0)
+}
+
+#[test]
+fn hook_block_is_in_proportion_to_the_machine() {
+    // A 3 t spider's block was as tall as its 1.47 m stowed body; it is now well under half of it,
+    // and smaller than a pick-and-carry's, which is smaller than an all-terrain's.
+    let (spider, pnc, at) = (block_height(CraneType::MiniSpider), block_height(CraneType::PickAndCarry), block_height(CraneType::AllTerrain));
+    assert!(spider > 0.0 && spider < 0.5 * defaults::SPIDER_H, "spider block {spider}");
+    assert!(spider < pnc && pnc < at, "blocks: spider {spider}, pick-and-carry {pnc}, all-terrain {at}");
+    // The four ported types keep the ERP sheet's block.
+    for t in [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
+        assert!((block_height(t) - defaults::BLOCK_H).abs() < MM, "{t:?}");
+    }
+}

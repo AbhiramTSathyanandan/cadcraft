@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="242.71" height="89.40" viewBox="0 0 242.71 89.40" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="44.70" x2="242.71" y2="44.70" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="239.91" height="89.40" viewBox="0 0 239.91 89.40" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="44.70" x2="239.91" y2="44.70" stroke="#999" stroke-dasharray="4 4"/>
 <line x1="82.50" y1="0.00" x2="82.50" y2="89.40" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="chassis">
 <polygon data-piece="RearBody" points="20.00,69.40 78.50,69.40 78.50,20.00 20.00,20.00"/>
@@ -25,6 +25,6 @@
 <polygon data-piece="BoomSection" points="143.78,40.76 215.71,40.76 215.71,48.64 143.78,48.64"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="215.71" cy="44.70" r="7.00"/>
+<circle data-piece="HookBlock" cx="215.71" cy="44.70" r="4.20"/>
 </g>
 </svg>

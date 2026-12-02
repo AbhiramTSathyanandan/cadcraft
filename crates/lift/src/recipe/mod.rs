@@ -302,7 +302,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             if pose.frame.hang == Hang::Trolley {
                 tower::trolley_elevation(pose.hang, &mut up);
             }
-            hook::elevation(pose.hang, pose.hook, &mut up);
+            hook::elevation(pose.hang, pose.hook, defaults::hook_scale(c.crane_type), &mut up);
             let mirror = faces_rear(c.slew_deg);
             base.prims.extend(up.prims.into_iter().map(|p| if mirror { p.mirrored_x() } else { p }));
         }
@@ -351,7 +351,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             if pose.frame.hang == Hang::Trolley {
                 tower::trolley_plan(pose.hang.x, &mut up);
             }
-            hook::plan(Vec2::new(pose.hook.x, 0.0), &mut up);
+            hook::plan(Vec2::new(pose.hook.x, 0.0), defaults::hook_scale(c.crane_type), &mut up);
             let a = c.slew_deg.to_radians();
             base.prims.extend(up.prims.into_iter().map(|p| p.rotated(a)));
         }
@@ -370,7 +370,8 @@ fn boom_elevation(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut 
             boom_lattice::pendants(pose.frame.aframe.apex, m, s);
         }
     }
-    s.part(Part::Boom).circle(Piece::BoomHead, m.at(m.length, 0.0), defaults::HEAD_R).circle(Piece::FootPin, m.foot, defaults::FOOT_R);
+    let head = defaults::HEAD_R * defaults::hook_scale(c.crane_type);
+    s.part(Part::Boom).circle(Piece::BoomHead, m.at(m.length, 0.0), head).circle(Piece::FootPin, m.foot, defaults::FOOT_R);
 }
 
 fn boom_plan(c: &CraneParams, boom: Boom, pose: &Pose, m: &Member, s: &mut Sink) {

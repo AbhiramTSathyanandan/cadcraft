@@ -526,6 +526,24 @@ pub const MT_MAST_W: f64 = 1.2;
 pub const MT_HINGE_R: f64 = 0.3;
 pub const MT_JIB_DEPTH: f64 = 1.0;
 
+// ── the hook block and tip sheave, by class ──
+
+/// How big the hook block, its falls and the boom-head sheave are drawn on each type, against the
+/// ERP sheet's (1.0, kept for the four ported types). Craneye estimates by class, so a 3 t spider
+/// does not carry a 60 t crane's block; the review sheet shows them as provisional.
+pub(crate) fn hook_scale(t: crate::params::CraneType) -> f64 {
+    use crate::params::CraneType as T;
+    match t {
+        T::AllTerrain | T::WheeledLattice | T::CrawlerLattice | T::CrawlerTelescopic => 1.0,
+        T::RoughTerrain => 0.85,
+        T::Tower => 0.8,
+        T::TruckMounted => 0.75,
+        T::MobileTower => 0.7,
+        T::PickAndCarry => 0.6,
+        T::MiniSpider => 0.35,
+    }
+}
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -609,6 +627,14 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ),
     ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
     ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
+    (
+        "hook.block_scale",
+        Source::Provisional(
+            "Craneye: the hook block, its falls and the boom-head sheave at the ERP sheet's size for the four ported types, \
+             smaller by class for the others (rough-terrain 0.85, tower 0.8, truck 0.75, mobile tower 0.7, pick-and-carry \
+             0.6, spider 0.35)",
+        ),
+    ),
 ];
 
 /// The PROVENANCE key of a crane type: its snake_case name (`all_terrain`).

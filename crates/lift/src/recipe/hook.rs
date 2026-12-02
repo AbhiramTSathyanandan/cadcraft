@@ -9,10 +9,11 @@ use cadcraft_geom::Vec2;
 use super::defaults as d;
 use crate::prim::{Part, Piece, Sink};
 
-/// Elevation: `hook` is the lowest point of the hook, straight below `tip`. A drop too short
-/// for the full block scales the block down about the hook point.
-pub(crate) fn elevation(tip: Vec2, hook: Vec2, s: &mut Sink) {
-    let k = ((tip.y - hook.y) / (d::BLOCK_TOP + d::FALL_DROP)).clamp(0.0, 1.0);
+/// Elevation: `hook` is the lowest point of the hook, straight below `tip`. The block is drawn at
+/// `scale` times the sheet's size (`defaults::hook_scale`); a drop too short for the full block
+/// scales it down further about the hook point.
+pub(crate) fn elevation(tip: Vec2, hook: Vec2, scale: f64, s: &mut Sink) {
+    let k = ((tip.y - hook.y) / ((d::BLOCK_TOP + d::FALL_DROP) * scale)).clamp(0.0, 1.0) * scale;
     let top = hook.y + d::BLOCK_TOP * k;
     let bottom = top - d::BLOCK_H * k;
     let hw = d::BLOCK_W / 2.0 * k;
@@ -28,7 +29,7 @@ pub(crate) fn elevation(tip: Vec2, hook: Vec2, s: &mut Sink) {
         .line(Piece::Hook, Vec2::new(hook.x - r, hook.y + r), Vec2::new(hook.x - r, hook.y + 1.6 * r));
 }
 
-/// Plan: the block seen from above, at the hook.
-pub(crate) fn plan(hook: Vec2, s: &mut Sink) {
-    s.part(Part::Hook).circle(Piece::HookBlock, hook, d::BLOCK_W / 2.0);
+/// Plan: the block seen from above, at the hook, `scale` times the sheet's size.
+pub(crate) fn plan(hook: Vec2, scale: f64, s: &mut Sink) {
+    s.part(Part::Hook).circle(Piece::HookBlock, hook, d::BLOCK_W / 2.0 * scale);
 }

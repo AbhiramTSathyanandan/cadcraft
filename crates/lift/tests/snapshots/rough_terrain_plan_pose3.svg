@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360.94" height="196.00" viewBox="0 0 360.94 196.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="98.00" x2="360.94" y2="98.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="359.89" height="196.00" viewBox="0 0 359.89 196.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="98.00" x2="359.89" y2="98.00" stroke="#999" stroke-dasharray="4 4"/>
 <line x1="98.00" y1="0.00" x2="98.00" y2="196.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="chassis">
 <polygon data-piece="CarrierBody" points="27.02,123.50 168.98,123.50 168.98,72.50 27.02,72.50"/>
@@ -40,6 +40,6 @@
 <polygon data-piece="BoomSection" points="232.72,94.69 279.21,94.69 279.21,101.31 232.72,101.31"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="333.94" cy="98.00" r="7.00"/>
+<circle data-piece="HookBlock" cx="333.94" cy="98.00" r="5.95"/>
 </g>
 </svg>

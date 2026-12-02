@@ -31,6 +31,6 @@
 <polygon data-piece="BoomSection" points="83.23,56.20 95.03,56.20 95.03,59.27 83.23,59.27"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="105.39" cy="57.73" r="7.00"/>
+<circle data-piece="HookBlock" cx="105.39" cy="57.73" r="2.45"/>
 </g>
 </svg>

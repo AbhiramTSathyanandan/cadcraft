@@ -39,6 +39,6 @@
 <polygon data-piece="Trolley" points="546.62,65.75 522.62,65.75 522.62,85.75 546.62,85.75"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="534.62" cy="75.75" r="7.00"/>
+<circle data-piece="HookBlock" cx="534.62" cy="75.75" r="4.90"/>
 </g>
 </svg>
