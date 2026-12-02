@@ -253,3 +253,94 @@ fn hostile_grip_params_never_panic() {
     let p = doc.lift_of(h).cloned().unwrap();
     assert_eq!(p.clone().clamped(), p);
 }
+
+// ---------- Task 3.3a: lift.radius ----------
+
+fn radius(s: &mut Session, h: Handle) -> f64 {
+    s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap()["anchors"]["radiusM"].as_f64().unwrap_or(f64::NAN)
+}
+
+#[test]
+fn typing_radius_sets_angle() {
+    for view in ["elevation", "plan"] {
+        let mut s = Session::new();
+        let h = place(&mut s, json!({"type": "all_terrain", "view": view, "at": [0, 0], "params": {"boom": {"lengthM": 40}}}));
+        let p0 = crane(&s, h);
+        let d0 = depth(&s);
+        let r = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": 20})).unwrap_or_else(|e| panic!("{view}: {e}"));
+        assert!((radius(&mut s, h) - 20.0).abs() < 1e-3, "{view}: {r}");
+        assert!((r["radiusM"].as_f64().unwrap() - 20.0).abs() < 1e-3, "{view}: {r}");
+        let p1 = crane(&s, h);
+        assert_eq!(p1.boom.length_m, p0.boom.length_m, "{view}: the boom length changed");
+        assert_ne!(p1.boom.angle_deg, p0.boom.angle_deg, "{view}: the angle did not change");
+        assert!((r["angleDeg"].as_f64().unwrap() - p1.boom.angle_deg).abs() < 1e-9);
+        assert_eq!(depth(&s), d0 + 1, "{view}: one undo step");
+        s.undo().unwrap();
+        assert_eq!(crane(&s, h), p0);
+    }
+}
+
+#[test]
+fn radius_beyond_boom_length_is_refused_with_a_message() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0], "params": {"boom": {"lengthM": 40}}}));
+    let (p0, d0) = (crane(&s, h), depth(&s));
+    let asked = p0.boom.length_m + 50.0;
+    let reach = cadcraft_engine::doc::lift::grips::angle_for_radius(&p0, asked).unwrap_err();
+    let e = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": asked})).unwrap_err().to_string();
+    assert!(e.contains("out of reach"), "{e}");
+    assert!(e.contains(&format!("{:.2}", reach.min_m)) && e.contains(&format!("{:.2}", reach.max_m)), "{e}");
+    assert_eq!((crane(&s, h), depth(&s)), (p0, d0), "a refused radius changed something");
+}
+
+#[test]
+fn radius_below_the_minimum_is_refused() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    let p0 = crane(&s, h);
+    let reach = cadcraft_engine::doc::lift::grips::angle_for_radius(&p0, 0.001).unwrap_err();
+    assert!(reach.min_m > 0.01, "this crane reaches down to {} m", reach.min_m);
+    let e = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": reach.min_m / 2.0})).unwrap_err().to_string();
+    assert!(e.contains("out of reach"), "{e}");
+    for bad in [json!(0), json!(-5), json!("ten"), json!(null)] {
+        let e = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": bad})).unwrap_err().to_string();
+        assert!(e.contains("radiusM must be a positive number of metres"), "{bad}: {e}");
+    }
+    assert_eq!(crane(&s, h), p0);
+}
+
+#[test]
+fn fixed_angle_type_refuses_a_radius() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "tower", "view": "elevation", "at": [0, 0]}));
+    let p0 = crane(&s, h);
+    let e = s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": 20})).unwrap_err().to_string();
+    assert!(e.contains("fixed") && e.contains("trolley"), "{e}");
+    assert_eq!(crane(&s, h), p0);
+    // Not a crane at all.
+    let load = place(&mut s, json!({"type": "load", "view": "elevation", "at": [0, 0]}));
+    let e = s.execute("lift.radius", &json!({"handle": load.hex(), "radiusM": 20})).unwrap_err().to_string();
+    assert!(e.contains("not a crane"), "{e}");
+}
+
+#[test]
+fn hostile_radius_params_never_panic() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    let hx = h.hex();
+    for p in [
+        json!({"handle": hx, "radiusM": f64::MAX}),
+        json!({"handle": hx, "radiusM": "1e400"}),
+        json!({"handle": hx, "radiusM": f64::MIN_POSITIVE}),
+        json!({"handle": hx, "radiusM": [1]}),
+        json!({"handle": hx}),
+        json!({"radiusM": 10}),
+        json!({"handle": "x".repeat(10_000), "radiusM": 10}),
+        json!(null),
+        json!([]),
+    ] {
+        no_panic(&mut s, "lift.radius", &p);
+    }
+    let p = s.doc().unwrap().lift_of(h).cloned().unwrap();
+    assert_eq!(p.clone().clamped(), p);
+}
