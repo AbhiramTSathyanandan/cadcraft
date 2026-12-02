@@ -25,6 +25,7 @@ mod inquiry;
 pub mod interface;
 mod layer;
 mod layout;
+mod lift; // craneye: lift.place, lift.set, lift.inspect (crates/engine/src/cmd/lift.rs)
 mod lisp;
 mod merge;
 mod mleader_content;
@@ -223,6 +224,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(txt2mtxt::specs());
         v.extend(constraints::specs());
         v.extend(lisp::specs());
+        v.extend(lift::specs()); // craneye: lift object commands
         v
     })
 }

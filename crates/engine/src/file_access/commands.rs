@@ -501,6 +501,10 @@ pub const NO_FILES: &[&str] = &[
     "constraintinfer",
     "constraints.inspect",
     "constraints.dof",
+    // craneye: the lift object commands (cmd/lift.rs) touch no file.
+    "lift.place",
+    "lift.set",
+    "lift.inspect",
 ];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force everything may.

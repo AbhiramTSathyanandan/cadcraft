@@ -1,0 +1,279 @@
+//! Craneye CAD lift objects as commands: `lift.place`, `lift.set` and `lift.inspect`, the JSON
+//! forms the command line, scripts, the control channel and the embedded web editor all reach.
+//! A lift object is a block reference to an anonymous block regenerated from parameters kept on
+//! the block (`cadcraft_doc::lift`).
+//!
+//! `params` is always the body of the object's kind in its saved form (camelCase fields, such as
+//! `{"boom": {"angleDeg": 60}}`), plus `view`. It is partial: only the fields given change, the
+//! rest keep their values (`lift.set`) or the type's defaults (`lift.place`), and the result is
+//! clamped to what the type allows. A field that does not exist is an error naming it. What
+//! `lift.inspect` returns as `params` can be sent back to `lift.set` whole or in part.
+
+use cadcraft_doc::lift::{
+    CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, RiggingParams, SiteParams, SuperliftKind,
+    SuperliftParams, View, anchors, metres_scale,
+};
+use cadcraft_doc::{EntityKind, Handle};
+use cadcraft_geom::{Vec2, Vec3};
+use serde_json::{Map, Value, json};
+
+use super::{CommandSpec, bad, point_req};
+use crate::{EngineError, Result, Session};
+
+const PLACE: &str = "lift.place";
+const SET: &str = "lift.set";
+const INSPECT: &str = "lift.inspect";
+
+/// Kinds that are not cranes, placed by name with `type`.
+const OTHER_KINDS: [&str; 3] = ["load", "rigging", "site"];
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new(PLACE, "Place Lift Object", run_place).params(
+            "{type: a crane type (all_terrain, rough_terrain, truck_mounted, crawler_lattice, crawler_telescopic, wheeled_lattice, tower, mobile_tower, \
+             mini_spider, pick_and_carry) or load|rigging|site, view: elevation|plan, at: [x, y] (drawing units), rotation?: degrees (default 0), \
+             params?: the fields to change from the type's defaults, as lift.inspect returns them (lengths in metres, angles in degrees)} → {handle}",
+        ),
+        CommandSpec::new(SET, "Change Lift Object", run_set).params(
+            "{handle, params: only the fields to change, as lift.inspect returns them (lengths in metres, angles in degrees; view and craneType may \
+             change too, a new crane type starting from its own defaults)} → {handle}",
+        ),
+        CommandSpec::new(INSPECT, "Inspect Lift Object", run_inspect)
+            .params(
+                "{handle} → {handle, params (lengths in metres, angles in degrees), anchors: {slewCentre, boomPivot, boomTip, jibTip, hook: [x, y] \
+                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM: metres}}",
+            )
+            .noundo(),
+    ]
+}
+
+/// At most this many characters of a name from the request are repeated in an error.
+const SHOWN: usize = 60;
+
+fn shown(s: &str) -> String {
+    let mut out: String = s.chars().take(SHOWN).collect();
+    if s.chars().nth(SHOWN).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// The snake_case name of a crane type (`all_terrain`), from its saved camelCase name.
+fn snake_name(t: CraneType) -> String {
+    let camel = serde_json::to_value(t).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let mut out = String::with_capacity(camel.len() + 4);
+    for c in camel.chars() {
+        if c.is_ascii_uppercase() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+/// A crane type from its snake_case (`all_terrain`) or saved camelCase (`allTerrain`) name.
+fn crane_type(name: &str) -> Option<CraneType> {
+    let key = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let k = key(name);
+    CraneType::ALL.into_iter().find(|t| key(&snake_name(*t)) == k)
+}
+
+fn type_list() -> String {
+    CraneType::ALL.into_iter().map(snake_name).chain(OTHER_KINDS.iter().map(|s| s.to_string())).collect::<Vec<_>>().join(", ")
+}
+
+fn crane_type_value(cmd: &str, v: &Value) -> Result<CraneType> {
+    let name = v.as_str().ok_or_else(|| bad(cmd, format!("`craneType` must be a crane type name ({})", type_list())))?;
+    crane_type(name).ok_or_else(|| bad(cmd, format!("unknown crane type `{}` (use one of {})", shown(name), type_list())))
+}
+
+fn view_value(cmd: &str, v: Option<&Value>) -> Result<View> {
+    match v.and_then(Value::as_str) {
+        Some(s) if s.eq_ignore_ascii_case("elevation") => Ok(View::Elevation),
+        Some(s) if s.eq_ignore_ascii_case("plan") => Ok(View::Plan),
+        _ => Err(bad(cmd, "`view` must be elevation or plan")),
+    }
+}
+
+/// The default object of `type` in `view`.
+fn default_of(t: &str, view: View) -> Result<LiftParams> {
+    if let Some(ct) = crane_type(t) {
+        return Ok(LiftParams::default_for(ct, view));
+    }
+    let kind = match t.to_ascii_lowercase().as_str() {
+        "load" => LiftKind::Load(LoadParams::default()),
+        "rigging" => LiftKind::Rigging(RiggingParams::default()),
+        "site" => LiftKind::Site(SiteParams::default()),
+        _ => return Err(bad(PLACE, format!("unknown type `{}` (use one of {})", shown(t), type_list()))),
+    };
+    Ok(LiftParams { version: LIFT_VERSION, view, kind })
+}
+
+/// What an optional field holds when it is set, to check the names of the fields a request
+/// gives it while it is still empty.
+fn optional_template(key: &str) -> Option<Value> {
+    match key {
+        "jib" => serde_json::to_value(JibParams { kind: JibKind::default(), length_m: 0.0, offset_deg: 0.0 }).ok(),
+        "superlift" => serde_json::to_value(SuperliftParams { kind: SuperliftKind::default(), mast_m: 0.0, radius_m: 0.0 }).ok(),
+        _ => None,
+    }
+}
+
+/// Deep-merge `patch` into the object `target`: only the fields given change. A field `target`
+/// does not have is an error naming it (`path` is where `target` sits). Recursion follows
+/// `target`, which is a few levels deep, so a deeply nested request stops at its first unknown
+/// field.
+fn merge_into(cmd: &str, target: &mut Map<String, Value>, patch: &Map<String, Value>, path: &str) -> Result<()> {
+    for (k, v) in patch {
+        let here = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+        let Some(slot) = target.get_mut(k) else {
+            return Err(bad(cmd, format!("unknown field `{}` in `params`", shown(&here))));
+        };
+        match (slot, v) {
+            (Value::Object(t), Value::Object(p)) => merge_into(cmd, t, p, &here)?,
+            (Value::Object(_), v) if !v.is_null() => return Err(bad(cmd, format!("`{}` takes an object of fields", shown(&here)))),
+            (slot @ Value::Null, Value::Object(p)) => {
+                let Some(Value::Object(fields)) = optional_template(k) else {
+                    return Err(bad(cmd, format!("`{}` takes a single value, not an object", shown(&here))));
+                };
+                if let Some(unknown) = p.keys().find(|f| !fields.contains_key(*f)) {
+                    return Err(bad(cmd, format!("unknown field `{}` in `params`", shown(&format!("{here}.{unknown}")))));
+                }
+                *slot = Value::Object(p.clone());
+            }
+            (slot, v) => *slot = v.clone(),
+        }
+    }
+    Ok(())
+}
+
+/// `current` with the partial `patch` applied, clamped. `view` sets the view; `craneType`, when
+/// it names another type, starts from that type's defaults; the kind (`type`) cannot change.
+fn merged(cmd: &str, current: &LiftParams, patch: &Value) -> Result<LiftParams> {
+    let Value::Object(patch) = patch else {
+        return Err(bad(cmd, "`params` must be an object of the fields to change"));
+    };
+    let mut patch = patch.clone();
+    let view = match patch.remove("view") {
+        None => current.view,
+        Some(v) => view_value(cmd, Some(&v))?,
+    };
+    let mut kind = current.kind.clone();
+    if let (LiftKind::Crane(c), Some(t)) = (&current.kind, patch.remove("craneType"))
+        && crane_type_value(cmd, &t)? != c.crane_type
+    {
+        kind = LiftKind::Crane(CraneParams::default_for(crane_type_value(cmd, &t)?));
+    }
+    let Ok(Value::Object(mut body)) = serde_json::to_value(&kind) else {
+        return Err(EngineError::Other("the lift object's parameters could not be read".into()));
+    };
+    if let Some(t) = patch.remove("type")
+        && Some(&t) != body.get("type")
+    {
+        let now = body.get("type").and_then(Value::as_str).unwrap_or("lift object");
+        return Err(bad(cmd, format!("a {now} cannot become another kind of lift object (`type`); place a new one")));
+    }
+    merge_into(cmd, &mut body, &patch, "")?;
+    let kind: LiftKind = serde_json::from_value(Value::Object(body)).map_err(|e| bad(cmd, format!("`params`: {e}")))?;
+    Ok(LiftParams { version: LIFT_VERSION, view, kind }.clamped())
+}
+
+/// The lift object `handle` names: an error a user can act on when it is missing, is not a
+/// handle, or names something that is not a lift object.
+fn lift_handle(cmd: &str, s: &Session, p: &Value) -> Result<Handle> {
+    let h = match p.get("handle") {
+        None | Some(Value::Null) => return Err(bad(cmd, "`handle` (the lift object's handle, such as \"2A\") is required")),
+        Some(Value::String(t)) => Handle::parse_hex(t).ok_or_else(|| bad(cmd, format!("`handle`: \"{}\" is not an object handle", shown(t))))?,
+        Some(v) => v.as_u64().map(Handle).ok_or_else(|| bad(cmd, format!("`handle`: {} is not an object handle", shown(&v.to_string()))))?,
+    };
+    let d = s.doc()?;
+    if d.lift_of(h).is_some() {
+        return Ok(h);
+    }
+    let what = match d.entity(h) {
+        None => "there is no object with that handle".to_string(),
+        Some(e) if matches!(e.kind, EntityKind::Insert(_)) => "it is a block reference without lift parameters".to_string(),
+        Some(e) => format!("it is a {}", e.kind.dxf_name()),
+    };
+    Err(EngineError::Other(format!("{} is not a lift object ({what})", h.hex())))
+}
+
+fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
+    let t = p.get("type").and_then(Value::as_str).ok_or_else(|| bad(PLACE, format!("`type` is required: one of {}", type_list())))?;
+    let view = view_value(PLACE, p.get("view"))?;
+    let at = point_req(PLACE, p, "at")?;
+    let rotation = match p.get("rotation") {
+        None | Some(Value::Null) => 0.0,
+        Some(v) => v.as_f64().filter(|r| r.is_finite()).ok_or_else(|| bad(PLACE, "`rotation` must be a number of degrees"))?.rem_euclid(360.0),
+    };
+    let base = default_of(t, view)?;
+    let params = match p.get("params") {
+        None | Some(Value::Null) => base,
+        Some(patch) => {
+            if let (LiftKind::Crane(c), Some(ct)) = (&base.kind, patch.get("craneType"))
+                && crane_type_value(PLACE, ct)? != c.crane_type
+            {
+                return Err(bad(PLACE, "`params.craneType` names another type than `type`"));
+            }
+            merged(PLACE, &base, patch)?
+        }
+    };
+    // The document places the reference in model space on layer 0; it goes where any other new
+    // object goes (the current space, layer and properties) as it is added.
+    let d = s.doc_mut()?;
+    let placed = d.place_lift(params, Vec3::new(at.x, at.y, 0.0), rotation.to_radians());
+    let reference = d.remove_entity(placed).ok_or_else(|| EngineError::Other("the lift object could not be placed".into()))?;
+    let h = s.add_entity(reference.kind.clone())?;
+    Ok(json!({ "handle": h.hex() }))
+}
+
+fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
+    let h = lift_handle(SET, s, p)?;
+    let patch = p.get("params").filter(|v| !v.is_null()).ok_or_else(|| bad(SET, "`params` (the fields to change) is required"))?;
+    let current = s.doc()?.lift_of(h).cloned().ok_or_else(|| EngineError::Other(format!("{} is not a lift object", h.hex())))?;
+    let next = merged(SET, &current, patch)?;
+    if next != current {
+        s.doc_mut()?.set_lift(h, next).map_err(|e| EngineError::Other(e.to_string()))?;
+    }
+    Ok(json!({ "handle": h.hex() }))
+}
+
+/// `p` in the form `params` takes: the kind's fields plus `view`.
+fn params_value(p: &LiftParams) -> Value {
+    let mut body = match serde_json::to_value(&p.kind) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    body.insert("view".into(), json!(if p.view == View::Plan { "plan" } else { "elevation" }));
+    Value::Object(body)
+}
+
+fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
+    let h = lift_handle(INSPECT, s, p)?;
+    let d = s.doc()?;
+    let lp = d.lift_of(h).ok_or_else(|| EngineError::Other(format!("{} is not a lift object", h.hex())))?;
+    let Some(EntityKind::Insert(i)) = d.entity(h).map(|e| &e.kind) else {
+        return Err(EngineError::Other(format!("{} is not a lift object", h.hex())));
+    };
+    // Metres to drawing units, then the reference's scale, rotation and position.
+    let k = metres_scale(d.header.i64("INSUNITS", 0));
+    let (cos, sin) = (i.rotation.cos(), i.rotation.sin());
+    let world = |v: Vec2| -> Value {
+        let (x, y) = (v.x * k * i.scale.x, v.y * k * i.scale.y);
+        json!([i.insert.x + x * cos - y * sin, i.insert.y + x * sin + y * cos])
+    };
+    let a = anchors(lp);
+    Ok(json!({
+        "handle": h.hex(),
+        "params": params_value(lp),
+        "anchors": {
+            "slewCentre": world(a.slew_centre),
+            "boomPivot": world(a.boom_pivot),
+            "boomTip": world(a.boom_tip),
+            "jibTip": world(a.jib_tip),
+            "hook": world(a.hook),
+            "radiusM": a.radius_m,
+            "tailSwingM": a.tail_swing_m,
+        },
+    }))
+}

@@ -1529,3 +1529,8 @@ menu	View	视图
 
 # ArtCraft feature naming
 	Additional Tools	其他工具
+
+# craneye: Craneye CAD lift object commands (crates/engine/src/cmd/lift.rs)
+	Place Lift Object	放置吊装对象
+	Change Lift Object	修改吊装对象
+	Inspect Lift Object	查看吊装对象

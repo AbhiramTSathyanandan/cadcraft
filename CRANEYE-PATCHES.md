@@ -26,6 +26,11 @@ that Craneye adds are not listed here. Each patched line in source carries a
 - `crates/doc/src/dynblock/apply.rs`: dynamic block variants reset `lift` as they reset `array` (Task 2.3 fix round 1; a variant is not a lift block).
 - `crates/io/src/dxf_read/document.rs` (Task 2.3 fix round 1): the read parameters are kept only when the block's entities still match the saved-geometry fingerprint written with them (`lift::fingerprint_matches`; a record without one is trusted); otherwise a plain block and the same read note. Never compared with the current recipe, so recipe changes keep saved cranes adjustable.
 - `crates/io/src/dxf_write/sections.rs` (Task 2.3 fix round 1): `lift_xdata` also takes the block's entities, to write the `LIFTGEOM` fingerprint list after `LIFT`.
+- `crates/engine/src/cmd.rs`: `mod lift;` and `v.extend(lift::specs());` (Task 2.4; registers `lift.place`, `lift.set` and `lift.inspect`, which live in the new `crates/engine/src/cmd/lift.rs`).
+- `crates/engine/src/file_access/commands.rs`: `lift.place`, `lift.set` and `lift.inspect` in `NO_FILES` (Task 2.4; every registered command must be classified for the automation roots, and these touch no file).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the three lift commands, at the end under a `# craneye:` line (Task 2.4; `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog).
+- `crates/engine/tests/it/main.rs`: `mod lift_commands;` (Task 2.4; the command tests of lift objects and the DWG round trip, new file).
+- `crates/engine/tests/panic_hunt.rs`: two lift-shaped entries in `adversarial()` (Task 2.4; the every-command hostile sweep reaches the lift commands' own fields; the sweep against a drawing that holds a lift object is `hostile_lift_params_never_panic` in the new test file).
 
 ## Build facts
 
