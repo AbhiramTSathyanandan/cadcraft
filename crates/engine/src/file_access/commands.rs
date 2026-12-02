@@ -532,6 +532,19 @@ pub const NO_FILES: &[&str] = &[
     "lift.place.site.fence",
     "lift.place.site.road",
     "lift.place.site.ground_line",
+    // craneye: the part commands on one crane (cmd/lift/parts.rs); no file either.
+    "lift.jib.fixed_fly",
+    "lift.jib.luffing",
+    "lift.jib.swing_away",
+    "lift.jib.remove",
+    "lift.boom.extend",
+    "lift.boom.retract",
+    "lift.counterweight.add",
+    "lift.counterweight.remove",
+    "lift.counterweight.carbody",
+    "lift.superlift.tray",
+    "lift.superlift.wagon",
+    "lift.superlift.remove",
 ];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force everything may.

@@ -108,6 +108,11 @@ Phase 3 (posing and the tool sections).
 - `crates/ui-egui/tests/it/main.rs`: `mod lift_ui;` (Task 3.1c; the tests of the lift tool groups, new file).
 - `ATTRIBUTION.md`: one row per SVG snapshot in `crates/lift/tests/snapshots/` (Task 3.1c fix round 1; Phase 2's generated test snapshots had no rows, so `cargo xtask assets` failed).
 - `crates/ui-egui/src/palettes.rs` (Task 3.1c fix round 1): the large-tool row count comes from `lift_ui::tools::large_per_row`, which counts n buttons with n − 1 gaps, so a group that fit one row upstream still does at exactly its width.
+- `crates/engine/src/blockedit.rs`: `refusal` refuses a lift object's block with `cmd::lift_edit_refusal` before the anonymous-block check (Task 3.1b; the message names the lift object and what to use instead, and pins the refusal should upstream ever open anonymous blocks).
+- `crates/engine/src/cmd/blocks/refedit.rs`: `run_refedit` refuses a lift object with the same message as soon as the reference is known (Task 3.1b; same reason).
+- `crates/engine/src/cmd.rs`: `pub(crate) use lift::edit_refusal as lift_edit_refusal;` (Task 3.1b; the two guards above share one message from the private `lift` module).
+- `crates/engine/src/file_access/commands.rs`: the 12 part commands (`lift.jib.*`, `lift.boom.*`, `lift.counterweight.*`, `lift.superlift.*`) in `NO_FILES` (Task 3.1b).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the 12 part commands, under a `# craneye:` line (Task 3.1b).
 
 ## Build facts
 

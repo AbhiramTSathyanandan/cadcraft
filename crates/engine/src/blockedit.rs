@@ -68,6 +68,9 @@ pub fn refusal(d: &Drawing, name: &str) -> Option<String> {
     if b.xref_path.is_some() {
         return Some(format!("\"{}\" is an external reference; open its drawing (XOPEN) to edit it.", b.name));
     }
+    if b.lift.is_some() {
+        return Some(crate::cmd::lift_edit_refusal(&b.name)); // craneye: a lift object says what to use instead
+    }
     if b.anonymous || b.name.starts_with('*') {
         return Some(format!("\"{}\" is an anonymous block made by another object; it can't be edited in the Block Editor.", b.name));
     }

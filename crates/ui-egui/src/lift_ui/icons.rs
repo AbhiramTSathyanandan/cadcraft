@@ -5,7 +5,7 @@
 //! crane is a side view facing right with its own silhouette: axles, tracks, lattice or
 //! telescopic boom, mast.
 
-use cadcraft_doc::lift::{CraneType, LoadShape, RiggingKind, SiteKind};
+use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 use egui::{Color32, Stroke};
 
 use super::{Icon, Pen};
@@ -17,6 +17,15 @@ pub enum LiftIcon {
     Load(LoadShape),
     Rigging(RiggingKind),
     Site(SiteKind),
+    Jib(JibKind),
+    JibRemove,
+    BoomExtend,
+    BoomRetract,
+    SlabAdd,
+    SlabRemove,
+    Carbody,
+    Superlift(SuperliftKind),
+    SuperliftRemove,
 }
 
 /// Paint `icon` when it is a lift icon; anything else is left to the other painters.
@@ -27,6 +36,7 @@ pub(super) fn paint(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, _dim: boo
         LiftIcon::Load(s) => load(pen, s, b, a),
         LiftIcon::Rigging(k) => rigging(pen, k, b, a),
         LiftIcon::Site(k) => site(pen, k, b, a),
+        part => crane_part(pen, part, b, a),
     }
 }
 
@@ -358,5 +368,108 @@ fn site(pen: &Pen<'_>, k: SiteKind, b: Color32, a: Color32) {
                 x += 3.0;
             }
         }
+    }
+}
+
+/// A round badge in the lower right: a plus (adds) or a minus (removes).
+fn badge(pen: &Pen<'_>, plus: bool, c: Color32) {
+    pen.c(19.0, 19.0, 4.0, c);
+    pen.p.line_segment([pen.at(16.8, 19.0), pen.at(21.2, 19.0)], Stroke::new(pen.w * 1.3, c));
+    if plus {
+        pen.p.line_segment([pen.at(19.0, 16.8), pen.at(19.0, 21.2)], Stroke::new(pen.w * 1.3, c));
+    }
+}
+
+/// The superlift: a mast behind the boom with a counterweight hung from it, on a tray or on a
+/// wagon.
+fn superlift(pen: &Pen<'_>, wagon: bool, b: Color32, a: Color32) {
+    thick(pen, 12.0, 21.0, 20.0, 3.0, 1.6, b);
+    pen.l(12.0, 21.0, 5.5, 6.0);
+    pen.l(5.5, 6.0, 20.0, 3.0);
+    pen.la(5.5, 6.0, 5.5, 13.5);
+    if wagon {
+        pen.rect(1.5, 13.5, 8.0, 4.0, a);
+        wheels(pen, &[3.5, 7.5], 19.5, 1.4, a);
+    } else {
+        pen.rect(2.0, 13.5, 7.0, 3.0, a);
+    }
+}
+
+fn crane_part(pen: &Pen<'_>, icon: LiftIcon, b: Color32, a: Color32) {
+    match icon {
+        LiftIcon::Jib(JibKind::FixedFly) => {
+            // The boom, and a jib carried on at a small offset from its tip.
+            thick(pen, 2.0, 21.5, 13.0, 9.0, 2.2, b);
+            thick(pen, 13.0, 9.0, 22.0, 4.5, 1.3, a);
+            pen.l(11.0, 7.0, 22.0, 4.5);
+            pen.l(11.0, 7.0, 13.0, 9.0);
+            hook(pen, 22.0, 4.5, 11.0, b);
+        }
+        LiftIcon::Jib(JibKind::Luffing) => {
+            // A steep main boom and a jib that luffs out from its head.
+            thick(pen, 5.0, 21.5, 8.5, 5.0, 2.2, b);
+            thick(pen, 8.5, 5.0, 21.5, 9.0, 1.3, a);
+            pen.l(8.5, 5.0, 10.5, 1.5);
+            pen.l(10.5, 1.5, 21.5, 9.0);
+            hook(pen, 21.5, 9.0, 15.0, b);
+        }
+        LiftIcon::Jib(JibKind::SwingAway) => {
+            // The jib swung out from beside the boom: an arc with its arrow.
+            thick(pen, 2.0, 21.5, 13.0, 9.0, 2.2, b);
+            thick(pen, 13.0, 9.0, 21.0, 3.0, 1.3, a);
+            pen.arc(13.0, 9.0, 6.0, 40.0, 140.0, a);
+            pen.arrow_tip(17.3, 5.0, 0.8, 0.6, a);
+        }
+        LiftIcon::JibRemove => {
+            thick(pen, 2.0, 21.5, 11.0, 11.0, 2.2, b);
+            for (x0, y0, x1, y1) in [(11.0, 11.0, 13.5, 9.5), (15.0, 8.6, 17.5, 7.1), (19.0, 6.2, 21.5, 4.7)] {
+                pen.la(x0, y0, x1, y1);
+            }
+            badge(pen, false, b);
+        }
+        LiftIcon::BoomExtend | LiftIcon::BoomRetract => {
+            // Nested telescopic sections, and which way they run.
+            let out = icon == LiftIcon::BoomExtend;
+            pen.rect(1.5, 9.0, 8.0, 6.0, b);
+            pen.rect(9.5, 10.0, if out { 6.5 } else { 3.0 }, 4.0, a);
+            if out {
+                pen.rect(16.0, 10.8, 4.0, 2.4, a);
+                pen.la(20.0, 12.0, 22.5, 12.0);
+                pen.arrow_tip(23.5, 12.0, 1.0, 0.0, a);
+            } else {
+                pen.la(20.0, 12.0, 15.5, 12.0);
+                pen.arrow_tip(14.5, 12.0, -1.0, 0.0, a);
+            }
+        }
+        LiftIcon::SlabAdd | LiftIcon::SlabRemove => {
+            // A stack of counterweight slabs, one more on top or one lifted off.
+            pen.rect(3.0, 17.0, 12.0, 3.0, b);
+            pen.rect(3.0, 13.5, 12.0, 3.0, b);
+            if icon == LiftIcon::SlabAdd {
+                pen.rect(3.0, 10.0, 12.0, 3.0, a);
+                badge(pen, true, a);
+            } else {
+                pen.rect(7.0, 5.0, 12.0, 3.0, a);
+                pen.la(13.0, 5.0, 13.0, 2.0);
+                badge(pen, false, a);
+            }
+        }
+        LiftIcon::Carbody => {
+            // Weights set on the carbody, at the ends of the tracks.
+            track(pen, 1.5, 15.5, 21.0, 5.0, b);
+            pen.rect(7.0, 9.0, 10.0, 6.5, b);
+            pen.rect(2.0, 11.5, 4.5, 3.5, a);
+            pen.rect(17.5, 11.5, 4.5, 3.5, a);
+        }
+        LiftIcon::Superlift(SuperliftKind::Tray) => superlift(pen, false, b, a),
+        LiftIcon::Superlift(SuperliftKind::Wagon) => superlift(pen, true, b, a),
+        LiftIcon::SuperliftRemove => {
+            thick(pen, 12.0, 21.0, 20.0, 3.0, 1.6, b);
+            pen.l(12.0, 21.0, 5.5, 6.0);
+            pen.l(5.5, 6.0, 20.0, 3.0);
+            pen.rect(2.0, 11.0, 7.0, 3.0, b);
+            badge(pen, false, a);
+        }
+        LiftIcon::Crane(_) | LiftIcon::Load(_) | LiftIcon::Rigging(_) | LiftIcon::Site(_) => {}
     }
 }

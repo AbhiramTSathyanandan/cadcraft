@@ -12,6 +12,7 @@
 //! Each tool button has a command of its own (`lift.place.<kind>`, [`place`]): `lift.place` with
 //! its type filled in, and an interactive machine that asks for the view, point and rotation.
 
+mod parts;
 mod place;
 
 use cadcraft_doc::lift::{
@@ -52,6 +53,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo(),
     ];
     v.extend(place::specs());
+    v.extend(parts::specs());
     v
 }
 
@@ -302,12 +304,29 @@ impl WorldFrame {
 fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let h = lift_handle(SET, s, p)?;
     let patch = p.get("params").filter(|v| !v.is_null()).ok_or_else(|| bad(SET, "`params` (the fields to change) is required"))?;
+    set(s, h, patch)?;
+    Ok(json!({ "handle": h.hex() }))
+}
+
+/// Apply the partial `patch` (the form `lift.set` takes) to lift object `h`, clamped, and redraw
+/// it when anything changed: what `lift.set` does, for the other lift commands. Returns whether
+/// the parameters changed (an unchanged object is left alone, so no undo step is recorded).
+pub(crate) fn set(s: &mut Session, h: Handle, patch: &Value) -> Result<bool> {
     let current = s.doc()?.lift_of(h).cloned().ok_or_else(|| EngineError::Other(format!("{} is not a lift object", h.hex())))?;
     let next = merged(SET, &current, patch)?;
-    if next != current {
-        s.doc_mut()?.set_lift(h, next).map_err(|e| EngineError::Other(e.to_string()))?;
+    if next == current {
+        return Ok(false);
     }
-    Ok(json!({ "handle": h.hex() }))
+    s.doc_mut()?.set_lift(h, next).map_err(|e| EngineError::Other(e.to_string()))?;
+    Ok(true)
+}
+
+/// Why the block of lift object `name` cannot be edited as a block (BEDIT, REFEDIT): it is
+/// regenerated from its parameters, so an edit there would be lost.
+pub(crate) fn edit_refusal(name: &str) -> String {
+    format!(
+        "\"{name}\" is a Craneye lift object; change it with its grips, the Lift section of Properties or lift.set. EXPLODE turns it into plain lines you can edit."
+    )
 }
 
 /// `p` in the form `params` takes: the kind's fields plus `view`.

@@ -1562,3 +1562,17 @@ menu	View	视图
 	Fence	围栏
 	Road	道路
 	Ground line	地面线
+
+# craneye: Craneye CAD lift part commands (crates/engine/src/cmd/lift/parts.rs)
+	Fixed fly jib (not drawn yet)	固定副臂（尚未绘制）
+	Luffing jib (not drawn yet)	动臂式副臂（尚未绘制）
+	Swing-away jib (not drawn yet)	折叠式副臂（尚未绘制）
+	Remove jib	移除副臂
+	Add a boom section	增加一节吊臂
+	Remove a boom section	减少一节吊臂
+	Add a counterweight slab	增加一块配重
+	Remove a counterweight slab	减少一块配重
+	Carbody counterweight on or off	车身配重开关
+	Superlift with tray (not drawn yet)	带托盘的超起装置（尚未绘制）
+	Superlift with wagon (not drawn yet)	带拖车的超起装置（尚未绘制）
+	Remove superlift	移除超起装置

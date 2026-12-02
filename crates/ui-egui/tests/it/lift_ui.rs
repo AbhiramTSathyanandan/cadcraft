@@ -212,3 +212,19 @@ fn a_group_of_large_tools_stays_on_one_row_at_the_width_it_needs() {
     assert_eq!(large_per_row(f32::NAN), 1);
     assert_eq!(large_per_row(0.0), 1);
 }
+
+#[test]
+fn jib_button_with_nothing_selected_asks_for_a_crane() {
+    let mut h = harness();
+    h.state_mut().session.set_selection(Vec::new());
+    steps(&mut h, 2);
+    // The tooltip says the jib is not drawn yet (ruling 9), and the button is enabled.
+    let button = h.get_by_role_and_label(Role::Button, "Fixed fly jib (not drawn yet)");
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some("lift.jib.fixed_fly"));
+    let s = &h.state().session;
+    let prompt = s.running.as_ref().map(|r| r.machine.prompt(s).message);
+    assert_eq!(prompt.as_deref(), Some("Select a crane"));
+}

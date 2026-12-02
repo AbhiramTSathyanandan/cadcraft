@@ -2,13 +2,13 @@
 //! `lift.place.<kind>` command. Same shape as `palettes::DRAFTING`: (group, large tools, small
 //! tools), each tool (icon, command id, tooltip). The tooltips are the commands' labels.
 //!
-//! The ten cranes are large buttons; rigging, loads and site objects are small ones, one row per
-//! group, so Draw stays within the first screen of the tool set.
+//! The ten cranes are large buttons; the part, rigging, load and site tools are small ones, one
+//! row per group, so Draw stays within the first screen of the tool set.
 //!
-//! The Booms and jibs and the Counterweights groups come with their commands (Task 3.1b), and
-//! Attach and Detach join Rigging and Loads with theirs (Task 3.4).
+//! Booms and jibs and Counterweights act on one crane (the selected one, or one picked). Attach
+//! and Detach join Rigging and Loads with their commands (Task 3.4).
 
-use cadcraft_doc::lift::{CraneType, LoadShape, RiggingKind, SiteKind};
+use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 
 use crate::icons::Icon;
 use crate::icons::lift_icons::LiftIcon;
@@ -17,6 +17,10 @@ type Tool = (Icon, &'static str, &'static str);
 
 const fn crane(t: CraneType) -> Icon {
     Icon::Lift(LiftIcon::Crane(t))
+}
+
+const fn part(i: LiftIcon) -> Icon {
+    Icon::Lift(i)
 }
 
 const fn load(s: LoadShape) -> Icon {
@@ -47,6 +51,30 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (crane(CraneType::PickAndCarry), "lift.place.pick_and_carry", "Pick-and-carry crane"),
         ],
         &[],
+    ),
+    (
+        "Booms and jibs",
+        &[],
+        &[
+            (part(LiftIcon::Jib(JibKind::FixedFly)), "lift.jib.fixed_fly", "Fixed fly jib (not drawn yet)"),
+            (part(LiftIcon::Jib(JibKind::Luffing)), "lift.jib.luffing", "Luffing jib (not drawn yet)"),
+            (part(LiftIcon::Jib(JibKind::SwingAway)), "lift.jib.swing_away", "Swing-away jib (not drawn yet)"),
+            (part(LiftIcon::JibRemove), "lift.jib.remove", "Remove jib"),
+            (part(LiftIcon::BoomExtend), "lift.boom.extend", "Add a boom section"),
+            (part(LiftIcon::BoomRetract), "lift.boom.retract", "Remove a boom section"),
+        ],
+    ),
+    (
+        "Counterweights",
+        &[],
+        &[
+            (part(LiftIcon::SlabAdd), "lift.counterweight.add", "Add a counterweight slab"),
+            (part(LiftIcon::SlabRemove), "lift.counterweight.remove", "Remove a counterweight slab"),
+            (part(LiftIcon::Carbody), "lift.counterweight.carbody", "Carbody counterweight on or off"),
+            (part(LiftIcon::Superlift(SuperliftKind::Tray)), "lift.superlift.tray", "Superlift with tray (not drawn yet)"),
+            (part(LiftIcon::Superlift(SuperliftKind::Wagon)), "lift.superlift.wagon", "Superlift with wagon (not drawn yet)"),
+            (part(LiftIcon::SuperliftRemove), "lift.superlift.remove", "Remove superlift"),
+        ],
     ),
     (
         "Rigging",
@@ -89,6 +117,8 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
 pub fn group_icon(name: &str) -> Option<Icon> {
     match name {
         "Cranes" => Some(crane(CraneType::AllTerrain)),
+        "Booms and jibs" => Some(part(LiftIcon::Jib(JibKind::FixedFly))),
+        "Counterweights" => Some(part(LiftIcon::SlabAdd)),
         "Rigging" => Some(rigging(RiggingKind::Sling2Leg)),
         "Loads" => Some(load(LoadShape::Box)),
         "Site" => Some(site(SiteKind::Building)),

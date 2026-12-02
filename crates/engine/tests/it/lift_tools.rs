@@ -326,3 +326,260 @@ fn the_view_prompt_takes_a_keyword_or_says_it_is_invalid() {
         assert_eq!(s.doc().unwrap().lift_of(h).map(|p| p.view), Some(view), "{typed}");
     }
 }
+
+// ---------- Task 3.1b: part commands on one crane, and the block-editing guard ----------
+
+const PART_IDS: [&str; 12] = [
+    "lift.jib.fixed_fly",
+    "lift.jib.luffing",
+    "lift.jib.swing_away",
+    "lift.jib.remove",
+    "lift.boom.extend",
+    "lift.boom.retract",
+    "lift.counterweight.add",
+    "lift.counterweight.remove",
+    "lift.counterweight.carbody",
+    "lift.superlift.tray",
+    "lift.superlift.wagon",
+    "lift.superlift.remove",
+];
+
+fn crane_at(s: &mut Session, id: &str, at: [f64; 2]) -> Handle {
+    handle_of(&s.execute(id, &json!({"at": at})).unwrap_or_else(|e| panic!("{id}: {e}")))
+}
+
+fn crane_params(s: &Session, h: Handle) -> cadcraft_engine::doc::lift::CraneParams {
+    match s.doc().unwrap().lift_of(h).map(|p| p.kind.clone()) {
+        Some(LiftKind::Crane(c)) => c,
+        k => panic!("not a crane: {k:?}"),
+    }
+}
+
+fn block_entities(s: &Session, h: Handle) -> Vec<cadcraft_engine::doc::Entity> {
+    let d = s.doc().unwrap();
+    match &d.entity(h).unwrap().kind {
+        EntityKind::Insert(i) => d.block(&i.block).unwrap().entities.iter().map(|e| (**e).clone()).collect(),
+        k => panic!("{k:?}"),
+    }
+}
+
+#[test]
+fn jib_commands_set_and_remove_a_jib() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.all_terrain", [0.0, 0.0]);
+    let hook0 = point(&inspect(&mut s, h)["anchors"]["hook"]);
+    let r = s.execute("lift.jib.fixed_fly", &json!({"handle": h.hex()})).unwrap();
+    assert_eq!(r["changed"], json!(true), "{r}");
+    let jib = crane_params(&s, h).jib.expect("a jib");
+    assert_eq!(jib.kind, cadcraft_engine::doc::lift::JibKind::FixedFly);
+    let hook1 = point(&inspect(&mut s, h)["anchors"]["hook"]);
+    assert!((hook1.0 - hook0.0).abs() > 1e-6 || (hook1.1 - hook0.1).abs() > 1e-6, "the hook did not move to the jib tip");
+    // Another kind keeps the length and offset.
+    s.execute("lift.jib.luffing", &json!({"handle": h.hex()})).unwrap();
+    let luffing = crane_params(&s, h).jib.expect("a jib");
+    assert_eq!((luffing.length_m, luffing.offset_deg), (jib.length_m, jib.offset_deg));
+    let r = s.execute("lift.jib.remove", &json!({"handle": h.hex()})).unwrap();
+    assert_eq!(r["changed"], json!(true));
+    assert!(crane_params(&s, h).jib.is_none());
+    let r = s.execute("lift.jib.remove", &json!({"handle": h.hex()})).unwrap();
+    assert_eq!(r["changed"], json!(false), "{r}");
+    assert!(r["message"].as_str().is_some_and(|m| m.contains("no jib")), "{r}");
+}
+
+#[test]
+fn a_type_refuses_a_jib_it_does_not_take() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.rough_terrain", [0.0, 0.0]);
+    let before = crane_params(&s, h);
+    let e = s.execute("lift.jib.luffing", &json!({"handle": h.hex()})).unwrap_err().to_string();
+    let lower = e.to_ascii_lowercase();
+    assert!(lower.contains("rough-terrain") && lower.contains("luffing"), "{e}");
+    assert_eq!(crane_params(&s, h), before);
+}
+
+#[test]
+fn lattice_boom_refuses_sections() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.crawler_lattice", [0.0, 0.0]);
+    let before = crane_params(&s, h);
+    for id in ["lift.boom.extend", "lift.boom.retract"] {
+        let e = s.execute(id, &json!({"handle": h.hex()})).unwrap_err().to_string();
+        assert!(e.contains("lattice boom has no telescopic sections"), "{id}: {e}");
+    }
+    assert_eq!(crane_params(&s, h), before);
+    // A telescopic boom takes them.
+    let t = crane_at(&mut s, "lift.place.all_terrain", [50_000.0, 0.0]);
+    let n = crane_params(&s, t).boom.sections;
+    s.execute("lift.boom.extend", &json!({"handle": t.hex()})).unwrap();
+    assert_eq!(crane_params(&s, t).boom.sections, n + 1);
+    s.execute("lift.boom.retract", &json!({"handle": t.hex()})).unwrap();
+    assert_eq!(crane_params(&s, t).boom.sections, n);
+}
+
+#[test]
+fn counterweight_add_stops_at_the_limit() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.truck_mounted", [0.0, 0.0]);
+    let mut last = crane_params(&s, h).counterweight.slabs;
+    let mut stopped = None;
+    for _ in 0..100 {
+        let r = s.execute("lift.counterweight.add", &json!({"handle": h.hex()})).unwrap();
+        let now = crane_params(&s, h).counterweight.slabs;
+        if r["changed"] == json!(false) {
+            assert_eq!(now, last, "an unchanged add changed the slabs");
+            stopped = Some(r);
+            break;
+        }
+        assert_eq!(now, last + 1);
+        last = now;
+    }
+    let r = stopped.expect("adding slabs never stopped");
+    assert!(r["message"].as_str().is_some_and(|m| m.contains(&last.to_string())), "the message names the limit: {r}");
+    // …and removing stops at the other end.
+    for _ in 0..100 {
+        let r = s.execute("lift.counterweight.remove", &json!({"handle": h.hex()})).unwrap();
+        if r["changed"] == json!(false) {
+            return;
+        }
+    }
+    panic!("removing slabs never stopped");
+}
+
+#[test]
+fn part_commands_use_the_selected_crane_or_ask_for_one() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.all_terrain", [0.0, 0.0]);
+    // JSON with nothing selected and no handle.
+    s.set_selection(Vec::new());
+    let e = s.execute("lift.jib.fixed_fly", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("select one crane first"), "{e}");
+    // Selected: the JSON form and the interactive form use it at once.
+    s.set_selection(vec![h]);
+    s.execute("lift.counterweight.add", &json!({})).unwrap();
+    s.start("lift.jib.fixed_fly").unwrap();
+    assert!(s.running.is_none(), "with a crane selected the command finishes as it starts");
+    assert!(crane_params(&s, h).jib.is_some());
+    // Nothing selected: it asks, a point on a line is refused, a point on the crane applies.
+    let line = s.execute("line", &json!({"points": [[-80_000, -5_000], [-60_000, -5_000]]})).unwrap();
+    let _ = line;
+    s.set_selection(Vec::new());
+    s.start("lift.jib.remove").unwrap();
+    let prompt = s.running.as_ref().map(|r| r.machine.prompt(&s).message);
+    assert_eq!(prompt.as_deref(), Some("Select a crane"));
+    let before = s.log.len();
+    s.input(Input::Point(Vec2::new(-70_000.0, -5_000.0))).unwrap();
+    assert!(s.log[before..].join("\n").contains("That is not a crane. Select a crane"), "{:?}", &s.log[before..]);
+    assert!(s.running.is_some(), "it stopped asking");
+    // A point on one of the crane's lines (placed at the origin unturned, so block = world).
+    let on = block_entities(&s, h)
+        .into_iter()
+        .find_map(|e| match e.kind {
+            EntityKind::Line(l) => Some(Vec2::new((l.a.x + l.b.x) / 2.0, (l.a.y + l.b.y) / 2.0)),
+            _ => None,
+        })
+        .expect("the crane has a line");
+    s.input(Input::Point(on)).unwrap();
+    assert!(s.running.is_none(), "a pick on the crane did not finish the command");
+    assert!(crane_params(&s, h).jib.is_none(), "the jib was not removed");
+}
+
+#[test]
+fn each_part_command_is_one_undo_step() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.crawler_lattice", [0.0, 0.0]);
+    for id in ["lift.jib.fixed_fly", "lift.counterweight.add", "lift.counterweight.carbody", "lift.superlift.tray", "lift.jib.remove"] {
+        let (p0, g0) = (crane_params(&s, h), block_entities(&s, h));
+        let depth = s.state().unwrap().undo.len();
+        let r = s.execute(id, &json!({"handle": h.hex()})).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(r["changed"], json!(true), "{id}: {r}");
+        assert_eq!(s.state().unwrap().undo.len(), depth + 1, "{id}");
+        s.undo().unwrap();
+        assert_eq!((crane_params(&s, h), block_entities(&s, h)), (p0, g0), "{id}: one undo did not restore the crane");
+        s.redo().unwrap();
+    }
+    // A command that changes nothing leaves no undo step.
+    let h2 = crane_at(&mut s, "lift.place.all_terrain", [80_000.0, 0.0]);
+    let depth = s.state().unwrap().undo.len();
+    s.execute("lift.superlift.remove", &json!({"handle": h2.hex()})).unwrap();
+    assert_eq!(s.state().unwrap().undo.len(), depth);
+}
+
+#[test]
+fn undrawn_parts_say_so() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.crawler_lattice", [0.0, 0.0]);
+    let r = s.execute("lift.jib.fixed_fly", &json!({"handle": h.hex()})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("jib") && n.contains("not drawn yet")), "{r}");
+    let r = s.execute("lift.superlift.wagon", &json!({"handle": h.hex()})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("superlift") && n.contains("not drawn yet")), "{r}");
+    let r = s.execute("lift.counterweight.add", &json!({"handle": h.hex()})).unwrap();
+    assert!(r.get("note").is_none(), "{r}");
+    // The tool's name says so too (the button's tooltip).
+    for id in ["lift.jib.fixed_fly", "lift.jib.luffing", "lift.jib.swing_away", "lift.superlift.tray", "lift.superlift.wagon"] {
+        let label = cadcraft_engine::find_command(id).map(|c| c.label).unwrap_or_default();
+        assert!(label.contains("not drawn yet"), "{id}: {label}");
+    }
+}
+
+#[test]
+fn block_editing_a_lift_object_is_refused_with_a_message() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.all_terrain", [0.0, 0.0]);
+    let (p0, g0) = (crane_params(&s, h), block_entities(&s, h));
+    let e = s.execute("bedit", &json!({"handle": h.hex()})).unwrap_err().to_string();
+    assert!(e.contains("lift object"), "bedit: {e}");
+    let e = s.execute("refedit", &json!({"handles": [h.hex()]})).unwrap_err().to_string();
+    assert!(e.contains("lift object"), "refedit: {e}");
+    assert_eq!((crane_params(&s, h), block_entities(&s, h)), (p0, g0));
+}
+
+#[test]
+fn exploding_a_lift_object_leaves_plain_geometry() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.all_terrain", [1000.0, 2000.0]);
+    let p0 = s.doc().unwrap().lift_of(h).cloned().unwrap();
+    let parts = block_entities(&s, h).len();
+    let before: Vec<Handle> = s.doc().unwrap().model.iter().map(|e| e.handle).collect();
+    s.execute("explode", &json!({"handles": [h.hex()]})).unwrap();
+    let d = s.doc().unwrap();
+    assert!(d.entity(h).is_none(), "the reference is still there");
+    let new: Vec<_> = d.model.iter().filter(|e| !before.contains(&e.handle)).collect();
+    assert_eq!(new.len(), parts, "explode did not leave one object per part");
+    assert!(new.iter().all(|e| !matches!(e.kind, EntityKind::Insert(_)) && d.lift_of(e.handle).is_none()));
+    s.undo().unwrap();
+    assert_eq!(s.doc().unwrap().lift_of(h), Some(&p0), "one undo did not bring the crane back");
+}
+
+#[test]
+fn hostile_part_command_params_never_panic() {
+    let mut s = Session::new();
+    let h = crane_at(&mut s, "lift.place.all_terrain", [0.0, 0.0]);
+    let line = s.execute("line", &json!({"points": [[0, 0], [1, 1]]})).unwrap()["handles"][0].clone();
+    for id in PART_IDS {
+        for p in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"handle": "zz"}),
+            json!({"handle": -1}),
+            json!({"handle": 1e308}),
+            json!({"handle": line}),
+            json!({"handle": "x".repeat(10_000)}),
+            json!({"handle": h.hex(), "params": {"boom": null}}),
+            json!({"handle": [h.hex()]}),
+        ] {
+            no_panic(&mut s, id, &p);
+        }
+        // Over and over, past every limit.
+        for _ in 0..40 {
+            no_panic(&mut s, id, &json!({"handle": h.hex()}));
+        }
+        s.start(id).ok();
+        for i in [Input::Point(Vec2::new(f64::NAN, 0.0)), Input::Text("x".into()), Input::Pick(vec![Handle(u64::MAX)]), Input::Enter] {
+            let _ = s.input(i);
+        }
+        s.cancel();
+        let p = s.doc().unwrap().lift_of(h).cloned().unwrap();
+        assert_eq!(p.clone().clamped(), p, "{id}: out of range");
+    }
+}
