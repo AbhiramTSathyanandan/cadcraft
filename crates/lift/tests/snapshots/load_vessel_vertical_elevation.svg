@@ -7,6 +7,6 @@
 <polyline data-piece="Skirt" points="22.00,112.00 22.00,140.00 62.00,140.00 62.00,112.00"/>
 <path data-piece="Lug" d="M 24.00,30.00 A 2.00 2.00 0 0 0 20.00,30.00"/>
 <path data-piece="Lug" d="M 64.00,30.00 A 2.00 2.00 0 0 0 60.00,30.00"/>
-<text data-piece="Label" x="42.00" y="71.00" font-size="8.89" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+<text data-piece="Label" x="42.00" y="71.00" font-size="5.67" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
 </g>
 </svg>

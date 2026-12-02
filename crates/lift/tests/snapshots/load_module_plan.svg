@@ -9,6 +9,6 @@
 <circle data-piece="Lug" cx="28.00" cy="24.00" r="2.00"/>
 <circle data-piece="Lug" cx="28.00" cy="56.00" r="2.00"/>
 <circle data-piece="Lug" cx="92.00" cy="56.00" r="2.00"/>
-<text data-piece="Label" x="60.00" y="40.00" font-size="8.89" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+<text data-piece="Label" x="60.00" y="40.00" font-size="5.67" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
 </g>
 </svg>

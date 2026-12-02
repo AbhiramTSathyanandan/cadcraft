@@ -199,8 +199,12 @@ pub enum Prim {
     },
 }
 
-/// Estimated width of one character of text, as a fraction of the text height.
-pub const TEXT_CHAR_W: f64 = 0.6;
+/// Width allowed for one character of text, as a fraction of the text height: no less than the
+/// widest advance of the drafting font labels are drawn in (CADCraft Stroke: a 4-unit glyph plus
+/// its 1.6-unit gap on a 6-unit cap height, 0.933), so a label sized to fit never runs past its
+/// face. 0.6 (a proportional font's average) let "18 t approx. 100%" run past a 4 m module.
+/// `the_label_width_estimate_covers_the_widest_stroke_glyph` checks it against the font.
+pub const TEXT_CHAR_W: f64 = 0.94;
 
 impl Prim {
     pub fn part(&self) -> Part {

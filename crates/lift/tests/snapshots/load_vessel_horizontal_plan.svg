@@ -8,6 +8,6 @@
 <path data-piece="Head" d="M 40.00,20.00 A 20.00 20.00 0 0 0 40.00,60.00"/>
 <circle data-piece="Lug" cx="36.00" cy="40.00" r="2.00"/>
 <circle data-piece="Lug" cx="84.00" cy="40.00" r="2.00"/>
-<text data-piece="Label" x="60.00" y="40.00" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+<text data-piece="Label" x="60.00" y="40.00" font-size="8.51" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
 </g>
 </svg>

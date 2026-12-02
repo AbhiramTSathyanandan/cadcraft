@@ -426,3 +426,60 @@ fn a_load_hangs_by_its_top_centre_still() {
         }
     }
 }
+
+/// A label drawn as the drawing's text style draws it (the real font's advance widths, not the
+/// recipe's estimate) stays inside the load, for wide glyphs too. Deploy A drew "18 t approx.
+/// 100%" on a 4 m module wider than the module.
+#[test]
+fn labels_rendered_in_the_real_font_stay_inside_the_load() {
+    let labels = ["18 t approx. 100%", "WWWWWWWWWWWW", "MMMM %%% WWW", "12.5 t", "%", "W", "approx. 40 t incl. rigging", "١٢٫٥ ط"];
+    let mut s = Session::new();
+    let mut at = 0i64;
+    for shape in ["box", "vesselHorizontal", "vesselVertical", "beam", "module"] {
+        for view in ["elevation", "plan"] {
+            for label in labels {
+                at += 50_000;
+                let h = place(
+                    &mut s,
+                    json!({"type": "load", "view": view, "at": [at, 0], "params": {"shape": shape, "lengthM": 4, "widthM": 2, "heightM": 2, "label": label}}),
+                );
+                let d = s.doc().unwrap();
+                let block = d.block(&block_name(d, h)).unwrap();
+                let mut body = cadcraft_engine::geom::Bounds2::EMPTY;
+                let mut text = None;
+                for e in block.entities.iter() {
+                    match &e.kind {
+                        EntityKind::Text(t) => text = Some(t.clone()),
+                        _ => body = body.union(&cadcraft_engine::doc::entity_bounds(d, e, 0)),
+                    }
+                }
+                let t = text.unwrap_or_else(|| panic!("{shape} {view} {label:?}: no text"));
+                let font = cadcraft_fonts::TextFont::resolve(&d.text_style(&t.style).cloned().unwrap_or_default().font);
+                let w = cadcraft_fonts::text_width(&font, &t.value, t.height, t.width_factor);
+                let c = t.justify_point();
+                let (lo, hi) = (c.x - w / 2.0, c.x + w / 2.0);
+                assert!(
+                    w > 0.0 && lo >= body.min.x - 1e-6 && hi <= body.max.x + 1e-6,
+                    "{shape} {view} {label:?}: the text runs {lo:.0}..{hi:.0}, the load {:.0}..{:.0}",
+                    body.min.x,
+                    body.max.x
+                );
+                assert!(
+                    c.y - t.height / 2.0 >= body.min.y - 1e-6 && c.y + t.height / 2.0 <= body.max.y + 1e-6,
+                    "{shape} {view} {label:?}: the text is taller than the load"
+                );
+            }
+        }
+    }
+}
+
+/// The recipe's per-character width estimate is never below the stroke font's widest advance.
+#[test]
+fn the_label_width_estimate_covers_the_widest_stroke_glyph() {
+    let widest = (' '..='~').map(cadcraft_fonts::char_advance).fold(0.0, f64::max);
+    assert!(
+        cadcraft_engine::doc::lift::TEXT_CHAR_W >= widest,
+        "TEXT_CHAR_W {} is below the widest glyph's {widest}",
+        cadcraft_engine::doc::lift::TEXT_CHAR_W
+    );
+}
