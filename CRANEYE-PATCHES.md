@@ -117,6 +117,7 @@ Phase 3 (posing and the tool sections).
 - `crates/engine/src/cmd.rs` and `crates/engine/src/lib.rs`: `pub use lift::lift_grips;` / `pub use cmd::lift_grips;` (Task 3.2b; the UI reads a lift object's grips from `cadcraft_engine::lift_grips`).
 - `crates/engine/src/file_access/commands.rs`: `lift.grip` and `lift.grips` in `NO_FILES` (Task 3.2b).
 - `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for `lift.grip` and `lift.grips` (Task 3.2b).
+- `crates/engine/src/file_access/commands.rs` and `crates/ui-egui/src/i18n/zh.tsv`: `lift.radius` in `NO_FILES` and its Chinese label (Task 3.3a; registry-wide tests).
 
 ## Build facts
 

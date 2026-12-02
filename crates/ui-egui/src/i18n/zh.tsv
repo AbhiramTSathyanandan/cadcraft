@@ -1580,3 +1580,6 @@ menu	View	视图
 # craneye: Craneye CAD lift grip commands (crates/engine/src/cmd/lift/grip.rs)
 	Move Lift Grip	移动吊装夹点
 	List Lift Grips	列出吊装夹点
+
+# craneye: Craneye CAD lift.radius (crates/engine/src/cmd/lift/radius.rs)
+	Set Lift Radius	设置吊装半径

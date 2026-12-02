@@ -548,6 +548,8 @@ pub const NO_FILES: &[&str] = &[
     // craneye: the lift grip edit and the grip list (cmd/lift/grip.rs); no file either.
     "lift.grip",
     "lift.grips",
+    // craneye: lift.radius (cmd/lift/radius.rs); no file either.
+    "lift.radius",
 ];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force everything may.
