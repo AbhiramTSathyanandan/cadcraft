@@ -218,8 +218,8 @@ fn jib_button_with_nothing_selected_asks_for_a_crane() {
     let mut h = harness();
     h.state_mut().session.set_selection(Vec::new());
     steps(&mut h, 2);
-    // The tooltip says the jib is not drawn yet (ruling 9), and the button is enabled.
-    let button = h.get_by_role_and_label(Role::Button, "Fixed fly jib (not drawn yet)");
+    // The jib is drawn (Task 4.7): the button's name no longer says otherwise, and it is enabled.
+    let button = h.get_by_role_and_label(Role::Button, "Fixed fly jib");
     assert!(!button.accesskit_node().is_disabled());
     button.click();
     steps(&mut h, 3);
@@ -513,4 +513,15 @@ fn tower_shows_a_trolley_grip_and_no_boom_angle_grip() {
     let ids: Vec<GripId> = of_selection(h.state_mut()).iter().map(|g| g.1).collect();
     assert!(ids.contains(&GripId::Trolley), "a tower shows its trolley grip: {ids:?}");
     assert!(!ids.contains(&GripId::BoomAngle), "a flat-top jib does not luff: {ids:?}");
+}
+
+// ---------- Task 4.7: jibs are drawn ----------
+
+#[test]
+fn jib_button_label_has_no_not_drawn() {
+    for (_, id, label) in tools() {
+        if id.starts_with("lift.jib.") {
+            assert!(!label.contains("not drawn"), "{id}: {label}");
+        }
+    }
 }

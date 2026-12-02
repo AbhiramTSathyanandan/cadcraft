@@ -1431,7 +1431,7 @@ fn must_show_tower() {
     assert!(pieces(&e, Piece::CrossFrame).iter().map(Prim::min_y).fold(f64::MAX, f64::min).abs() < MM, "the frame stands on the ground");
     let (t0, t1) = x_range(&pieces(&e, Piece::Trolley));
     assert!(t0 > 0.0 && t1 < j1, "the trolley is between the mast and the jib tip: {t0}..{t1}");
-    assert!((t0 + t1) / 2.0 - c.boom.trolley_m < MM, "the trolley is at its position");
+    assert!(((t0 + t1) / 2.0 - c.boom.trolley_m).abs() < MM, "the trolley is at its position");
     assert!(count(&e, Piece::SlewingUnit) > 0 && count(&e, Piece::CraneCab) > 0, "slewing unit and cab at the mast top");
     // Plan: the cross frame with four feet.
     let plan = build(&LiftParams::default_for(t, View::Plan));
@@ -1507,7 +1507,11 @@ fn must_show_mobile_tower() {
     }
     // The jib's foot at the mast top, along the jib angle, with the trolley on it.
     let a = anchors(&p);
-    assert!((a.boom_pivot.y - m1).abs() < 0.5 && a.boom_pivot.x.abs() < MM, "the jib foot {:?} is at the mast top {m1}", a.boom_pivot);
+    assert!(
+        (a.boom_pivot.y - m1).abs() <= defaults::MT_JIB_DEPTH / 2.0 + MM && a.boom_pivot.x.abs() < MM,
+        "the jib foot {:?} is at the mast top {m1}",
+        a.boom_pivot
+    );
     for ang in [0.0, 15.0, 30.0] {
         let p = crane(t, View::Elevation, |c| c.boom.angle_deg = ang);
         let a = anchors(&p);
@@ -1588,5 +1592,141 @@ fn hook_block_is_in_proportion_to_the_machine() {
     // The four ported types keep the ERP sheet's block.
     for t in [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
         assert!((block_height(t) - defaults::BLOCK_H).abs() < MM, "{t:?}");
+    }
+}
+
+// ---------- Task 4.7: jibs ----------
+
+/// The offset range of jib `kind` on type `t`.
+fn offset_range(t: CraneType, kind: JibKind) -> crate::Range {
+    let l = crate::limits(t);
+    if kind == JibKind::Luffing { l.jib_offset_luffing } else { l.jib_offset }
+}
+
+/// Every (type, jib kind) pair a type takes.
+fn jib_pairs() -> Vec<(CraneType, JibKind)> {
+    CraneType::ALL.into_iter().flat_map(|t| crate::limits(t).jib_kinds.iter().map(move |k| (t, *k))).collect()
+}
+
+fn with_kind(t: CraneType, v: View, kind: JibKind, offset: f64, angle: f64) -> LiftParams {
+    crane(t, v, |c| {
+        let l = crate::limits(t);
+        c.boom.angle_deg = angle;
+        c.jib = Some(JibParams { kind, length_m: l.jib_length.def, offset_deg: offset });
+    })
+}
+
+#[test]
+fn jib_tip_matches_trig() {
+    for (t, kind) in jib_pairs() {
+        let r = offset_range(t, kind);
+        for offset in [r.min, (r.min + r.max) / 2.0, r.max] {
+            for angle in [0.0, 45.0, 85.0] {
+                let p = with_kind(t, View::Elevation, kind, offset, angle).clamped();
+                let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+                let Some(j) = c.jib else { panic!("{t:?}: the jib was dropped") };
+                let a = anchors(&p);
+                let want = a.boom_tip + Vec2::from_angle((c.boom.angle_deg - j.offset_deg).to_radians()) * j.length_m;
+                assert!(near(a.jib_tip, want, MM), "{t:?} {kind:?} {offset} {angle}: tip {:?} want {want:?}", a.jib_tip);
+                if (j.offset_deg - offset).abs() > 1e-9 {
+                    // The ground rule moved it: the tip is held at the lowest it may come.
+                    let floor = a.boom_tip.y.min(defaults::MIN_HANG_Y);
+                    assert!((a.jib_tip.y - floor).abs() < MM || j.offset_deg == r.min, "{t:?} {kind:?} {offset} {angle}: tip at {}", a.jib_tip.y);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn jib_tip_never_below_ground() {
+    for (t, kind) in jib_pairs() {
+        let r = offset_range(t, kind);
+        for angle in (0..=85).step_by(5) {
+            let mut offset = r.min;
+            while offset <= r.max {
+                let p = with_kind(t, View::Elevation, kind, offset, f64::from(angle));
+                let a = anchors(&p);
+                assert!(a.jib_tip.y >= -1e-9, "{t:?} {kind:?} {angle} {offset}: jib tip at {}", a.jib_tip.y);
+                let low = build(&p).iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+                assert!(low >= -MM, "{t:?} {kind:?} {angle} {offset}: drawn down to {low}");
+                offset += 5.0;
+            }
+        }
+    }
+}
+
+#[test]
+fn luffing_jib_has_its_own_pendants() {
+    for (t, kind) in jib_pairs() {
+        let p = with_kind(t, View::Elevation, kind, offset_range(t, kind).def.max(10.0), 60.0);
+        let e = build(&p);
+        let pendants = pieces(&e, Piece::JibPendant);
+        if kind == JibKind::Luffing {
+            assert!(pendants.len() >= 2, "{t:?}: a luffing jib has its own pendants");
+            let tip = anchors(&p).jib_tip;
+            assert!(pendants.iter().flat_map(Prim::points).any(|q| near(q, tip, MM)), "{t:?}: a pendant ends at the jib head");
+        } else {
+            assert!(pendants.is_empty(), "{t:?} {kind:?}: no jib pendants");
+        }
+    }
+}
+
+#[test]
+fn fixed_fly_jib_has_a_strut_and_stay_like_the_erp_sheet() {
+    for t in [CraneType::CrawlerLattice, CraneType::AllTerrain] {
+        let angle = 60.0;
+        let p = with_kind(t, View::Elevation, JibKind::FixedFly, 10.0, angle);
+        let e = build(&p);
+        let a = anchors(&p);
+        let head = a.boom_tip;
+        let top = Vec2::new(head.x - 1.2 * angle.to_radians().cos(), head.y + 2.4);
+        let strut = pieces(&e, Piece::JibStrut);
+        assert!(
+            strut.iter().any(|q| {
+                let pts = q.points();
+                pts.iter().any(|v| near(*v, head, MM)) && pts.iter().any(|v| near(*v, top, MM))
+            }),
+            "{t:?}: the strut"
+        );
+        let stay = pieces(&e, Piece::JibStay);
+        assert!(
+            stay.iter().any(|q| {
+                let pts = q.points();
+                pts.iter().any(|v| near(*v, top, MM)) && pts.iter().any(|v| near(*v, a.jib_tip, MM))
+            }),
+            "{t:?}: the stay"
+        );
+        let chords = pieces(&e, Piece::JibChord);
+        assert_eq!(chords.len(), 2, "{t:?}: two jib chords");
+    }
+}
+
+#[test]
+fn swing_away_jib_has_a_hinge() {
+    for (t, kind) in jib_pairs() {
+        let p = with_kind(t, View::Elevation, kind, 10.0, 45.0);
+        let e = build(&p);
+        let hinges = pieces(&e, Piece::JibHinge);
+        if kind == JibKind::SwingAway {
+            let head = anchors(&p).boom_tip;
+            assert!(hinges.iter().any(|q| q.points().iter().any(|v| v.dist(head) < 1.0)), "{t:?}: a hinge at the boom head");
+        } else {
+            assert!(hinges.is_empty(), "{t:?} {kind:?}: no hinge");
+        }
+    }
+}
+
+#[test]
+fn jib_drawn_in_plan_along_the_boom() {
+    for (t, kind) in jib_pairs() {
+        let p = with_kind(t, View::Plan, kind, 10.0, 30.0);
+        let a = anchors(&p);
+        let chords = pieces(&build(&p), Piece::JibChord);
+        assert!(!chords.is_empty(), "{t:?} {kind:?}: the jib in plan");
+        let (lo, hi) = (a.boom_tip.x.min(a.jib_tip.x), a.boom_tip.x.max(a.jib_tip.x));
+        for q in chords.iter().flat_map(Prim::points) {
+            assert!(q.x >= lo - MM && q.x <= hi + MM && q.y.abs() < 1.0, "{t:?} {kind:?}: {q:?} off the boom axis between {lo} and {hi}");
+        }
     }
 }

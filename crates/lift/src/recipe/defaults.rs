@@ -235,6 +235,32 @@ pub const BLOCK_TOP: f64 = 1.5;
 pub const FALLS: usize = 4;
 pub const FALL_SPREAD: f64 = 0.12;
 pub const FALL_DROP: f64 = 0.2;
+/// The lowest a jib tip may come (the hook block's height, so the block still hangs above the
+/// ground): the jib ground rule (Task 4.7).
+pub const MIN_HANG_Y: f64 = BLOCK_TOP + FALL_DROP;
+
+// ── jibs (Task 4.7) ──
+//
+// The fixed fly's construction is the ERP sheet's (`LiftPlanSheet.tsx` `BoomMembers`, the
+// `hasJib` group): jib depth `max(0.6, boom depth × 0.5)`, a strut from the boom head to
+// `(head.x − 1.2·cos(boom angle), head.y + 2.4)` and a stay from its top to the jib tip. The
+// swing-away hinge and the luffing jib's mast and pendants are Craneye's.
+
+/// Jib depth: the least, and the share of the boom's depth (the ERP sheet's).
+pub const JIB_MIN_DEPTH: f64 = 0.6;
+pub const JIB_DEPTH_SHARE: f64 = 0.5;
+/// The fly jib's strut top: this far back along the ground and up from the boom head (the ERP
+/// sheet's).
+pub const JIB_STRUT_BACK: f64 = 1.2;
+pub const JIB_STRUT_UP: f64 = 2.4;
+/// A swing-away jib's hinge radius, and the length under which it has no strut (Craneye).
+pub const JIB_HINGE_R: f64 = 0.25;
+pub const JIB_SHORT_M: f64 = 10.0;
+/// A luffing jib's mast: its struts' height off the boom and their spread along it, and where its
+/// back stay meets the boom, as a share of the boom from the foot (Craneye).
+pub const JIB_MAST_H: f64 = 4.0;
+pub const JIB_MAST_SPREAD: f64 = 1.2;
+pub const JIB_BACKSTAY_AT: f64 = 0.6;
 /// Craneye: the hook's throat radius.
 pub const HOOK_R: f64 = 0.2;
 
@@ -582,7 +608,7 @@ pub const PROVENANCE: &[(&str, Source)] = &[
         Source::Provisional(
             "Potain MDT 178 class flat-top from published web figures (manitowoc.com, rmscranes.com product-guide excerpt): \
              mast section 1.6 m (2.0 m option), jib 25 to 60 m, freestanding height up to 53.6 m - published; counter-jib 15 m \
-             (a third-party 17.6 m on a 60 m jib, unconfirmed), cross frame 5.0 m, slewing unit, cab, jib depth, trolley and \
+             (a third-party 17.6 m on a 60 m jib, unconfirmed; the 40 m bound provisional), cross frame 5.0 m, slewing unit, cab, jib depth, trolley and \
              ballast blocks - estimated. No brochure page read; replace when a tower crane brochure arrives",
         ),
     ),
@@ -615,9 +641,14 @@ pub const PROVENANCE: &[(&str, Source)] = &[
              the AT-15 publishes 13.85 m). No brochure page read; replace when a pick-and-carry brochure arrives",
         ),
     ),
-    ("jib.fixed_fly", Source::Provisional("not drawn yet")),
-    ("jib.luffing", Source::Provisional("not drawn yet")),
-    ("jib.swing_away", Source::Provisional("not drawn yet")),
+    ("jib.fixed_fly", Source::Erp("LiftPlanSheet.tsx BoomMembers: lattice jib, strut and stay (ported in Phase 4)")),
+    (
+        "jib.luffing",
+        Source::Provisional(
+            "Craneye: lattice jib with a two-strut mast at the boom head, a pendant to the jib head and a back stay down the boom; offset 0-75 provisional",
+        ),
+    ),
+    ("jib.swing_away", Source::Provisional("Craneye: the fixed fly's construction plus a folding hinge at the boom head; no strut under 10 m")),
     ("superlift.tray", Source::Provisional("not drawn yet")),
     ("superlift.wagon", Source::Provisional("not drawn yet")),
     ("outriggers.box", Source::Erp("LiftPlanSheet.tsx CarrierBase (carrier outriggers, ported in Phase 2)")),

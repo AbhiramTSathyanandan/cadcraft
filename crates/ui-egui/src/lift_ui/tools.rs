@@ -56,9 +56,9 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
         "Booms and jibs",
         &[],
         &[
-            (part(LiftIcon::Jib(JibKind::FixedFly)), "lift.jib.fixed_fly", "Fixed fly jib (not drawn yet)"),
-            (part(LiftIcon::Jib(JibKind::Luffing)), "lift.jib.luffing", "Luffing jib (not drawn yet)"),
-            (part(LiftIcon::Jib(JibKind::SwingAway)), "lift.jib.swing_away", "Swing-away jib (not drawn yet)"),
+            (part(LiftIcon::Jib(JibKind::FixedFly)), "lift.jib.fixed_fly", "Fixed fly jib"),
+            (part(LiftIcon::Jib(JibKind::Luffing)), "lift.jib.luffing", "Luffing jib"),
+            (part(LiftIcon::Jib(JibKind::SwingAway)), "lift.jib.swing_away", "Swing-away jib"),
             (part(LiftIcon::JibRemove), "lift.jib.remove", "Remove jib"),
             (part(LiftIcon::BoomExtend), "lift.boom.extend", "Add a boom section"),
             (part(LiftIcon::BoomRetract), "lift.boom.retract", "Remove a boom section"),

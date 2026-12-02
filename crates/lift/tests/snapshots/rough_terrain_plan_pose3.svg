@@ -39,6 +39,13 @@
 <polygon data-piece="BoomSection" points="209.69,94.04 256.18,94.04 256.18,101.96 209.69,101.96"/>
 <polygon data-piece="BoomSection" points="232.72,94.69 279.21,94.69 279.21,101.31 232.72,101.31"/>
 </g>
+<g data-part="jib">
+<line data-piece="JibChord" x1="279.21" y1="93.20" x2="333.94" y2="93.20"/>
+<line data-piece="JibChord" x1="279.21" y1="102.80" x2="333.94" y2="102.80"/>
+<polyline data-piece="JibLacing" points="279.21,93.20 284.14,102.80 289.06,93.20 293.99,102.80 298.91,93.20 303.84,102.80 308.76,93.20 313.69,102.80 318.61,93.20 323.54,102.80 328.46,93.20 333.39,102.80"/>
+<line data-piece="JibLacing" x1="279.21" y1="93.20" x2="279.21" y2="102.80"/>
+<line data-piece="JibLacing" x1="333.94" y1="93.20" x2="333.94" y2="102.80"/>
+</g>
 <g data-part="hook">
 <circle data-piece="HookBlock" cx="333.94" cy="98.00" r="5.95"/>
 </g>

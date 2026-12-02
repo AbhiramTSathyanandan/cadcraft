@@ -1564,9 +1564,9 @@ menu	View	视图
 	Ground line	地面线
 
 # craneye: Craneye CAD lift part commands (crates/engine/src/cmd/lift/parts.rs)
-	Fixed fly jib (not drawn yet)	固定副臂（尚未绘制）
-	Luffing jib (not drawn yet)	动臂式副臂（尚未绘制）
-	Swing-away jib (not drawn yet)	折叠式副臂（尚未绘制）
+	Fixed fly jib	固定副臂
+	Luffing jib	动臂式副臂
+	Swing-away jib	折叠式副臂
 	Remove jib	移除副臂
 	Add a boom section	增加一节吊臂
 	Remove a boom section	减少一节吊臂

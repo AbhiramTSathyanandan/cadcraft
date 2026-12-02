@@ -365,7 +365,8 @@ pub fn radius_m(p: &LiftParams) -> Option<f64> {
 fn radius_at(c: &CraneParams, angle_deg: f64) -> f64 {
     let mut c = c.clone();
     c.boom.angle_deg = angle_deg;
-    Pose::of(&c).hook.x.abs()
+    // Clamped, so the jib ground rule (a low boom luffs its jib up) is in the answer.
+    Pose::of(&c.clamped()).hook.x.abs()
 }
 
 /// The least and greatest hook radius `c` has over the boom angles `min_deg..=max_deg`, and the
@@ -615,13 +616,25 @@ mod tests {
 
     #[test]
     fn reach_is_the_true_extreme_over_the_angle_range() {
+        // Against a 0.01° scan: the reach is the true greatest and least radius, wherever over the
+        // range they fall. (Before the jib ground rule, Task 4.7, this crane's greatest radius lay
+        // a little above horizontal; with a low boom's jib now luffed up to the hook block's
+        // height, it can fall at the range's end instead, so the test no longer assumes where.)
         let p = with(CraneType::AllTerrain, View::Elevation, add_jib);
         let c = crane(&p);
         let range = limits(c.crane_type).boom_angle;
         let ends = radius_at(c, range.min).max(radius_at(c, range.max));
         let reach = reach_of(c);
-        assert!(reach.max_m > ends + 0.05, "the greatest radius {} is above the ends' {ends}", reach.max_m);
-        let asked = (ends + reach.max_m) / 2.0;
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        let n = ((range.max - range.min) / 0.01).round() as u32;
+        for i in 0..=n {
+            let r = radius_at(c, range.min + (range.max - range.min) * f64::from(i) / f64::from(n));
+            (lo, hi) = (lo.min(r), hi.max(r));
+        }
+        assert!(reach.max_m >= hi - 1e-6 && reach.max_m <= hi + 1e-3, "greatest radius {} vs the scan's {hi}", reach.max_m);
+        assert!(reach.min_m <= lo + 1e-6 && reach.min_m >= lo - 1e-3, "least radius {} vs the scan's {lo}", reach.min_m);
+        assert!(reach.max_m >= ends);
+        let asked = (reach.min_m + reach.max_m) / 2.0;
         let angle = angle_for_radius(c, asked).unwrap_or_else(|e| panic!("{asked} m refused: {e:?}"));
         assert!((radius_at(c, angle) - asked).abs() < MM, "asked {asked}, got {}", radius_at(c, angle));
         let top = angle_for_radius(c, reach.max_m).unwrap_or_else(|e| panic!("the greatest radius refused: {e:?}"));
@@ -752,6 +765,13 @@ mod tests {
                                 assert_eq!(at(GripId::JibOffset).is_some(), has_jib, "{why}");
                                 if has_jib {
                                     on(GripId::JibOffset, a.jib_tip);
+                                    // On the drawn jib's tip, not only on its anchor.
+                                    let drawn = build(&p)
+                                        .iter()
+                                        .filter(|q| q.piece() == crate::Piece::JibChord)
+                                        .flat_map(crate::Prim::points)
+                                        .any(|q| q.dist(a.jib_tip) < 1.0);
+                                    assert!(drawn, "{why}: the jib is drawn to its tip");
                                 }
                                 assert!((slew_at.y - a.boom_pivot.y).abs() < MM, "{why}");
                                 assert!((slew_at.x.abs() - a.tail_swing_m).abs() < MM, "{why}");

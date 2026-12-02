@@ -1,5 +1,5 @@
 //! Snapshot tests: three SVGs per crane type and view: the type's defaults, a second pose (boom
-//! up, slewed round) and a third, type-specific pose (the second for the four ported types). Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
+//! up, slewed round) and a third, type-specific working pose. Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
 mod poses;
@@ -70,6 +70,16 @@ fn second_pose_differs_from_the_default() {
     for t in CraneType::ALL {
         for v in [View::Elevation, View::Plan] {
             assert_ne!(build(&second_pose(t, v)), build(&default_pose(t, v)), "{t:?} {v:?}: pose 2 draws the default");
+        }
+    }
+}
+
+/// The third pose shows something the second does not, for every type and view.
+#[test]
+fn third_pose_differs_from_the_second() {
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            assert_ne!(build(&third_pose(t, v)), build(&second_pose(t, v)), "{t:?} {v:?}: pose 3 draws pose 2");
         }
     }
 }

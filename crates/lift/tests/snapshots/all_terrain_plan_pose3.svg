@@ -1,46 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="870.22" height="208.00" viewBox="0 0 870.22 208.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="104.00" x2="870.22" y2="104.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="691.82" y1="0.00" x2="691.82" y2="208.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="282.40" height="744.83" viewBox="0 0 282.40 744.83" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="640.83" x2="282.40" y2="640.83" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="104.00" y1="0.00" x2="104.00" y2="744.83" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="chassis">
-<polygon data-piece="CarrierBody" points="610.22,129.50 850.22,129.50 850.22,78.50 610.22,78.50"/>
-<polygon data-piece="Wheel" points="788.62,88.70 815.82,88.70 815.82,78.50 788.62,78.50"/>
-<polygon data-piece="Wheel" points="788.62,129.50 815.82,129.50 815.82,119.30 788.62,119.30"/>
-<polygon data-piece="Wheel" points="752.62,88.70 779.82,88.70 779.82,78.50 752.62,78.50"/>
-<polygon data-piece="Wheel" points="752.62,129.50 779.82,129.50 779.82,119.30 752.62,119.30"/>
-<polygon data-piece="Wheel" points="716.62,88.70 743.82,88.70 743.82,78.50 716.62,78.50"/>
-<polygon data-piece="Wheel" points="716.62,129.50 743.82,129.50 743.82,119.30 716.62,119.30"/>
-<polygon data-piece="Wheel" points="680.62,88.70 707.82,88.70 707.82,78.50 680.62,78.50"/>
-<polygon data-piece="Wheel" points="680.62,129.50 707.82,129.50 707.82,119.30 680.62,119.30"/>
-<polygon data-piece="Wheel" points="644.62,88.70 671.82,88.70 671.82,78.50 644.62,78.50"/>
-<polygon data-piece="Wheel" points="644.62,129.50 671.82,129.50 671.82,119.30 644.62,119.30"/>
-<polygon data-piece="DriverCab" points="808.22,127.50 848.22,127.50 848.22,80.50 808.22,80.50"/>
+<polygon data-piece="CarrierBody" points="22.40,666.33 262.40,666.33 262.40,615.33 22.40,615.33"/>
+<polygon data-piece="Wheel" points="200.80,625.53 228.00,625.53 228.00,615.33 200.80,615.33"/>
+<polygon data-piece="Wheel" points="200.80,666.33 228.00,666.33 228.00,656.13 200.80,656.13"/>
+<polygon data-piece="Wheel" points="164.80,625.53 192.00,625.53 192.00,615.33 164.80,615.33"/>
+<polygon data-piece="Wheel" points="164.80,666.33 192.00,666.33 192.00,656.13 164.80,656.13"/>
+<polygon data-piece="Wheel" points="128.80,625.53 156.00,625.53 156.00,615.33 128.80,615.33"/>
+<polygon data-piece="Wheel" points="128.80,666.33 156.00,666.33 156.00,656.13 128.80,656.13"/>
+<polygon data-piece="Wheel" points="92.80,625.53 120.00,625.53 120.00,615.33 92.80,615.33"/>
+<polygon data-piece="Wheel" points="92.80,666.33 120.00,666.33 120.00,656.13 92.80,656.13"/>
+<polygon data-piece="Wheel" points="56.80,625.53 84.00,625.53 84.00,615.33 56.80,615.33"/>
+<polygon data-piece="Wheel" points="56.80,666.33 84.00,666.33 84.00,656.13 56.80,656.13"/>
+<polygon data-piece="DriverCab" points="220.40,664.33 260.40,664.33 260.40,617.33 220.40,617.33"/>
 </g>
 <g data-part="outrigger">
-<polygon data-piece="OutriggerBeam" points="780.62,84.50 787.82,84.50 787.82,62.25 780.62,62.25"/>
-<polygon data-piece="OutriggerPad" points="778.22,62.25 790.22,62.25 790.22,50.25 778.22,50.25"/>
-<polygon data-piece="OutriggerBeam" points="780.62,145.75 787.82,145.75 787.82,123.50 780.62,123.50"/>
-<polygon data-piece="OutriggerPad" points="778.22,157.75 790.22,157.75 790.22,145.75 778.22,145.75"/>
-<polygon data-piece="OutriggerBeam" points="628.22,84.50 635.42,84.50 635.42,62.25 628.22,62.25"/>
-<polygon data-piece="OutriggerPad" points="625.82,62.25 637.82,62.25 637.82,50.25 625.82,50.25"/>
-<polygon data-piece="OutriggerBeam" points="628.22,145.75 635.42,145.75 635.42,123.50 628.22,123.50"/>
-<polygon data-piece="OutriggerPad" points="625.82,157.75 637.82,157.75 637.82,145.75 625.82,145.75"/>
+<polygon data-piece="OutriggerBeam" points="192.80,621.33 200.00,621.33 200.00,576.83 192.80,576.83"/>
+<polygon data-piece="Mat" points="184.40,582.83 208.40,582.83 208.40,558.83 184.40,558.83"/>
+<polygon data-piece="OutriggerPad" points="190.40,576.83 202.40,576.83 202.40,564.83 190.40,564.83"/>
+<polygon data-piece="OutriggerBeam" points="192.80,704.83 200.00,704.83 200.00,660.33 192.80,660.33"/>
+<polygon data-piece="Mat" points="184.40,722.83 208.40,722.83 208.40,698.83 184.40,698.83"/>
+<polygon data-piece="OutriggerPad" points="190.40,716.83 202.40,716.83 202.40,704.83 190.40,704.83"/>
+<polygon data-piece="OutriggerBeam" points="40.40,621.33 47.60,621.33 47.60,576.83 40.40,576.83"/>
+<polygon data-piece="Mat" points="32.00,582.83 56.00,582.83 56.00,558.83 32.00,558.83"/>
+<polygon data-piece="OutriggerPad" points="38.00,576.83 50.00,576.83 50.00,564.83 38.00,564.83"/>
+<polygon data-piece="OutriggerBeam" points="40.40,704.83 47.60,704.83 47.60,660.33 40.40,660.33"/>
+<polygon data-piece="Mat" points="32.00,722.83 56.00,722.83 56.00,698.83 32.00,698.83"/>
+<polygon data-piece="OutriggerPad" points="38.00,716.83 50.00,716.83 50.00,704.83 38.00,704.83"/>
 </g>
 <g data-part="superstructure">
-<polygon data-piece="House" points="747.82,76.00 659.82,76.00 659.82,132.00 747.82,132.00"/>
-<polygon data-piece="CraneCab" points="695.82,115.00 661.82,115.00 661.82,130.00 695.82,130.00"/>
+<polygon data-piece="House" points="132.00,696.83 132.00,608.83 76.00,608.83 76.00,696.83"/>
+<polygon data-piece="CraneCab" points="93.00,644.83 93.00,610.83 78.00,610.83 78.00,644.83"/>
 </g>
 <g data-part="counterweight">
-<polyline data-piece="Slab" points="771.02,132.00 747.82,132.00 747.82,76.00 771.02,76.00"/>
-<path data-piece="Slab" d="M 771.02,132.00 A 84.00 84.00 0 0 0 771.02,76.00"/>
+<polyline data-piece="Slab" points="76.00,720.02 76.00,696.83 132.00,696.83 132.00,720.02"/>
+<path data-piece="Slab" d="M 76.00,720.02 A 84.00 84.00 0 0 0 132.00,720.02"/>
 </g>
 <g data-part="boom">
-<polygon data-piece="BoomSection" points="730.21,111.20 529.29,111.20 529.29,96.80 730.21,96.80"/>
-<polygon data-piece="BoomSection" points="584.72,110.55 403.72,110.55 403.72,97.45 584.72,97.45"/>
-<polygon data-piece="BoomSection" points="459.15,109.90 278.15,109.90 278.15,98.10 459.15,98.10"/>
-<polygon data-piece="BoomSection" points="333.57,109.26 152.57,109.26 152.57,98.74 333.57,98.74"/>
-<polygon data-piece="BoomSection" points="208.00,108.61 27.00,108.61 27.00,99.39 208.00,99.39"/>
+<polygon data-piece="BoomSection" points="96.80,672.93 96.80,593.58 111.20,593.58 111.20,672.93"/>
+<polygon data-piece="BoomSection" points="97.45,595.64 97.45,509.79 110.55,509.79 110.55,595.64"/>
+<polygon data-piece="BoomSection" points="98.10,511.84 98.10,425.99 109.90,425.99 109.90,511.84"/>
+<polygon data-piece="BoomSection" points="98.74,428.05 98.74,342.20 109.26,342.20 109.26,428.05"/>
+<polygon data-piece="BoomSection" points="99.39,344.25 99.39,258.40 108.61,258.40 108.61,344.25"/>
+</g>
+<g data-part="jib">
+<line data-piece="JibChord" x1="99.20" y1="258.40" x2="99.20" y2="27.00"/>
+<line data-piece="JibChord" x1="108.80" y1="258.40" x2="108.80" y2="27.00"/>
+<polyline data-piece="JibLacing" points="99.20,258.40 108.80,249.15 99.20,239.89 108.80,230.64 99.20,221.38 108.80,212.12 99.20,202.87 108.80,193.61 99.20,184.35 108.80,175.10 99.20,165.84 108.80,156.59 99.20,147.33 108.80,138.07 99.20,128.82 108.80,119.56 99.20,110.31 108.80,101.05 99.20,91.79 108.80,82.54 99.20,73.28 108.80,64.02 99.20,54.77 108.80,45.51 99.20,36.26 108.80,27.00"/>
+<line data-piece="JibLacing" x1="99.20" y1="258.40" x2="108.80" y2="258.40"/>
+<line data-piece="JibLacing" x1="99.20" y1="27.00" x2="108.80" y2="27.00"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="27.00" cy="104.00" r="7.00"/>
+<circle data-piece="HookBlock" cx="104.00" cy="27.00" r="7.00"/>
 </g>
 </svg>

@@ -510,18 +510,36 @@ fn each_part_command_is_one_undo_step() {
 
 #[test]
 fn undrawn_parts_say_so() {
+    // The superlift half, until Task 4.8 draws it.
     let mut s = Session::new();
     let h = crane_at(&mut s, "lift.place.crawler_lattice", [0.0, 0.0]);
-    let r = s.execute("lift.jib.fixed_fly", &json!({"handle": h.hex()})).unwrap();
-    assert!(r["note"].as_str().is_some_and(|n| n.contains("jib") && n.contains("not drawn yet")), "{r}");
     let r = s.execute("lift.superlift.wagon", &json!({"handle": h.hex()})).unwrap();
     assert!(r["note"].as_str().is_some_and(|n| n.contains("superlift") && n.contains("not drawn yet")), "{r}");
     let r = s.execute("lift.counterweight.add", &json!({"handle": h.hex()})).unwrap();
     assert!(r.get("note").is_none(), "{r}");
-    // The tool's name says so too (the button's tooltip).
-    for id in ["lift.jib.fixed_fly", "lift.jib.luffing", "lift.jib.swing_away", "lift.superlift.tray", "lift.superlift.wagon"] {
+    for id in ["lift.superlift.tray", "lift.superlift.wagon"] {
         let label = cadcraft_engine::find_command(id).map(|c| c.label).unwrap_or_default();
         assert!(label.contains("not drawn yet"), "{id}: {label}");
+    }
+}
+
+#[test]
+fn jib_commands_say_nothing_about_drawing() {
+    // Jibs are drawn (Task 4.7): no jib command returns a note, and no jib label says otherwise.
+    for (place, jib) in [
+        ("lift.place.crawler_lattice", "lift.jib.fixed_fly"),
+        ("lift.place.crawler_lattice", "lift.jib.luffing"),
+        ("lift.place.all_terrain", "lift.jib.swing_away"),
+    ] {
+        let mut s = Session::new();
+        let h = crane_at(&mut s, place, [0.0, 0.0]);
+        let r = s.execute(jib, &json!({"handle": h.hex()})).unwrap();
+        assert!(r.get("note").is_none(), "{jib}: {r}");
+        assert!(s.log.join("\n").find("not drawn").is_none(), "{jib}");
+    }
+    for id in ["lift.jib.fixed_fly", "lift.jib.luffing", "lift.jib.swing_away"] {
+        let label = cadcraft_engine::find_command(id).map(|c| c.label).unwrap_or_default();
+        assert!(!label.is_empty() && !label.contains("not drawn"), "{id}: {label}");
     }
 }
 

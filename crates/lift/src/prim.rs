@@ -82,6 +82,19 @@ pub enum Piece {
     Pendant,
     BoomHead,
     FootPin,
+    // jib
+    /// A jib's lattice chord.
+    JibChord,
+    /// The lacing between a jib's chords.
+    JibLacing,
+    /// A strut at the boom head: the fixed fly's strut, or a luffing jib's mast leg.
+    JibStrut,
+    /// The stay from a fly jib's strut to its tip.
+    JibStay,
+    /// A luffing jib's pendant: from its mast to the jib head, or back down the boom.
+    JibPendant,
+    /// A swing-away jib's folding hinge at the boom head.
+    JibHinge,
     // hook
     HoistLine,
     HookBlock,

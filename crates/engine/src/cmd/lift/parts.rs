@@ -4,8 +4,9 @@
 //! [`set`](super::set), so it is clamped and is one undo step, and a command that changes nothing
 //! says why and records no step.
 //!
-//! Jibs and superlifts are not drawn yet (Phase 4): while the recipe draws no part for them, the
-//! command says so in its result (`note`) and on the command line, and its label says so too.
+//! Superlifts are not drawn yet (Phase 4, until Task 4.8): while the recipe draws no part for one,
+//! the command says so in its result (`note`) and on the command line, and its label says so too.
+//! Jibs are drawn (Task 4.7).
 
 use cadcraft_doc::Handle;
 use cadcraft_doc::lift::{CraneParams, CraneType, JibKind, LiftKind, Part, SuperliftKind, build, limits};
@@ -33,9 +34,9 @@ struct PartTool {
 }
 
 const PARTS: [PartTool; 12] = [
-    PartTool { id: "lift.jib.fixed_fly", label: "Fixed fly jib (not drawn yet)", action: Action::Jib(JibKind::FixedFly) },
-    PartTool { id: "lift.jib.luffing", label: "Luffing jib (not drawn yet)", action: Action::Jib(JibKind::Luffing) },
-    PartTool { id: "lift.jib.swing_away", label: "Swing-away jib (not drawn yet)", action: Action::Jib(JibKind::SwingAway) },
+    PartTool { id: "lift.jib.fixed_fly", label: "Fixed fly jib", action: Action::Jib(JibKind::FixedFly) },
+    PartTool { id: "lift.jib.luffing", label: "Luffing jib", action: Action::Jib(JibKind::Luffing) },
+    PartTool { id: "lift.jib.swing_away", label: "Swing-away jib", action: Action::Jib(JibKind::SwingAway) },
     PartTool { id: "lift.jib.remove", label: "Remove jib", action: Action::JibRemove },
     PartTool { id: "lift.boom.extend", label: "Add a boom section", action: Action::Sections(1) },
     PartTool { id: "lift.boom.retract", label: "Remove a boom section", action: Action::Sections(-1) },

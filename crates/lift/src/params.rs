@@ -432,11 +432,11 @@ impl CraneParams {
         b.trolley_m = l.trolley.fix_within(b.trolley_m, b.length_m - crate::recipe::defaults::TROLLEY_TIP_CLEAR);
 
         self.jib = match (self.jib, l.jib_kinds.first()) {
-            (Some(j), Some(&first)) => Some(JibParams {
-                kind: if l.jib_kinds.contains(&j.kind) { j.kind } else { first },
-                length_m: l.jib_length.fix(j.length_m),
-                offset_deg: l.jib_offset.fix(j.offset_deg),
-            }),
+            (Some(j), Some(&first)) => {
+                let kind = if l.jib_kinds.contains(&j.kind) { j.kind } else { first };
+                let offset = if kind == JibKind::Luffing { l.jib_offset_luffing } else { l.jib_offset };
+                Some(JibParams { kind, length_m: l.jib_length.fix(j.length_m), offset_deg: offset.fix(j.offset_deg) })
+            }
             _ => None,
         };
 
@@ -451,6 +451,13 @@ impl CraneParams {
             }
             _ => None,
         };
+
+        // The jib tip never comes below the hook block's height (Task 4.7): a jib that would point
+        // lower is luffed up to it.
+        let lowest = crate::recipe::jib::ground_offset(&self);
+        if let (Some(j), Some(offset)) = (self.jib.as_mut(), lowest) {
+            j.offset_deg = offset;
+        }
 
         // Last, from every other field as clamped above: the hook may be lowered to the ground and
         // no further (Phase 4, Open question 2), so the drop is held to the hang point's height.

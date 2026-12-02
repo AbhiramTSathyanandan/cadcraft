@@ -18,6 +18,7 @@ mod carrier;
 mod crawler;
 pub(crate) mod defaults;
 mod hook;
+pub(crate) mod jib;
 mod mini_spider;
 mod mobile_tower;
 mod objects;
@@ -299,6 +300,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
             }
             let m = Member { foot: pose.frame.pivot, axis: pose.dir, length: c.boom.length_m, depth: pose.frame.boom_depth };
             boom_elevation(c, boom, &pose, &m, &mut up);
+            jib::elevation(c, &pose, &mut up);
             if pose.frame.hang == Hang::Trolley {
                 tower::trolley_elevation(pose.hang, &mut up);
             }
@@ -348,6 +350,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                 depth: pose.frame.boom_depth * defaults::PLAN_BOOM_W,
             };
             boom_plan(c, boom, &pose, &m, &mut up);
+            jib::plan(c, &pose, &mut up);
             if pose.frame.hang == Hang::Trolley {
                 tower::trolley_plan(pose.hang.x, &mut up);
             }

@@ -82,6 +82,8 @@ pub struct Limits {
     pub jib_kinds: &'static [JibKind],
     pub jib_length: Range,
     pub jib_offset: Range,
+    /// A luffing jib's offset range, wider than a fixed one's.
+    pub jib_offset_luffing: Range,
     pub slabs: Steps,
     pub carbody: bool,
     pub counter_jib: Range,
@@ -126,6 +128,7 @@ fn base() -> Limits {
         jib_kinds: &[],
         jib_length: Range::fixed(0.0),
         jib_offset: Range::fixed(0.0),
+        jib_offset_luffing: Range::fixed(0.0),
         slabs: Steps::fixed(0),
         carbody: false,
         counter_jib: Range::fixed(0.0),
@@ -146,6 +149,8 @@ pub fn limits(t: CraneType) -> Limits {
     let b = base();
     let jib = Range::new(4.0, 100.0, 10.0);
     let offset = Range::new(0.0, 60.0, 0.0);
+    // A luffing jib luffs further (Phase 4: 0° to 75°, provisional).
+    let luffing = Range::new(0.0, 75.0, 15.0);
     match t {
         CraneType::AllTerrain => Limits {
             chassis_length: Range::new(6.0, 20.0, 12.0),
@@ -156,6 +161,7 @@ pub fn limits(t: CraneType) -> Limits {
             jib_kinds: &[FixedFly, SwingAway, Luffing],
             jib_length: Range::new(5.0, 80.0, 12.0),
             jib_offset: offset,
+            jib_offset_luffing: luffing,
             slabs: Steps::new(0, 20, 4),
             superlift: true,
             superlift_mast: Range::new(5.0, 40.0, 15.0),
@@ -204,6 +210,7 @@ pub fn limits(t: CraneType) -> Limits {
             jib_kinds: &[FixedFly, Luffing],
             jib_length: jib,
             jib_offset: offset,
+            jib_offset_luffing: luffing,
             slabs: Steps::new(0, 30, 6),
             carbody: true,
             superlift: true,
@@ -233,6 +240,7 @@ pub fn limits(t: CraneType) -> Limits {
             jib_kinds: &[FixedFly, Luffing],
             jib_length: jib,
             jib_offset: offset,
+            jib_offset_luffing: luffing,
             slabs: Steps::new(0, 20, 4),
             superlift: true,
             superlift_mast: Range::new(6.0, 50.0, 18.0),
