@@ -134,4 +134,32 @@ fn lift_section_fields_are_labelled_and_reachable_by_keyboard() {
     };
     assert!(on(&elevation), "the current view is not marked");
     assert!(!on(&plan), "the other view is marked");
+
+    // Task 4.11: a tower's pose rows in order, and a crawler's check boxes expose their state.
+    let mut app = CadApp::new(Session::new(), Services::default());
+    let r = app.run("lift.place", json!({"type": "tower", "view": "elevation", "at": [0, 0]})).unwrap();
+    let c = r["handle"].as_str().and_then(cadcraft_engine::doc::Handle::parse_hex).unwrap();
+    app.session.set_selection(vec![c]);
+    let mut h = harness(app);
+    h.run_steps(4);
+    let unnamed = unnamed_text_inputs(&h);
+    assert!(unnamed.is_empty(), "tower: unnamed text inputs: {unnamed:?}");
+    let order = ["Jib length (m)", "Trolley (m)", "Slew (°)", "Hook drop (m)", "Radius (m)"];
+    h.get_by_role_and_label(Role::TextInput, order[0]).focus();
+    h.run_steps(2);
+    for pair in order.windows(2) {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(h.get_by_role_and_label(Role::TextInput, pair[1]).is_focused(), "tower: Tab from {} did not reach {}", pair[0], pair[1]);
+    }
+    let mut app = CadApp::new(Session::new(), Services::default());
+    let r = app.run("lift.place", json!({"type": "crawler_lattice", "view": "elevation", "at": [0, 0]})).unwrap();
+    let c = r["handle"].as_str().and_then(cadcraft_engine::doc::Handle::parse_hex).unwrap();
+    app.session.set_selection(vec![c]);
+    let mut h = harness(app);
+    h.run_steps(4);
+    for label in ["Mats", "Carbody ballast"] {
+        let b = h.get_by_role_and_label(Role::CheckBox, label);
+        assert!(b.accesskit_node().toggled().is_some(), "{label} does not expose its state");
+    }
 }

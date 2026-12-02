@@ -534,3 +534,92 @@ fn no_lift_tool_says_not_drawn() {
         assert!(!label.contains("not drawn"), "{id}: {label}");
     }
 }
+
+// ---------- Task 4.11: Properties rows for the new parameters ----------
+
+fn field_shown(h: &Harness<'_, CadApp>, label: &str) -> bool {
+    h.query_by_role_and_label(Role::TextInput, label).is_some()
+}
+
+fn check_box(h: &Harness<'_, CadApp>, label: &str) -> bool {
+    h.query_by_role_and_label(Role::CheckBox, label).is_some()
+}
+
+#[test]
+fn rows_follow_each_new_type() {
+    let mut h = harness();
+    place_selected(&mut h, json!({"type": "tower", "view": "elevation", "at": CRANE_AT}));
+    for label in ["Jib length (m)", "Trolley (m)", "Mast height (m)", "Base width (m)", "Counter-jib (m)", "Slabs"] {
+        assert!(field_shown(&h, label), "tower: {label}");
+    }
+    for label in ["Axles", "Boom angle (°)", "Boom length (m)", "Width (m)"] {
+        assert!(!field_shown(&h, label), "tower: no {label}");
+    }
+    place_selected(&mut h, json!({"type": "mobile_tower", "view": "elevation", "at": CRANE_AT}));
+    for label in ["Jib angle (°)", "Jib length (m)", "Trolley (m)", "Mast height (m)", "Pad (m)"] {
+        assert!(field_shown(&h, label), "mobile tower: {label}");
+    }
+    assert!(!field_shown(&h, "Boom angle (°)"));
+    assert!(check_box(&h, "Mats"), "mobile tower: Mats");
+    place_selected(&mut h, json!({"type": "pick_and_carry", "view": "plan", "at": CRANE_AT}));
+    assert!(field_shown(&h, "Articulation (°)"), "pick-and-carry: Articulation");
+    assert!(!field_shown(&h, "Slew (°)"), "pick-and-carry: no Slew");
+    place_selected(&mut h, json!({"type": "mini_spider", "view": "elevation", "at": CRANE_AT}));
+    assert!(field_shown(&h, "Pad (m)") && check_box(&h, "Mats"), "spider: Pad and Mats");
+    place_selected(&mut h, json!({"type": "crawler_lattice", "view": "elevation", "at": CRANE_AT}));
+    assert!(check_box(&h, "Mats") && check_box(&h, "Carbody ballast") && field_shown(&h, "Slabs"), "crawler lattice");
+    assert!(!field_shown(&h, "Superlift radius (m)"), "no superlift yet");
+    place_selected(
+        &mut h,
+        json!({"type": "crawler_lattice", "view": "elevation", "at": CRANE_AT, "params": {"superlift": {"kind": "tray", "mastM": 20, "radiusM": 15}, "jib": {"kind": "luffing", "lengthM": 20, "offsetDeg": 20}}}),
+    );
+    for label in ["Superlift mast (m)", "Superlift radius (m)", "Jib length (m)", "Jib offset (°)", "Boom length (m)"] {
+        assert!(field_shown(&h, label), "crawler lattice with superlift and jib: {label}");
+    }
+    assert!(h.query_by_label("Jib kind").is_some(), "the jib kind choice");
+    place_selected(
+        &mut h,
+        json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"superlift": {"kind": "tray", "mastM": 8}}}),
+    );
+    assert!(field_shown(&h, "Superlift mast (m)") && !field_shown(&h, "Superlift radius (m)"), "an all-terrain's guying has no radius");
+}
+
+#[test]
+fn typing_trolley_moves_the_hook() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "tower", "view": "elevation", "at": CRANE_AT}));
+    let d0 = undo_depth(&h);
+    type_into(&mut h, "Trolley (m)", "30");
+    assert!((radius_m(&mut h, c) - 30.0).abs() < 1e-6, "radius {}", radius_m(&mut h, c));
+    assert_eq!(undo_depth(&h), d0 + 1);
+    // Beyond the jib: clamped and said.
+    type_into(&mut h, "Trolley (m)", "500");
+    let t = crane_params(&h, c).boom.trolley_m;
+    assert!(t < crane_params(&h, c).boom.length_m, "trolley {t}");
+    assert!(last_lines(&h, 3).contains("Trolley limited to"), "{}", last_lines(&h, 3));
+}
+
+#[test]
+fn typing_mast_height_raises_the_jib() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "tower", "view": "elevation", "at": CRANE_AT}));
+    let before = anchor(&mut h, c, "boomPivot").y;
+    type_into(&mut h, "Mast height (m)", "50");
+    assert!((crane_params(&h, c).chassis.mast_height_m - 50.0).abs() < 1e-9);
+    assert!(anchor(&mut h, c, "boomPivot").y > before, "the jib rose");
+}
+
+#[test]
+fn mats_check_box_sets_mats_and_one_undo_step() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "mini_spider", "view": "elevation", "at": CRANE_AT}));
+    let (m0, d0) = (crane_params(&h, c).outriggers.mats, undo_depth(&h));
+    h.get_by_role_and_label(Role::CheckBox, "Mats").click();
+    steps(&mut h, 3);
+    assert_eq!(crane_params(&h, c).outriggers.mats, !m0);
+    assert_eq!(undo_depth(&h), d0 + 1);
+    let carbody = place_selected(&mut h, json!({"type": "crawler_lattice", "view": "elevation", "at": CRANE_AT}));
+    h.get_by_role_and_label(Role::CheckBox, "Carbody ballast").click();
+    steps(&mut h, 3);
+    assert!(crane_params(&h, carbody).counterweight.carbody);
+}

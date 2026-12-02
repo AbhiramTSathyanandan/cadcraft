@@ -8,7 +8,7 @@
 //! section says so on the command line and the field shows the clamped value.
 
 use cadcraft_engine::doc::Handle;
-use cadcraft_engine::doc::lift::{CraneParams, LiftKind, LiftParams, OutriggerPosition, View, limits};
+use cadcraft_engine::doc::lift::{CraneParams, JibKind, LiftKind, LiftParams, OutriggerPosition, View, limits};
 use egui::{Sense, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -93,18 +93,32 @@ fn at_path(p: &LiftParams, path: &[&str]) -> Option<f64> {
     v.as_f64()
 }
 
-fn crane_fields(c: &CraneParams, view: View, radius: f64) -> (Vec<Field>, Vec<Field>) {
+/// The crane's rows: pose, size and counterweight, each only where the type's range is open.
+fn crane_fields(c: &CraneParams, view: View, radius: f64) -> (Vec<Field>, Vec<Field>, Vec<Field>) {
     let l = limits(c.crane_type);
     let open = |r: cadcraft_engine::doc::lift::Range| r.min < r.max;
+    // A tower or mobile tower's boom is its jib.
+    let mast = open(l.mast_height);
     let mut pose = Vec::new();
     if open(l.boom_angle) {
-        pose.push(Field::new("Boom angle (°)", Unit::Degrees, c.boom.angle_deg, &["boom", "angleDeg"]));
+        let label = if mast { "Jib angle (°)" } else { "Boom angle (°)" };
+        pose.push(Field::new(label, Unit::Degrees, c.boom.angle_deg, &["boom", "angleDeg"]));
     }
-    pose.push(Field::new("Boom length (m)", Unit::Metres, c.boom.length_m, &["boom", "lengthM"]));
+    let label = if mast { "Jib length (m)" } else { "Boom length (m)" };
+    pose.push(Field::new(label, Unit::Metres, c.boom.length_m, &["boom", "lengthM"]));
+    if open(l.trolley) {
+        pose.push(Field::new("Trolley (m)", Unit::Metres, c.boom.trolley_m, &["boom", "trolleyM"]));
+    }
     if let Some(j) = c.jib {
+        pose.push(Field::new("Jib length (m)", Unit::Metres, j.length_m, &["jib", "lengthM"]));
         pose.push(Field::new("Jib offset (°)", Unit::Degrees, j.offset_deg, &["jib", "offsetDeg"]));
     }
-    pose.push(Field::new("Slew (°)", Unit::Degrees, c.slew_deg, &["slewDeg"]));
+    if l.slews {
+        pose.push(Field::new("Slew (°)", Unit::Degrees, c.slew_deg, &["slewDeg"]));
+    }
+    if open(l.articulation) {
+        pose.push(Field::new("Articulation (°)", Unit::Degrees, c.chassis.articulation_deg, &["chassis", "articulationDeg"]));
+    }
     if view == View::Elevation {
         pose.push(Field::new("Hook drop (m)", Unit::Metres, c.hook_drop_m, &["hookDropM"]));
     }
@@ -116,7 +130,18 @@ fn crane_fields(c: &CraneParams, view: View, radius: f64) -> (Vec<Field>, Vec<Fi
         size.push(Field::new(label, Unit::Metres, c.chassis.length_m, &["chassis", "lengthM"]));
     }
     if open(l.chassis_width) {
-        size.push(Field::new("Width (m)", Unit::Metres, c.chassis.width_m, &["chassis", "widthM"]));
+        // A tower's width is its cross frame's.
+        let label = if mast && !open(l.chassis_length) { "Base width (m)" } else { "Width (m)" };
+        size.push(Field::new(label, Unit::Metres, c.chassis.width_m, &["chassis", "widthM"]));
+    }
+    if mast {
+        size.push(Field::new("Mast height (m)", Unit::Metres, c.chassis.mast_height_m, &["chassis", "mastHeightM"]));
+    }
+    if open(l.counter_jib) {
+        size.push(Field::new("Counter-jib (m)", Unit::Metres, c.counterweight.counter_jib_m, &["counterweight", "counterJibM"]));
+    }
+    if open(l.pad) {
+        size.push(Field::new("Pad (m)", Unit::Metres, c.outriggers.pad_m, &["outriggers", "padM"]));
     }
     if l.axles.min < l.axles.max {
         size.push(Field::new("Axles", Unit::Count, f64::from(c.chassis.axles), &["chassis", "axles"]));
@@ -127,7 +152,39 @@ fn crane_fields(c: &CraneParams, view: View, radius: f64) -> (Vec<Field>, Vec<Fi
     if open(l.track_shoe) {
         size.push(Field::new("Track shoe (m)", Unit::Metres, c.chassis.track_shoe_m, &["chassis", "trackShoeM"]));
     }
-    (pose, size)
+    let mut weight = Vec::new();
+    if l.slabs.min < l.slabs.max {
+        weight.push(Field::new("Slabs", Unit::Count, f64::from(c.counterweight.slabs), &["counterweight", "slabs"]));
+    }
+    if let Some(s) = c.superlift {
+        weight.push(Field::new("Superlift mast (m)", Unit::Metres, s.mast_m, &["superlift", "mastM"]));
+        if open(l.superlift_radius) {
+            weight.push(Field::new("Superlift radius (m)", Unit::Metres, s.radius_m, &["superlift", "radiusM"]));
+        }
+    }
+    (pose, size, weight)
+}
+
+fn jib_name(k: JibKind) -> &'static str {
+    match k {
+        JibKind::FixedFly => "Fixed fly",
+        JibKind::Luffing => "Luffing",
+        JibKind::SwingAway => "Swing-away",
+    }
+}
+
+/// A check box row: the label on the left as every row has, the box named by it and showing its
+/// state. True when it was clicked.
+fn check_row(ui: &mut egui::Ui, label: &'static str, on: bool) -> bool {
+    let mut clicked = false;
+    prop_row(ui, label, |ui| {
+        let mut v = on;
+        let resp = ui.checkbox(&mut v, "");
+        let name = crate::i18n::t(label).to_string();
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name.clone()));
+        clicked = resp.clicked();
+    });
+    clicked
 }
 
 fn object_fields(p: &LiftParams) -> Vec<Field> {
@@ -206,14 +263,18 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
     let radius = info["anchors"]["radiusM"].as_f64().unwrap_or(0.0);
     let attached = info["attachedTo"].as_str().map(str::to_string);
 
-    let (fields, size, outriggers) = match &p.kind {
+    let (fields, size, weight, outriggers) = match &p.kind {
         LiftKind::Crane(c) => {
-            let (pose, size) = crane_fields(c, p.view, radius);
+            let (pose, size, weight) = crane_fields(c, p.view, radius);
             let l = limits(c.crane_type);
             let o = (l.outriggers.len() > 1).then_some((c.outriggers.position, l.outriggers));
-            (pose, size, o)
+            (pose, size, weight, o)
         }
-        _ => (object_fields(&p), Vec::new(), None),
+        _ => (object_fields(&p), Vec::new(), Vec::new(), None),
+    };
+    let crane = match &p.kind {
+        LiftKind::Crane(c) => Some(c.clone()),
+        _ => None,
     };
     let mut act: Option<Act> = None;
     // Field ids from the section's own scope, so a field keeps its typed text across frames.
@@ -242,10 +303,28 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
             }
         }
     });
-    let all: Vec<&Field> = fields.iter().chain(size.iter()).collect();
+    let all: Vec<&Field> = fields.iter().chain(size.iter()).chain(weight.iter()).collect();
+    // The Mats box closes the size rows, before the counterweight's.
+    let mats_at = fields.len() + size.len();
+    let mats_row = |ui: &mut egui::Ui| -> Option<Act> {
+        let c = crane.as_ref()?;
+        let l = limits(c.crane_type);
+        // Mats under the pads, or under the tracks of a type that takes track mats.
+        let pads = l.outriggers.iter().any(|o| *o != OutriggerPosition::None);
+        ((pads || l.track_mats) && check_row(ui, "Mats", c.outriggers.mats))
+            .then(|| Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "outriggers": { "mats": !c.outriggers.mats } } })))
+    };
     for (i, f) in all.iter().enumerate() {
         if i == fields.len() && !size.is_empty() {
             band(ui, "Size");
+        }
+        if i == mats_at {
+            if let Some(a) = mats_row(ui) {
+                act = Some(a);
+            }
+            if !weight.is_empty() {
+                band(ui, "Counterweight");
+            }
         }
         prop_row(ui, f.label, |ui| {
             let id = base.with(("lift-field", h, f.label));
@@ -253,6 +332,34 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
                 act = Some(Act::Number(i, text));
             }
         });
+        // The jib's kind, after its length and offset, when the type takes more than one.
+        if f.path == ["jib", "offsetDeg"]
+            && let Some(c) = &crane
+            && let Some(j) = c.jib
+            && limits(c.crane_type).jib_kinds.len() > 1
+        {
+            prop_row(ui, "Jib kind", |ui| {
+                egui::ComboBox::from_id_salt(("lift-jib-kind", h)).selected_text(crate::i18n::t(jib_name(j.kind))).show_ui(ui, |ui| {
+                    for k in limits(c.crane_type).jib_kinds {
+                        if ui.selectable_label(*k == j.kind, crate::i18n::t(jib_name(*k))).clicked() && *k != j.kind {
+                            let v = serde_json::to_value(k).unwrap_or(Value::Null);
+                            act = Some(Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "jib": { "kind": v } } })));
+                        }
+                    }
+                });
+            });
+        }
+    }
+    if all.len() == mats_at
+        && let Some(a) = mats_row(ui)
+    {
+        act = Some(a);
+    }
+    if let Some(c) = &crane
+        && limits(c.crane_type).carbody
+        && check_row(ui, "Carbody ballast", c.counterweight.carbody)
+    {
+        act = Some(Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "counterweight": { "carbody": !c.counterweight.carbody } } })));
     }
     if let Some((now, choices)) = outriggers {
         prop_row(ui, "Outriggers", |ui| {
