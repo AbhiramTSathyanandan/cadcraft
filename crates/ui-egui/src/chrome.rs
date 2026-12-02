@@ -210,7 +210,7 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
                     close = cresp.clicked();
                 }
                 icons::describe_control(ui, &resp, label, Some(active), true);
-                let _ = t; // craneye: pills need no separator (was a vline in `t.border`)
+                // craneye: pills need no separator (was a vline in `t.border`)
                 x += w;
                 (resp.clicked(), close, resp)
             };

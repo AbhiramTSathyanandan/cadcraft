@@ -92,13 +92,13 @@ pub fn bar_tab(p: &egui::Painter, rect: Rect, active: bool, hovered: bool, curre
 }
 
 /// A drafting toggle on the status bar: on, the selected look (a white pill); hovered, a
-/// dark-teal pill.
+/// dark-teal pill. Fully rounded, like every control.
 pub fn bar_toggle(p: &egui::Painter, rect: Rect, on: bool, hovered: bool) {
     let c = bar();
     if on {
-        p.rect_filled(rect, CARD, c.pill);
+        p.rect_filled(rect, PILL, c.pill);
     } else if hovered {
-        p.rect_filled(rect, CARD, c.bar_control);
+        p.rect_filled(rect, PILL, c.bar_control);
     }
 }
 

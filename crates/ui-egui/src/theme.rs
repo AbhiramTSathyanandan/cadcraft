@@ -169,6 +169,10 @@ pub struct Craneye {
     pub segment_text: Color32,
     /// Text on the `cta` (main action) fill.
     pub cta_fg: Color32,
+    /// Text on a pressed control (`toggle_on`); `accent_fg` is text on an `accent` fill.
+    pub pressed_fg: Color32,
+    /// Option keywords on the command line, which is a chrome control.
+    pub bar_keyword: Color32,
 }
 
 impl Tokens {
@@ -186,8 +190,8 @@ impl Tokens {
         axis_x: Color32::from_rgb(0x56, 0x28, 0x29),
         axis_y: Color32::from_rgb(0x28, 0x4a, 0x2e),
         text: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-        text_dim: Color32::from_rgb(0x9b, 0xa3, 0xa5),
-        text_faint: Color32::from_rgb(0x7c, 0x84, 0x86),
+        text_dim: Color32::from_rgb(0x9e, 0xa2, 0xa4),   // craneye: neutral (ERP #9BA3A5 is tinted)
+        text_faint: Color32::from_rgb(0x81, 0x85, 0x87), // craneye: neutral (ERP #7C8486 is tinted)
         icon: Color32::from_rgb(0xf5, 0xf5, 0xf5),
         icon_accent: Color32::from_rgb(0x86, 0xa7, 0xb2),
         icon_point: Color32::from_rgb(0x86, 0xa7, 0xb2),
@@ -218,7 +222,7 @@ impl Tokens {
         crosshair: Color32::from_rgb(0xe8, 0xe8, 0xe8),
         paper: Color32::WHITE,
         cta: Color32::from_rgb(0xff, 0x55, 0x00),
-        accent_fg: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        accent_fg: Color32::from_rgb(0x0d, 0x12, 0x14), // craneye: dark text on the light #86A7B2 accent
         // craneye: values from the Figma file Fmyt03DWVeMcOhihcow7es (node ids in the comments);
         // "derived" ones are not in the file (see task-1.3-report.md).
         craneye: Craneye {
@@ -226,7 +230,7 @@ impl Tokens {
             bar_glow: Color32::from_rgb(0x0d, 0x50, 0x65),          // 29:5476 gradient end, 29:4414
             bar_control: Color32::from_rgb(0x0f, 0x45, 0x53),       // 29:5954
             bar_nav: Color32::from_rgb(0x05, 0x22, 0x29),           // 29:2018 rgba(0,44,54,0.62) over the chrome
-            bar_control_hover: Color32::from_rgb(0x1a, 0x5a, 0x6b), // derived: one step lighter than bar_control
+            bar_control_hover: Color32::from_rgb(0x17, 0x55, 0x65), // derived: a step lighter than bar_control; #C4C4C4 on it is 4.8:1
             bar_text: Color32::WHITE,                               // 29:2020
             bar_text_dim: Color32::from_rgb(0xc4, 0xc4, 0xc4),      // brand grey 9:282 (neutral; Figma's #A5C3CA is tinted)
             bar_accent: Color32::from_rgb(0x86, 0xa7, 0xb2),        // brand green tint 9:287 (the green step readable on the chrome)
@@ -239,8 +243,10 @@ impl Tokens {
             card: Color32::from_rgb(0x12, 0x1b, 0x1f),
             secondary: Color32::from_rgb(0x22, 0x3a, 0x44),
             secondary_text: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-            segment_text: Color32::from_rgb(0x9b, 0xa3, 0xa5),
+            segment_text: Color32::from_rgb(0x9e, 0xa2, 0xa4),
             cta_fg: Color32::from_rgb(0x0d, 0x12, 0x14), // derived: white on #FF5500 is 3.2:1
+            pressed_fg: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+            bar_keyword: Color32::from_rgb(0xcf, 0xdc, 0xe0), // brand green tint 9:289; #86A7B2 is 4.1:1 on bar_control
         },
     };
 
@@ -258,8 +264,8 @@ impl Tokens {
         control_hover: Color32::from_rgb(0xdc, 0xe8, 0xec), // derived: one step darker than control
         border: Color32::from_rgb(0xcf, 0xdc, 0xe0),        // brand green tint 9:289
         text: Color32::from_rgb(0x0d, 0x12, 0x14),
-        text_dim: Color32::from_rgb(0x5b, 0x63, 0x66),
-        text_faint: Color32::from_rgb(0x68, 0x6e, 0x70), // derived: neutral, 4.5:1 on the workspace
+        text_dim: Color32::from_rgb(0x5e, 0x62, 0x64),   // derived: neutral (ERP #5B6366 is tinted)
+        text_faint: Color32::from_rgb(0x6a, 0x6d, 0x6f), // derived: neutral, 4.5:1 on the workspace
         icon: Color32::from_rgb(0x0d, 0x12, 0x14),
         icon_accent: Color32::from_rgb(0x0d, 0x50, 0x65),
         icon_point: Color32::from_rgb(0x0d, 0x50, 0x65),
@@ -275,13 +281,14 @@ impl Tokens {
         list_bg: Color32::WHITE,
         list_row: Color32::from_rgb(0xeb, 0xf0, 0xf1),
         warn: Color32::from_rgb(0x96, 0x5f, 0x00), // craneye: ERP amber (180,115,10) is 3.9:1 on this panel; same hue, darker
-        accent_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
+        accent_fg: Color32::WHITE,                 // white on the green accent
         craneye: Craneye {
             workspace: Color32::from_rgb(0xe9, 0xf1, 0xf4),      // 29:4414
             card: Color32::WHITE,                                // 49:3889
             secondary: Color32::from_rgb(0xeb, 0xf0, 0xf1),      // 49:2658
             secondary_text: Color32::from_rgb(0x0d, 0x50, 0x65), // 29:4432
             segment_text: Color32::from_rgb(0x0d, 0x50, 0x65),   // derived: Figma's #417E92 is 3.9:1 on the track
+            pressed_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
             ..Tokens::DARK.craneye
         },
         ..Tokens::DARK
@@ -336,10 +343,16 @@ thread_local! {
 /// craneye: run `f` with [`Tokens::get`] reading the palette of `surface`, then restore the
 /// previous one.
 pub fn with_surface<R>(surface: Surface, f: impl FnOnce() -> R) -> R {
-    let before = SURFACE.with(|s| s.replace(surface));
-    let out = f();
-    SURFACE.with(|s| s.set(before));
-    out
+    /// Puts the previous surface back when dropped, also when `f` panics (the frame guard in
+    /// `fault.rs` catches panics, and the next frame must not paint with the chrome palette).
+    struct Restore(Surface);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SURFACE.with(|s| s.set(self.0));
+        }
+    }
+    let _restore = Restore(SURFACE.with(|s| s.replace(surface)));
+    f()
 }
 
 impl Tokens {
@@ -371,12 +384,14 @@ impl Tokens {
                 cmd_bg: c.bar_control,
                 cmd_history: Color32::from_rgba_unmultiplied(c.bar.r(), c.bar.g(), c.bar.b(), 220),
                 cmd_border: c.bar_control_hover,
-                cmd_keyword: c.bar_accent,
+                cmd_keyword: c.bar_keyword,
                 cmd_keyword_hover: c.bar_control_hover,
                 list_bg: c.bar,
                 list_row: c.bar_control,
                 warn: Tokens::DARK.warn,
+                // Dark text on the light `bar_accent`; the pressed look is the selected group's.
                 accent_fg: c.pill_text,
+                craneye: Craneye { pressed_fg: c.pill_text, ..c },
                 ..self
             },
             Surface::Pill => {
@@ -401,6 +416,7 @@ impl Tokens {
                     select_bg: l.select_bg,
                     warn: l.warn,
                     accent_fg: l.accent_fg,
+                    craneye: Craneye { pressed_fg: l.craneye.pressed_fg, ..c },
                     ..self
                 }
             }
@@ -1110,6 +1126,7 @@ fn visuals(theme: Theme) -> Visuals {
     // theme's `accent` is a light step meant for lines and text).
     v.widgets.active.bg_fill = t.toggle_on;
     v.widgets.active.weak_bg_fill = t.toggle_on;
+    v.widgets.active.fg_stroke.color = t.craneye.pressed_fg; // craneye: text on the pressed fill
     v.selection.bg_fill = t.select_bg;
     v.window_stroke = egui::Stroke::new(1.0, t.border);
     let shadow = Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 40 });
@@ -1202,7 +1219,12 @@ mod tests {
             assert!(contrast(t.icon, t.panel) >= 3.0, "{name}: icon");
         }
         for (name, t) in views() {
-            assert!(contrast(t.accent_fg, t.toggle_on) >= 4.5, "{name}: text on a pressed fill");
+            assert!(contrast(t.accent_fg, t.accent) >= 4.5, "{name}: text on an accent fill {:.2}", contrast(t.accent_fg, t.accent));
+            assert!(
+                contrast(t.craneye.pressed_fg, t.toggle_on) >= 4.5,
+                "{name}: text on a pressed fill {:.2}",
+                contrast(t.craneye.pressed_fg, t.toggle_on)
+            );
         }
     }
 
@@ -1213,7 +1235,7 @@ mod tests {
         for (name, t) in views() {
             for (what, c) in [("dim", t.text_dim), ("faint", t.text_faint)] {
                 let spread = c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b());
-                assert!(spread <= 12, "{name} {what} text {c:?} is tinted");
+                assert!(spread <= 6, "{name} {what} text {c:?} is tinted");
             }
         }
     }
@@ -1279,7 +1301,31 @@ mod tests {
             }
             // The pill view is the one drawn on the white selected pill.
             assert_eq!(t.on(Surface::Pill).text, c.pill_text);
+            // The command line is drawn on the chrome: its option keywords on the bar and on their
+            // hover fill, and the autocomplete rows on the hover fill.
+            let b = t.on(Surface::Bar);
+            let bar_pairs = [
+                ("command keyword on the command line", b.cmd_keyword, b.cmd_bg),
+                ("hovered command keyword", b.cmd_keyword, b.cmd_keyword_hover),
+                ("autocomplete text on a hovered row", b.text, b.cmd_keyword_hover),
+                ("autocomplete label on a hovered row", b.text_faint, b.cmd_keyword_hover),
+                ("secondary chrome text on a hovered control", c.bar_text_dim, c.bar_control_hover),
+            ];
+            for (what, fg, bg) in bar_pairs {
+                assert!(contrast(fg, bg) >= 4.5, "{name}: {what} {:.2}", contrast(fg, bg));
+            }
         }
+    }
+
+    /// A panic while painting on the chrome (the frame guard catches it) leaves the content
+    /// palette in place for the next frame.
+    #[test]
+    fn a_panic_inside_with_surface_restores_the_surface() {
+        use super::{Surface, Tokens, with_surface};
+        let before = Tokens::get();
+        let caught = std::panic::catch_unwind(|| with_surface(Surface::Bar, || panic!("painting failed")));
+        assert!(caught.is_err());
+        assert_eq!(Tokens::get(), before, "the chrome palette must not stick after a panic");
     }
 
     #[test]
