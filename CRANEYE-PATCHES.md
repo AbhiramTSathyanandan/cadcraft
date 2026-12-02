@@ -50,6 +50,25 @@ Memory fix (system fonts shared between egui contexts).
 |---|---|---|
 | `crates/ui-egui/src/theme.rs` | `install_fonts` takes system font files through a new `shared_font` (one `Arc` of each file's bytes per process, via `FontData::from_blob`) instead of `read_capped` + `from_owned` per call; Korean face shared instead of cloned; test `contexts_share_the_bytes_of_the_system_fonts` | Upstream bug: every context held its own copy of every system font (~70 MB on macOS with STHeiti), and craft-ui keeps an installed context alive, so `i18n::tests::dialogs_render_in_every_language_and_keep_their_source_ids` (207 contexts) grew to 10+ GB and panicked the Mac twice. |
 
+Task 1.3 (the new Craneye design: dark chrome, white cards, pills). New files: `crates/ui-egui/src/skin.rs`, `assets/fonts/craneye-sans/`, `tools/craneye-fonts/instance.py`.
+
+| File | What | Why |
+|---|---|---|
+| `crates/ui-egui/src/theme.rs` | New `Craneye` token group (`Tokens::craneye`: chrome, pills, workspace, cards, secondary, segment, cta text); `Surface` + `with_surface` + `Tokens::on`, read by `Tokens::get`; LIGHT and DARK content values from the Figma file (node ids in comments; green accent and neutral muted text per the owner); pill/card (12 px) radii and no widget outlines in `visuals`; button padding 10; `ThemePref` default `Light`; `install_fonts` registers the two weights; tests replaced/extended (`accent_is_craneye_green`, `muted_text_is_neutral_grey`, `main_action_is_orange_and_warning_is_not`, `chrome_is_dark_and_cards_are_light_in_the_light_theme`, `text_contrast_meets_4_5`, `default_theme_is_the_craneye_light_look`, `controls_are_pills`, `canvas_colours_are_untouched`) | The design's palette and shapes in one place. Canvas colours unchanged (tested against upstream 0f7940a9). |
+| `crates/ui-egui/src/typeface.rs` | `SEMIBOLD`, `BOLD` statics | Embed the static weights. |
+| `crates/ui-egui/src/lib.rs` | `pub mod skin;`; title/tool bar, menu bar, status bar, file tabs and the Tool Sets strip drawn under `skin::on_bar`; `skin::sync_heading` each frame (semibold Heading style once the weight is installed); theme test starts from the Light default and checks a saved Dark is kept | Chrome is dark; default theme is Light. |
+| `crates/ui-egui/src/chrome.rs` | `skin::bar_style` in the three chrome panels; round hover on toolbar buttons; file tabs and layout tabs painted by `skin::bar_tab` (white pill, orange dot on the current drawing, semibold active name; tab separators dropped); close X on the white pill painted dark; status toggles by `skin::bar_toggle` | The design's pills and selected look. |
+| `crates/ui-egui/src/menus.rs` | `skin::bar_style` in the menu bar; menu popups run under `skin::on_content` | Dark menu bar, menus stay cards. |
+| `crates/ui-egui/src/palettes.rs` | Tool Sets tabs by `skin::bar_tab`; group headers and section headers semibold; Properties All/My by `skin::segment_track`/`segment`; Tool Sets strip `bar_style` | Pills, weights, segmented control. |
+| `crates/ui-egui/src/docking.rs` | Tool Sets panel body under `skin::on_bar` + `bar_style` | Tool Sets is chrome (decision 1). |
+| `crates/ui-egui/src/canvas.rs` | `cmdline::show` under `skin::on_bar` | Command line follows the header control look (decision 4). |
+| `crates/ui-egui/src/cmdline.rs` | Bar and history radii `skin::PILL` / `skin::CARD` (were 3.0) | Pill command line. |
+| `crates/ui-egui/src/icons.rs` | `button_bare` radius 6 (was 3) | Rounded-square icon holders. |
+| `crates/ui-egui/src/framework.rs` | `RootEnv::library_theme(skin::craft_theme())` | The framework's dock, tabs and dialogs take the Craneye colours and pill buttons. |
+| `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | Save / Save As fill `cta` with `craneye.cta_fg` text | The one main action per dialog is the orange pill (decision 5). |
+| `crates/ui-egui/tests/it/options_dialog.rs` | Reset expectation is `light`; `model_background_reaches_the_drawing_area_tokens` expects the Light tokens | Default theme is Light. |
+| `ATTRIBUTION.md` | Rows for `assets/fonts/craneye-sans/*` | `cargo xtask assets`. |
+
 ## Build facts
 
 - rustc 1.99.0 (b940084d7 2026-09-28) was used for the baseline checks.

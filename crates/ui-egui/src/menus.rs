@@ -798,15 +798,19 @@ pub fn menu_bar(app: &mut CadApp, ui: &mut egui::Ui) {
     egui::Panel::top("cc_menubar").exact_size(22.0).frame(egui::Frame::NONE.fill(t.chrome_dark).inner_margin(egui::Margin::symmetric(6, 0))).show(
         ui,
         |ui| {
+            crate::skin::bar_style(ui); // craneye: dark chrome
             egui::MenuBar::new().ui(ui, |ui| {
                 // Titles first, so a hovered title can take over before any menu is drawn.
                 let titles: Vec<egui::Response> = tree.iter().map(|(name, _)| ui.add(egui::Button::new(crate::i18n::menu(name)))).collect();
                 switch_on_hover(ui.ctx(), &titles);
                 for ((_, entries), title) in tree.iter().zip(&titles) {
                     egui::Popup::menu(title).show(|ui| {
-                        for e in entries {
-                            entry_ui(ui, e, &mut clicked);
-                        }
+                        // craneye: the menus are cards, not chrome.
+                        crate::skin::on_content(|| {
+                            for e in entries {
+                                entry_ui(ui, e, &mut clicked);
+                            }
+                        })
                     });
                 }
             });

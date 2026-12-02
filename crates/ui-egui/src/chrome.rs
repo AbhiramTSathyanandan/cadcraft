@@ -53,6 +53,7 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
     let title_h = if app.integrated_titlebar { MAC_TITLE_BAR } else { 0.0 };
     let tb_h = if app.ui.show_toolbar { 34.0 } else { 0.0 };
     egui::Panel::top("cc_title_toolbar").exact_size(title_h + tb_h).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
+        crate::skin::bar_style(ui); // craneye: dark chrome
         let r = ui.max_rect();
         if title_h > 0.0 {
             // The window's title bar: its free area moves the window and follows the system's double-click setting.
@@ -106,7 +107,7 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
                     let br = Rect::from_min_size(pos2(x, row.center().y - size / 2.0), vec2(size, size));
                     let resp = ui.interact(br, ui.scope_id().with(("tb", *cmd)), Sense::click());
                     if resp.hovered() {
-                        ui.painter().rect_filled(br, 3.0, t.control_hover.gamma_multiply(0.6));
+                        ui.painter().rect_filled(br, crate::skin::PILL, t.control); // craneye: round icon button (was 3.0, control_hover 60%)
                     }
                     icons::paint(ui.painter(), br.shrink(4.0), *icon, false);
                     let tip = match shortcut {
@@ -125,7 +126,7 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
                 let br = Rect::from_min_size(pos2(x, row.center().y - size / 2.0), vec2(MORE_WIDTH, size));
                 let response = ui.interact(br, ui.scope_id().with("toolbar_more"), Sense::click());
                 if response.hovered() {
-                    ui.painter().rect_filled(br, 3.0, t.control_hover.gamma_multiply(0.6));
+                    ui.painter().rect_filled(br, crate::skin::PILL, t.control); // craneye: pill (was 3.0, control_hover 60%)
                 }
                 for offset in [-5.0, 0.0, 5.0] {
                     ui.painter().circle_filled(br.center() + vec2(offset, 0.0), 1.5, t.text);
@@ -160,7 +161,9 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
 pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::top("cc_file_tabs").exact_size(26.0).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
+        crate::skin::bar_style(ui); // craneye: dark chrome
         let r = ui.max_rect();
+        crate::skin::glow(ui.painter(), r); // craneye: the header's teal glow
         let mut x = r.left() + 4.0;
         let ib = Rect::from_min_size(pos2(x, r.top() + 4.0), vec2(18.0, 18.0));
         icons::paint(ui.painter(), ib.shrink(1.0), Icon::Switcher, false);
@@ -183,40 +186,31 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
                 // The close button takes the tab's hover, so `resp.hovered()` would make the tab and
                 // its X flicker while the pointer is on the X.
                 let hovered = ui.rect_contains_pointer(tr);
-                ui.painter().rect_filled(
-                    tr,
-                    0.0,
-                    if active {
-                        t.tab_active
-                    } else if hovered {
-                        t.chrome
-                    } else {
-                        t.chrome_dark
-                    },
-                );
+                // craneye: a pill; the current drawing's tab is the white pill with the orange dot.
+                let (color, indent) = crate::skin::bar_tab(ui.painter(), tr, active, hovered, active);
+                let font = if active { crate::skin::semibold(ui.ctx(), 12.5) } else { crate::theme::body() }; // craneye
                 // The name ends in "…" when it doesn't fit before the close button (#513).
-                let color = if active { t.text } else { t.text_dim };
                 let mark = if dirty { "*" } else { "" };
-                let text_w = (w - 8.0 - if closable { 24.0 } else { 8.0 }).max(0.0);
-                let mark_w = ui.painter().layout_no_wrap(mark.to_string(), crate::theme::body(), color).size().x;
-                let (galley, cut) = elided(ui.painter(), label, crate::theme::body(), color, text_w - mark_w);
-                let pos = pos2(tr.left() + 8.0, tr.center().y - galley.size().y / 2.0);
+                let text_w = (w - 8.0 - indent - if closable { 24.0 } else { 8.0 }).max(0.0); // craneye: - indent
+                let mark_w = ui.painter().layout_no_wrap(mark.to_string(), font.clone(), color).size().x;
+                let (galley, cut) = elided(ui.painter(), label, font.clone(), color, text_w - mark_w);
+                let pos = pos2(tr.left() + 8.0 + indent, tr.center().y - galley.size().y / 2.0); // craneye: + indent
                 let name_w = galley.size().x;
                 ui.painter().galley(pos, galley, color);
                 if dirty {
-                    ui.painter().text(pos2(pos.x + name_w, tr.center().y), egui::Align2::LEFT_CENTER, mark, crate::theme::body(), color);
+                    ui.painter().text(pos2(pos.x + name_w, tr.center().y), egui::Align2::LEFT_CENTER, mark, font, color); // craneye: font
                 }
                 let resp = if cut { resp.on_hover_text(format!("{label}{mark}")) } else { resp };
                 let mut close = false;
                 if closable && (active || hovered) {
                     let cr = Rect::from_center_size(pos2(tr.right() - 11.0, tr.center().y), vec2(12.0, 12.0));
                     let cresp = ui.interact(cr, id.with("x"), Sense::click());
-                    icons::paint(ui.painter(), cr, Icon::Close, false);
+                    crate::skin::on_pill_if(active, || icons::paint(ui.painter(), cr, Icon::Close, false)); // craneye: dark on the white pill
                     icons::describe_control(ui, &cresp, &format!("Close {label}"), None, false);
                     close = cresp.clicked();
                 }
                 icons::describe_control(ui, &resp, label, Some(active), true);
-                ui.painter().vline(tr.right(), tr.y_range(), Stroke::new(1.0, t.border));
+                let _ = t; // craneye: pills need no separator (was a vline in `t.border`)
                 x += w;
                 (resp.clicked(), close, resp)
             };
@@ -293,12 +287,8 @@ fn draw_status_toggles(
     for &(icon, on, cmd, tip) in toggles {
         let br = Rect::from_min_size(pos2(rx, rect.center().y - size / 2.0), vec2(size, size));
         let resp = ui.interact(br, ui.scope_id().with(("tg", tip)), Sense::click());
-        if on {
-            painter.rect_filled(br, 3.0, t.toggle_on.gamma_multiply(0.35));
-        } else if resp.hovered() {
-            painter.rect_filled(br, 3.0, t.control_hover.gamma_multiply(0.5));
-        }
-        icons::paint(painter, br.shrink(2.5), icon, false);
+        crate::skin::bar_toggle(painter, br, on, resp.hovered()); // craneye: on is the selected (white) look
+        crate::skin::on_pill_if(on, || icons::paint(painter, br.shrink(2.5), icon, false)); // craneye
         if on {
             // Re-tint the icon blue-ish by an underline.
             painter.hline(br.x_range().shrink(4.0), br.bottom() - 1.0, Stroke::new(1.5, t.toggle_on));
@@ -322,6 +312,7 @@ fn draw_status_toggles(
 pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::bottom("cc_status").exact_size(26.0).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
+        crate::skin::bar_style(ui); // craneye: dark chrome
         let r = ui.max_rect();
         let p = ui.painter().clone();
         let mut x = r.left() + 8.0;
@@ -440,12 +431,8 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             let tr = Rect::from_min_size(pos2(x, r.top() + 1.0), vec2(w, r.height() - 2.0)).intersect(clip);
             let active = active_tab == Some(i);
             let resp = ui.interact(tr, ui.scope_id().with(("lt", i)), Sense::click());
-            if active {
-                tp.rect_filled(tr, 2.0, t.tab_active);
-            } else if resp.hovered() {
-                tp.rect_filled(tr, 2.0, t.control.gamma_multiply(0.5));
-            }
-            tp.galley(pos2(tr.left() + 13.0, tr.center().y - g.size().y / 2.0), g, if active { t.text } else { t.text_dim });
+            let (color, _) = crate::skin::bar_tab(&tp, tr, active, resp.hovered(), false); // craneye: pill tabs
+            tp.galley_with_override_text_color(pos2(tr.left() + 13.0, tr.center().y - g.size().y / 2.0), g, color); // craneye: colour from bar_tab
             icons::describe_control(ui, &resp, name, Some(active), true);
             let resp = if cut { resp.on_hover_text(shown_name(i, name)) } else { resp };
             if resp.clicked() {
@@ -524,36 +511,47 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     let r = ui.max_rect();
     let p = ui.painter().clone();
     let left = Rect::from_min_size(r.min, vec2(300.0, r.height()));
-    p.rect_filled(left, 0.0, t.chrome_dark);
-    p.rect_filled(Rect::from_min_max(pos2(left.right(), r.top()), r.max), 0.0, t.chrome);
+    // craneye: the left column is the dark chrome (with the design's glow), the rest the workspace.
+    let b = crate::skin::on_bar(Tokens::get);
+    crate::skin::sidebar(&p, left);
+    p.rect_filled(Rect::from_min_max(pos2(left.right(), r.top()), r.max), 0.0, t.craneye.workspace);
     p.text(
         pos2(left.left() + 34.0, left.top() + 70.0),
         egui::Align2::LEFT_CENTER,
         crate::os_window::drawn_name(),
-        egui::FontId::proportional(28.0),
-        t.text,
+        crate::skin::bold(ui.ctx(), 28.0), // craneye: was regular
+        b.text,                            // craneye: on the chrome
     );
     p.text(
         pos2(left.left() + 34.0, left.top() + 98.0),
         egui::Align2::LEFT_CENTER,
         crate::tf!("Version {version}", version = env!("CARGO_PKG_VERSION")),
         crate::theme::small(),
-        t.text_faint,
+        b.text_dim, // craneye: on the chrome
     );
     let mut y = left.top() + 140.0;
     let mut action = None;
     for (label, cmd) in [("Open...", "open"), ("New", "new"), ("New (metric)", "new.metric"), ("Open sample drawing", "sample")] {
         let br = Rect::from_min_size(pos2(left.left() + 34.0, y), vec2(220.0, 34.0));
         let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
-        p.rect_stroke(br, 2.0, Stroke::new(1.0, if resp.hovered() { t.text } else { t.text_dim }), egui::StrokeKind::Inside);
-        p.text(pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), crate::theme::body(), t.text);
+        crate::skin::nav_pill(&p, br.expand2(vec2(4.0, 1.0)), resp.hovered()); // craneye: was a 1 px outline
+        p.text(pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), crate::theme::body(), b.text); // craneye: b
         if resp.clicked() {
             action = Some(cmd);
         }
         y += 44.0;
     }
     let main = Rect::from_min_max(pos2(left.right() + 36.0, r.top() + 40.0), r.max);
-    p.text(main.min, egui::Align2::LEFT_TOP, crate::tl!("Recent"), egui::FontId::proportional(22.0), t.text);
+    p.text(main.min, egui::Align2::LEFT_TOP, crate::tl!("Recent"), crate::skin::bold(ui.ctx(), 22.0), t.text); // craneye: bold
+    // craneye: the list is a card.
+    let rows = app.ui.recent_files.len() as f32;
+    if rows > 0.0 {
+        let card = Rect::from_min_size(
+            pos2(main.left() - 10.0, main.top() + 36.0),
+            vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0) + 20.0, rows * 46.0 + 12.0),
+        );
+        p.rect_filled(card, crate::skin::CARD, t.craneye.card);
+    }
     let mut recent = None;
     let mut y = main.top() + 44.0;
     for (i, path) in app.ui.recent_files.iter().enumerate() {
