@@ -101,7 +101,7 @@ fn json_form_sets_interface_and_engine_preferences_all_or_nothing() {
     a.run("options", json!({"modelBackground": null, "interfaceLanguage": "uk"})).unwrap();
     assert_eq!(a.options.model_background, None);
     let r = a.run("options", json!({"reset": true})).unwrap();
-    assert_eq!((r["theme"].clone(), r["GRIPSIZE"].clone(), r["snapMarkerSize"].clone()), (json!("system"), json!(5.0), json!(11.0))); // craneye: reset restores the System default (was "dark")
+    assert_eq!((r["theme"].clone(), r["GRIPSIZE"].clone(), r["snapMarkerSize"].clone()), (json!("light"), json!(5.0), json!(11.0))); // craneye: reset restores the Light default (was "dark")
     assert_eq!(r["interfaceLanguage"], "uk");
 }
 
@@ -164,10 +164,10 @@ fn model_background_reaches_the_drawing_area_tokens() {
     assert_eq!(t.paper, Color32::from_gray(0x20));
     assert!(cadcraft_ui_egui::theme::luminance(t.crosshair) < 0.5, "a dark crosshair on a white background");
     assert_ne!(t.grid_minor, Tokens::DARK.grid_minor);
-    assert_eq!(t.chrome, Tokens::DARK.chrome, "the interface keeps its theme");
+    assert_eq!(t.chrome, Tokens::LIGHT.chrome, "the interface keeps its theme"); // craneye: the default theme is Light (was DARK)
     a.run("options", json!({"reset": true})).unwrap();
     frame(&mut a);
-    assert_eq!(Tokens::get(), Tokens::DARK);
+    assert_eq!(Tokens::get(), Tokens::LIGHT); // craneye: the default theme is Light (was DARK)
 }
 
 #[test]

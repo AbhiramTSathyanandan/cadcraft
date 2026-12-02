@@ -1149,7 +1149,7 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, size: f32, tooltip: &str, selected:
 /// button in its own colours: transparent, the hover tint, the active-tab fill while selected, and an accent ring
 /// inside it while it has keyboard focus.
 pub fn button_bare(ui: &mut egui::Ui, icon: Icon, size: f32, tooltip: &str, selected: bool) -> egui::Response {
-    const RADIUS: egui::CornerRadius = egui::CornerRadius::same(3);
+    const RADIUS: egui::CornerRadius = egui::CornerRadius::same(6); // craneye: rounded-square holders (was 3)
     let t = Tokens::get();
     let label = crate::i18n::t(tooltip);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());

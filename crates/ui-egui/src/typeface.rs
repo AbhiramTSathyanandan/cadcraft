@@ -9,3 +9,9 @@ pub static ZALANDO_SANS: &[u8] = include_bytes!("../../../assets/fonts/zalando-s
 
 /// The name the font is registered under in egui's font definitions.
 pub const ZALANDO_SANS_NAME: &str = "zalando-sans";
+
+/// Static weight 600 and 700 instances of the same font, renamed "Craneye Sans" as the OFL asks of
+/// a modified version (`assets/fonts/craneye-sans/`), for titles: egui draws only the default
+/// instance of a variable font.
+pub static SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/craneye-sans/CraneyeSans-SemiBold.ttf");
+pub static BOLD: &[u8] = include_bytes!("../../../assets/fonts/craneye-sans/CraneyeSans-Bold.ttf");

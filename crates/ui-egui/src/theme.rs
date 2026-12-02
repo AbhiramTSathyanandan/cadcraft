@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
-    /// Follow the operating system's light/dark appearance, live. The default (craneye: upstream
-    /// defaults to Dark).
-    #[default]
+    /// Follow the operating system's light/dark appearance, live.
     System,
+    /// craneye: the Craneye design (dark chrome, light cards) and the default; upstream defaults
+    /// to Dark.
+    #[default]
     Light,
     Dark,
 }
@@ -128,13 +129,62 @@ pub struct Tokens {
     pub cta: Color32,
     // craneye: text and icons drawn on top of an `accent` fill.
     pub accent_fg: Color32,
+    // craneye: the Craneye design's roles (see `crate::skin`). `bar*` is the dark chrome
+    // (title and tool bar, menu bar, tabs, status bar, Tool Sets) in both themes.
+    pub craneye: Craneye,
+}
+
+/// craneye: the roles of the Craneye design that upstream's tokens have no field for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Craneye {
+    /// The dark chrome's background.
+    pub bar: Color32,
+    /// The glow the chrome fades into (the bottom of the design's sidebar, the header band).
+    pub bar_glow: Color32,
+    /// A resting control on the chrome (header field, icon button, command line).
+    pub bar_control: Color32,
+    /// A resting navigation pill on the chrome (an unselected tab or tool group).
+    pub bar_nav: Color32,
+    pub bar_control_hover: Color32,
+    pub bar_text: Color32,
+    pub bar_text_dim: Color32,
+    /// Accent lines and icon details on the chrome.
+    pub bar_accent: Color32,
+    /// The selected group on the chrome: a light pill with a vertical gradient, top to bottom.
+    pub pill_top: Color32,
+    pub pill_bottom: Color32,
+    /// The selected item inside it: a white pill with dark text and an orange dot.
+    pub pill: Color32,
+    pub pill_text: Color32,
+    /// Accent lines and icon details on a pill.
+    pub pill_accent: Color32,
+    /// The workspace behind the cards (the design's page colour).
+    pub workspace: Color32,
+    /// Cards: docked palettes, dialogs, menus.
+    pub card: Color32,
+    /// A secondary button or segmented-control track on a card, and its text.
+    pub secondary: Color32,
+    pub secondary_text: Color32,
+    /// The text of an unselected segment of a segmented control.
+    pub segment_text: Color32,
+    /// Text on the `cta` (main action) fill.
+    pub cta_fg: Color32,
+    /// Text on a pressed control (`toggle_on`); `accent_fg` is text on an `accent` fill.
+    pub pressed_fg: Color32,
+    /// Option keywords on the command line, which is a chrome control.
+    pub bar_keyword: Color32,
+    /// The 1 px edge of an input field (text field, number field, drop-down) on a card: at least
+    /// 3:1 against the card and the workspace, so the field's boundary is visible.
+    pub field_edge: Color32,
+    /// The edge of the focused field; also the colour of selected text on `select_bg`.
+    pub focus_edge: Color32,
 }
 
 impl Tokens {
     pub const DARK: Tokens = Tokens {
         chrome: Color32::from_rgb(0x12, 0x1b, 0x1f),
         chrome_dark: Color32::from_rgb(0x0d, 0x12, 0x14),
-        panel: Color32::from_rgb(0x17, 0x24, 0x2a),
+        panel: Color32::from_rgb(0x12, 0x1b, 0x1f), // craneye: the card
         tab_active: Color32::from_rgb(0x22, 0x3a, 0x44),
         control: Color32::from_rgb(0x22, 0x3a, 0x44),
         control_hover: Color32::from_rgb(0x3d, 0x73, 0x84),
@@ -145,8 +195,8 @@ impl Tokens {
         axis_x: Color32::from_rgb(0x56, 0x28, 0x29),
         axis_y: Color32::from_rgb(0x28, 0x4a, 0x2e),
         text: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-        text_dim: Color32::from_rgb(0x9b, 0xa3, 0xa5),
-        text_faint: Color32::from_rgb(0x7c, 0x84, 0x86),
+        text_dim: Color32::from_rgb(0x9e, 0xa2, 0xa4),   // craneye: neutral (ERP #9BA3A5 is tinted)
+        text_faint: Color32::from_rgb(0x81, 0x85, 0x87), // craneye: neutral (ERP #7C8486 is tinted)
         icon: Color32::from_rgb(0xf5, 0xf5, 0xf5),
         icon_accent: Color32::from_rgb(0x86, 0xa7, 0xb2),
         icon_point: Color32::from_rgb(0x86, 0xa7, 0xb2),
@@ -165,7 +215,7 @@ impl Tokens {
         cmd_bg: Color32::from_rgba_unmultiplied_const(0x12, 0x1b, 0x1f, 240),
         toggle_on: Color32::from_rgb(0x3d, 0x73, 0x84),
         field: Color32::from_rgb(0x0d, 0x12, 0x14),
-        select_bg: Color32::from_rgb(0x3d, 0x73, 0x84),
+        select_bg: Color32::from_rgb(0x2f, 0x5f, 0x6e), // craneye: darker than edge2 #3D7384 so the focus colour reads on it
         canvas_ink: Color32::from_rgb(0xa3, 0xaa, 0xb4),
         cmd_history: Color32::from_rgba_unmultiplied_const(0x0d, 0x12, 0x14, 170),
         cmd_border: Color32::from_rgb(0x3d, 0x73, 0x84),
@@ -177,38 +227,79 @@ impl Tokens {
         crosshair: Color32::from_rgb(0xe8, 0xe8, 0xe8),
         paper: Color32::WHITE,
         cta: Color32::from_rgb(0xff, 0x55, 0x00),
-        accent_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
+        accent_fg: Color32::from_rgb(0x0d, 0x12, 0x14), // craneye: dark text on the light #86A7B2 accent
+        // craneye: values from the Figma file Fmyt03DWVeMcOhihcow7es (node ids in the comments);
+        // "derived" ones are not in the file (see task-1.3-report.md).
+        craneye: Craneye {
+            bar: Color32::from_rgb(0x0d, 0x12, 0x14),               // 29:5476
+            bar_glow: Color32::from_rgb(0x0d, 0x50, 0x65),          // 29:5476 gradient end, 29:4414
+            bar_control: Color32::from_rgb(0x0f, 0x45, 0x53),       // 29:5954
+            bar_nav: Color32::from_rgb(0x05, 0x22, 0x29),           // 29:2018 rgba(0,44,54,0.62) over the chrome
+            bar_control_hover: Color32::from_rgb(0x17, 0x55, 0x65), // derived: a step lighter than bar_control; #C4C4C4 on it is 4.8:1
+            bar_text: Color32::WHITE,                               // 29:2020
+            bar_text_dim: Color32::from_rgb(0xc4, 0xc4, 0xc4),      // brand grey 9:282 (neutral; Figma's #A5C3CA is tinted)
+            bar_accent: Color32::from_rgb(0x86, 0xa7, 0xb2),        // brand green tint 9:287 (the green step readable on the chrome)
+            pill_top: Color32::from_rgb(0xf4, 0xfb, 0xff),          // I29:5476;29:4686
+            pill_bottom: Color32::from_rgb(0x9e, 0xc7, 0xd3),       // I29:5476;29:4686
+            pill: Color32::WHITE,                                   // 29:4059
+            pill_text: Color32::from_rgb(0x0b, 0x26, 0x2c),         // 29:4061
+            pill_accent: Color32::from_rgb(0x0d, 0x50, 0x65),       // brand green (interactive), not Figma's link teal
+            workspace: Color32::from_rgb(0x0d, 0x12, 0x14),
+            card: Color32::from_rgb(0x12, 0x1b, 0x1f),
+            secondary: Color32::from_rgb(0x22, 0x3a, 0x44),
+            secondary_text: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+            segment_text: Color32::from_rgb(0x9e, 0xa2, 0xa4),
+            cta_fg: Color32::from_rgb(0x0d, 0x12, 0x14), // derived: white on #FF5500 is 3.2:1
+            pressed_fg: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+            bar_keyword: Color32::from_rgb(0xcf, 0xdc, 0xe0), // brand green tint 9:289; #86A7B2 is 4.1:1 on bar_control
+            field_edge: Color32::from_rgb(0x5e, 0x7a, 0x83),  // derived: grey-green, 3.8:1 on the dark card
+            focus_edge: Color32::from_rgb(0xcf, 0xdc, 0xe0),  // brand green tint 9:289 (#86A7B2 is 2:1 as selected text)
+        },
     };
 
-    /// Light grey chrome with dark text. The drawing-area colours (canvas, grid, axes, selection,
+    /// White cards with dark text (craneye: under the dark chrome of `craneye.bar*`). The drawing-area colours (canvas, grid, axes, selection,
     /// grips, snap markers, selection windows) are the same as [`Tokens::DARK`]'s.
     pub const LIGHT: Tokens = Tokens {
-        chrome: Color32::from_rgb(0xff, 0xff, 0xff),
-        chrome_dark: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-        panel: Color32::from_rgb(0xf8, 0xfa, 0xfb),
-        tab_active: Color32::from_rgb(0xff, 0xff, 0xff),
-        control: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-        control_hover: Color32::from_rgb(0xcf, 0xdc, 0xe0),
-        border: Color32::from_rgb(0xcf, 0xdc, 0xe0),
+        // craneye: the Craneye design: white cards on a pale workspace; the chrome (`craneye.bar*`)
+        // is dark in both themes. Green #0D5065 is the interactive colour and secondary text is a
+        // neutral grey (owner rulings over Figma's #0A86A1 links and #5E777C captions).
+        chrome: Color32::WHITE,
+        chrome_dark: Color32::from_rgb(0xe9, 0xf1, 0xf4), // 29:4414
+        panel: Color32::WHITE,                            // 49:3889
+        tab_active: Color32::WHITE,
+        control: Color32::from_rgb(0xeb, 0xf0, 0xf1),       // 49:2658
+        control_hover: Color32::from_rgb(0xdc, 0xe8, 0xec), // derived: one step darker than control
+        border: Color32::from_rgb(0xcf, 0xdc, 0xe0),        // brand green tint 9:289
         text: Color32::from_rgb(0x0d, 0x12, 0x14),
-        text_dim: Color32::from_rgb(0x5b, 0x63, 0x66),
-        text_faint: Color32::from_rgb(0x7a, 0x82, 0x84),
+        text_dim: Color32::from_rgb(0x5e, 0x62, 0x64),   // derived: neutral (ERP #5B6366 is tinted)
+        text_faint: Color32::from_rgb(0x6a, 0x6d, 0x6f), // derived: neutral, 4.5:1 on the workspace
         icon: Color32::from_rgb(0x0d, 0x12, 0x14),
         icon_accent: Color32::from_rgb(0x0d, 0x50, 0x65),
         icon_point: Color32::from_rgb(0x0d, 0x50, 0x65),
         accent: Color32::from_rgb(0x0d, 0x50, 0x65),
         cmd_bg: Color32::from_rgba_unmultiplied_const(0xff, 0xff, 0xff, 240),
-        toggle_on: Color32::from_rgb(0x0d, 0x50, 0x65),
-        field: Color32::from_rgb(0xff, 0xff, 0xff),
-        select_bg: Color32::from_rgb(0xc2, 0xd6, 0xdd),
-        cmd_history: Color32::from_rgba_unmultiplied_const(0xf5, 0xf5, 0xf5, 220),
+        toggle_on: Color32::from_rgb(0x9e, 0xc7, 0xd3), // the selected group's fill, I29:5476;29:4686
+        field: Color32::from_rgb(0xf2, 0xf6, 0xf7),     // derived: between card and control
+        select_bg: Color32::from_rgb(0xcd, 0xe6, 0xee), // derived: light tint of pill_bottom
+        cmd_history: Color32::from_rgba_unmultiplied_const(0xe9, 0xf1, 0xf4, 220),
         cmd_border: Color32::from_rgb(0x86, 0xa7, 0xb2),
         cmd_keyword: Color32::from_rgb(0x0d, 0x50, 0x65),
-        cmd_keyword_hover: Color32::from_rgb(0xcf, 0xdc, 0xe0),
-        list_bg: Color32::from_rgb(0xff, 0xff, 0xff),
-        list_row: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+        cmd_keyword_hover: Color32::from_rgb(0xdc, 0xe8, 0xec),
+        list_bg: Color32::WHITE,
+        list_row: Color32::from_rgb(0xeb, 0xf0, 0xf1),
         warn: Color32::from_rgb(0x96, 0x5f, 0x00), // craneye: ERP amber (180,115,10) is 3.9:1 on this panel; same hue, darker
-        accent_fg: Color32::from_rgb(0xff, 0xff, 0xff),
+        accent_fg: Color32::WHITE,                 // white on the green accent
+        craneye: Craneye {
+            workspace: Color32::from_rgb(0xe9, 0xf1, 0xf4),      // 29:4414
+            card: Color32::WHITE,                                // 49:3889
+            secondary: Color32::from_rgb(0xeb, 0xf0, 0xf1),      // 49:2658
+            secondary_text: Color32::from_rgb(0x0d, 0x50, 0x65), // 29:4432
+            segment_text: Color32::from_rgb(0x0d, 0x50, 0x65),   // derived: Figma's #417E92 is 3.9:1 on the track
+            pressed_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
+            field_edge: Color32::from_rgb(0x6f, 0x86, 0x8c), // derived: grey-green between brand #86A7B2 and #3D7384, 3.8:1 on white
+            focus_edge: Color32::from_rgb(0x0d, 0x50, 0x65), // the accent green
+            ..Tokens::DARK.craneye
+        },
         ..Tokens::DARK
     };
 
@@ -222,7 +313,8 @@ impl Tokens {
 
     /// The palette of the theme in use, with the user's drawing-area colours ([`set_canvas`]).
     pub fn get() -> Tokens {
-        CANVAS.with(Cell::get).over(Tokens::of(active()))
+        // craneye: as seen from the surface being painted (`with_surface`).
+        CANVAS.with(Cell::get).over(Tokens::of(active())).on(SURFACE.with(Cell::get))
     }
 
     /// These tokens with `bg` as the model-space background: the grid, axes, crosshair and the
@@ -239,6 +331,104 @@ impl Tokens {
             canvas_ink: if light { Color32::from_rgb(0x47, 0x50, 0x5c) } else { Tokens::DARK.canvas_ink },
             crosshair: crosshair_color(bg),
             ..self
+        }
+    }
+}
+
+/// craneye: the surface something is painted on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Surface {
+    #[default]
+    Content,
+    Bar,
+    Pill,
+}
+
+thread_local! {
+    /// craneye: the surface the UI thread is painting on (set by [`with_surface`]).
+    static SURFACE: Cell<Surface> = const { Cell::new(Surface::Content) };
+}
+
+/// craneye: run `f` with [`Tokens::get`] reading the palette of `surface`, then restore the
+/// previous one.
+pub fn with_surface<R>(surface: Surface, f: impl FnOnce() -> R) -> R {
+    /// Puts the previous surface back when dropped, also when `f` panics (the frame guard in
+    /// `fault.rs` catches panics, and the next frame must not paint with the chrome palette).
+    struct Restore(Surface);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SURFACE.with(|s| s.set(self.0));
+        }
+    }
+    let _restore = Restore(SURFACE.with(|s| s.replace(surface)));
+    f()
+}
+
+impl Tokens {
+    /// craneye: these tokens as seen by code painting on `surface`. The chrome and the selected
+    /// pill look the same in both themes; the drawing-area colours never change.
+    pub fn on(self, surface: Surface) -> Tokens {
+        let c = self.craneye;
+        match surface {
+            Surface::Content => self,
+            Surface::Bar => Tokens {
+                chrome: c.bar,
+                chrome_dark: c.bar,
+                panel: c.bar,
+                tab_active: c.pill,
+                control: c.bar_control,
+                control_hover: c.bar_control_hover,
+                border: c.bar_nav,
+                text: c.bar_text,
+                text_dim: c.bar_text_dim,
+                text_faint: c.bar_text_dim,
+                icon: c.bar_text,
+                icon_accent: c.bar_accent,
+                icon_point: c.bar_accent,
+                accent: c.bar_accent,
+                // A pressed control on the chrome takes the selected group's look.
+                toggle_on: c.pill_bottom,
+                field: c.bar_control,
+                select_bg: c.bar_control_hover,
+                cmd_bg: c.bar_control,
+                cmd_history: Color32::from_rgba_unmultiplied(c.bar.r(), c.bar.g(), c.bar.b(), 220),
+                cmd_border: c.bar_control_hover,
+                cmd_keyword: c.bar_keyword,
+                cmd_keyword_hover: c.bar_control_hover,
+                list_bg: c.bar,
+                list_row: c.bar_control,
+                warn: Tokens::DARK.warn,
+                // Dark text on the light `bar_accent`; the pressed look is the selected group's.
+                accent_fg: c.pill_text,
+                craneye: Craneye { pressed_fg: c.pill_text, ..c },
+                ..self
+            },
+            Surface::Pill => {
+                let l = Tokens::LIGHT;
+                Tokens {
+                    chrome: c.pill,
+                    chrome_dark: c.pill,
+                    panel: c.pill,
+                    tab_active: c.pill,
+                    control: l.control,
+                    control_hover: l.control_hover,
+                    border: l.border,
+                    text: c.pill_text,
+                    text_dim: l.text_dim,
+                    text_faint: l.text_faint,
+                    icon: c.pill_text,
+                    icon_accent: c.pill_accent,
+                    icon_point: c.pill_accent,
+                    accent: c.pill_accent,
+                    toggle_on: l.toggle_on,
+                    field: l.field,
+                    select_bg: l.select_bg,
+                    warn: l.warn,
+                    accent_fg: l.accent_fg,
+                    craneye: Craneye { pressed_fg: l.craneye.pressed_fg, ..c },
+                    ..self
+                }
+            }
         }
     }
 }
@@ -340,8 +530,9 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
             if language == "vi" && vietnamese_font() != Some(path.as_path()) {
                 continue;
             }
-            if let Some(bytes) = read_capped(&path, MAX_UI_FONT_BYTES) {
-                fonts.font_data.insert("system-ui".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            // craneye: the file's bytes are shared between contexts (`shared_font`), not read again for each.
+            if let Some(bytes) = shared_font(&path) {
+                fonts.font_data.insert("system-ui".into(), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0)));
                 if let Some(f) = fonts.families.get_mut(&FontFamily::Proportional) {
                     f.insert(0, "system-ui".into());
                 }
@@ -362,22 +553,24 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
         added.extend(
             paths
                 .into_iter()
-                .filter_map(|p| read_capped(p, MAX_UI_FONT_BYTES))
+                .filter_map(shared_font) // craneye: shared, not read again for each context
                 .enumerate()
-                .map(|(i, bytes)| (format!("system-cjk-{i}"), std::sync::Arc::new(egui::FontData::from_owned(bytes)))),
+                .map(|(i, bytes)| (format!("system-cjk-{i}"), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0)))),
         );
         // العربية: an installed Arabic face after the Latin ones (egui's bundled faces carry no
         // Arabic glyphs), for the Arabic interface.
         if language == "ar"
-            && let Some(bytes) = arabic_font().and_then(|p| read_capped(p, MAX_UI_FONT_BYTES))
+            && let Some(bytes) = arabic_font().and_then(shared_font)
+        // craneye: shared
         {
-            added.push(("system-arabic".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes))));
+            added.push(("system-arabic".into(), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0))));
         }
         // தமிழ்: likewise an installed Tamil face, for the Tamil interface.
         if language == "ta"
-            && let Some(bytes) = tamil_font().and_then(|p| read_capped(p, MAX_UI_FONT_BYTES))
+            && let Some(bytes) = tamil_font().and_then(shared_font)
+        // craneye: shared
         {
-            added.push(("system-tamil".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes))));
+            added.push(("system-tamil".into(), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0))));
         }
     }
     let embedded: Vec<_> = cadcraft_fonts::CRAFT_FONTS.iter().collect();
@@ -391,8 +584,8 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
         && !cjk_covers_hangul()
         && let Some(face) = korean_font()
     {
-        let mut data = egui::FontData::from_owned(face.bytes.as_ref().clone());
-        data.index = face.index;
+        // craneye: the face's own bytes, shared instead of copied for each context.
+        let data = egui::FontData::from_blob(face.bytes.clone(), face.index);
         added.push(("korean-ui".into(), std::sync::Arc::new(data)));
     }
     for (name, data) in added {
@@ -416,13 +609,13 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
     // craneye: Zalando Sans leads the interface (Proportional) family; every other face stays
     // behind it as the fallback for glyphs it lacks (scripts, modifier symbols). Monospace
     // (the command line and coordinates) keeps upstream's face.
-    fonts.font_data.insert(
-        crate::typeface::ZALANDO_SANS_NAME.into(),
-        std::sync::Arc::new(egui::FontData::from_static(crate::typeface::ZALANDO_SANS)),
-    );
+    fonts
+        .font_data
+        .insert(crate::typeface::ZALANDO_SANS_NAME.into(), std::sync::Arc::new(egui::FontData::from_static(crate::typeface::ZALANDO_SANS)));
     if let Some(f) = fonts.families.get_mut(&FontFamily::Proportional) {
         f.insert(0, crate::typeface::ZALANDO_SANS_NAME.into());
     }
+    crate::skin::install_weights(&mut fonts); // craneye: semibold and bold for titles
     craft_ui::fonts::load(ctx, fonts);
 }
 
@@ -556,6 +749,25 @@ fn read_capped(path: &std::path::Path, max: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(max.saturating_add(1)).read_to_end(&mut bytes).ok()?;
     (!bytes.is_empty() && bytes.len() as u64 <= max).then_some(bytes)
+}
+
+/// craneye: the bytes of the system font file at `path` ([`read_capped`]), one copy for every
+/// egui context that shows it. Upstream read the file again for each `install_fonts` call, so every
+/// context held its own copy of every system font (about 70 MB with the macOS CJK faces), and the
+/// tests that make a context per case ran the machine out of memory: craft-ui's runtime keeps an
+/// installed context alive after its first pass. The copy is dropped with the last context using it.
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_font(path: &std::path::Path) -> Option<std::sync::Arc<Vec<u8>>> {
+    type Read = Vec<(std::path::PathBuf, std::sync::Weak<Vec<u8>>)>;
+    static READ: std::sync::Mutex<Read> = std::sync::Mutex::new(Vec::new());
+    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    read.retain(|(_, bytes)| bytes.strong_count() > 0);
+    if let Some(bytes) = read.iter().find(|(p, _)| p == path).and_then(|(_, bytes)| bytes.upgrade()) {
+        return Some(bytes);
+    }
+    let bytes = std::sync::Arc::new(read_capped(path, MAX_UI_FONT_BYTES)?);
+    read.push((path.to_path_buf(), std::sync::Arc::downgrade(&bytes)));
+    Some(bytes)
 }
 
 /// The files among `candidates` this system has: those at their absolute paths (where the OS or
@@ -905,7 +1117,7 @@ fn visuals(theme: Theme) -> Visuals {
         Theme::Dark => Visuals::dark(),
         Theme::Light => Visuals::light(),
     };
-    v.panel_fill = t.panel;
+    v.panel_fill = t.craneye.workspace; // craneye: behind the docked cards (`skin::card_frame`); was `t.panel`
     v.window_fill = t.chrome;
     v.extreme_bg_color = t.field;
     v.faint_bg_color = t.chrome_dark;
@@ -913,6 +1125,7 @@ fn visuals(theme: Theme) -> Visuals {
     v.widgets.noninteractive.bg_fill = t.panel;
     v.widgets.noninteractive.fg_stroke.color = t.text;
     v.widgets.noninteractive.bg_stroke.color = t.border;
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(crate::skin::CARD); // craneye: cards
     v.widgets.inactive.bg_fill = t.control;
     v.widgets.inactive.weak_bg_fill = t.control;
     v.widgets.inactive.fg_stroke.color = t.text;
@@ -922,12 +1135,28 @@ fn visuals(theme: Theme) -> Visuals {
     // theme's `accent` is a light step meant for lines and text).
     v.widgets.active.bg_fill = t.toggle_on;
     v.widgets.active.weak_bg_fill = t.toggle_on;
+    v.widgets.active.fg_stroke.color = t.craneye.pressed_fg; // craneye: text on the pressed fill
     v.selection.bg_fill = t.select_bg;
+    v.selection.stroke = egui::Stroke::new(1.0, t.craneye.focus_edge); // craneye: focused field edge, selected text
     v.window_stroke = egui::Stroke::new(1.0, t.border);
     let shadow = Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 40 });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: shadow };
-    v.window_corner_radius = egui::CornerRadius::same(6);
-    v.menu_corner_radius = egui::CornerRadius::same(5);
+    // craneye: pill controls with no hard outline, 8 px cards, dialogs and menus.
+    // craneye: a 1 px edge on controls that cards draw with egui's frame (fields, drop-downs, the
+    // framed buttons beside them), green while hovered or pressed; the chrome clears it
+    // (`skin::bar_style`).
+    for (w, edge) in [
+        (&mut v.widgets.inactive, t.craneye.field_edge),
+        (&mut v.widgets.hovered, t.accent),
+        (&mut v.widgets.active, t.accent),
+        (&mut v.widgets.open, t.accent),
+    ] {
+        w.corner_radius = egui::CornerRadius::same(crate::skin::PILL);
+        w.bg_stroke = egui::Stroke::new(1.0, edge);
+    }
+    v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: shadow };
+    v.window_corner_radius = egui::CornerRadius::same(crate::skin::CARD);
+    v.menu_corner_radius = egui::CornerRadius::same(crate::skin::CARD);
     v
 }
 
@@ -943,7 +1172,7 @@ pub fn apply(ctx: &egui::Context, theme: Theme, follow_system: bool) {
     ctx.set_theme(if follow_system { egui::ThemePreference::System } else { egui::ThemePreference::from(theme) });
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(6.0, 3.0);
+        s.spacing.button_padding = egui::vec2(10.0, 3.0); // craneye: pills need room at the ends (was 6)
         s.spacing.interact_size.y = 20.0;
         s.text_styles.insert(egui::TextStyle::Body, body());
         s.text_styles.insert(egui::TextStyle::Button, body());
@@ -968,32 +1197,100 @@ mod tests {
         let (r, g, b) = (f64::from(c.r()), f64::from(c.g()), f64::from(c.b()));
         let (max, min) = (r.max(g).max(b), r.min(g).min(b));
         let d = max - min;
-        if d == 0.0 { return 0.0 }
-        let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        if d == 0.0 {
+            return 0.0;
+        }
+        let h = if max == r {
+            ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
         h * 60.0
+    }
+
+    /// Every palette a surface of either theme paints with: the content (cards), the dark chrome
+    /// and the selected pill on it.
+    fn views() -> Vec<(String, super::Tokens)> {
+        use super::{Surface, Tokens};
+        let mut out = Vec::new();
+        for (name, t) in [("light", Tokens::LIGHT), ("dark", Tokens::DARK)] {
+            for (surface, s) in [("cards", Surface::Content), ("chrome", Surface::Bar), ("pill", Surface::Pill)] {
+                out.push((format!("{name} {surface}"), t.on(s)));
+            }
+        }
+        out
     }
 
     #[test]
     fn accent_is_craneye_green() {
         use super::Tokens;
         use egui::Color32;
+        // Green means interactive (owner ruling over the design's #0A86A1 link teal); the dark
+        // theme takes the lighter step: #0D5065 on a dark panel is below 3:1.
         assert_eq!(Tokens::LIGHT.accent, Color32::from_rgb(0x0d, 0x50, 0x65));
-        // The dark theme takes the lighter step: #0D5065 on a dark panel is below 3:1.
         assert_eq!(Tokens::DARK.accent, Color32::from_rgb(0x86, 0xa7, 0xb2));
-        for t in [Tokens::LIGHT, Tokens::DARK] {
-            assert_eq!(t.cta, Color32::from_rgb(0xff, 0x55, 0x00));
-            assert_ne!(t.warn, t.cta);
-            let h = hue(t.warn);
-            assert!((30.0..=50.0).contains(&h), "warning is amber, hue {h}");
-            assert!(contrast(t.accent, t.panel) >= 3.0, "accent is a control colour");
-            assert!(contrast(t.accent_fg, t.accent) >= 4.5, "text on an accent fill");
+        for (name, t) in views() {
+            assert!(contrast(t.accent, t.panel) >= 3.0, "{name}: accent is a control colour");
+            assert!(contrast(t.icon_accent, t.panel) >= 3.0, "{name}: icon detail");
+            assert!(contrast(t.icon, t.panel) >= 3.0, "{name}: icon");
+        }
+        for (name, t) in views() {
+            assert!(contrast(t.accent_fg, t.accent) >= 4.5, "{name}: text on an accent fill {:.2}", contrast(t.accent_fg, t.accent));
+            assert!(
+                contrast(t.craneye.pressed_fg, t.toggle_on) >= 4.5,
+                "{name}: text on a pressed fill {:.2}",
+                contrast(t.craneye.pressed_fg, t.toggle_on)
+            );
+        }
+    }
+
+    /// Secondary and tertiary text are neutral greys on every surface: a tinted grey reads as a
+    /// link next to the green (owner ruling over the design's #5E777C and #A5C3CA).
+    #[test]
+    fn muted_text_is_neutral_grey() {
+        for (name, t) in views() {
+            for (what, c) in [("dim", t.text_dim), ("faint", t.text_faint)] {
+                let spread = c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b());
+                assert!(spread <= 6, "{name} {what} text {c:?} is tinted");
+            }
         }
     }
 
     #[test]
+    fn main_action_is_orange_and_warning_is_not() {
+        use egui::Color32;
+        for (name, t) in views() {
+            assert_eq!(t.cta, Color32::from_rgb(0xff, 0x55, 0x00), "{name}");
+            // Dark text on the orange (owner decision; white is 3.2:1).
+            assert_eq!(t.craneye.cta_fg, Color32::from_rgb(0x0d, 0x12, 0x14), "{name}");
+            assert!(contrast(t.craneye.cta_fg, t.cta) >= 4.5, "{name}: text on the main action");
+            assert_ne!(t.warn, t.cta, "{name}");
+            let h = hue(t.warn);
+            assert!((30.0..=50.0).contains(&h), "{name}: warning is amber, hue {h}");
+        }
+    }
+
+    #[test]
+    fn chrome_is_dark_and_cards_are_light_in_the_light_theme() {
+        use super::{Tokens, luminance};
+        let c = Tokens::LIGHT.craneye;
+        assert!(luminance(c.bar) < 0.10, "chrome {}", luminance(c.bar));
+        assert!(luminance(c.card) > 0.90, "card {}", luminance(c.card));
+        let w = luminance(c.workspace);
+        assert!(w > 0.80 && w < luminance(c.card) && w > luminance(c.bar), "workspace {w}");
+        // The cards are what the docked palettes and dialogs paint.
+        assert_eq!(Tokens::LIGHT.panel, c.card);
+        // The dark theme keeps the same chrome and darkens the cards.
+        assert_eq!(Tokens::DARK.craneye.bar, c.bar);
+        assert!(luminance(Tokens::DARK.craneye.card) < 0.2);
+    }
+
+    #[test]
     fn text_contrast_meets_4_5() {
-        use super::Tokens;
-        for (name, t) in [("light", Tokens::LIGHT), ("dark", Tokens::DARK)] {
+        use super::{Surface, Tokens};
+        for (name, t) in views() {
             for bg in [t.panel, t.chrome, t.chrome_dark] {
                 assert!(contrast(t.text, bg) >= 4.5, "{name} text {}", contrast(t.text, bg));
             }
@@ -1001,11 +1298,142 @@ mod tests {
             assert!(contrast(t.warn, t.panel) >= 4.5, "{name} warning text");
             assert!(contrast(t.text, t.select_bg) >= 4.5, "{name} selected text");
         }
+        for (name, t) in [("light", Tokens::LIGHT), ("dark", Tokens::DARK)] {
+            let c = t.craneye;
+            let pairs = [
+                ("chrome text on chrome", c.bar_text, c.bar),
+                ("chrome text on a chrome control", c.bar_text, c.bar_control),
+                ("chrome text on a nav pill", c.bar_text, c.bar_nav),
+                ("chrome text on a hovered control", c.bar_text, c.bar_control_hover),
+                ("secondary chrome text on chrome", c.bar_text_dim, c.bar),
+                ("secondary chrome text on a chrome control", c.bar_text_dim, c.bar_control),
+                ("card text on card", t.text, c.card),
+                ("secondary text on card", t.text_dim, c.card),
+                ("faint text on card", t.text_faint, c.card),
+                ("text on the workspace", t.text_dim, c.workspace),
+                ("selected-pill text on the pill", c.pill_text, c.pill),
+                ("selected-pill text on the group", c.pill_text, c.pill_bottom),
+                ("cta text on cta", c.cta_fg, t.cta),
+                ("secondary button text", c.secondary_text, c.secondary),
+                ("unselected segment text", c.segment_text, c.secondary),
+            ];
+            for (what, fg, bg) in pairs {
+                assert!(contrast(fg, bg) >= 4.5, "{name}: {what} {:.2}", contrast(fg, bg));
+            }
+            // The pill view is the one drawn on the white selected pill.
+            assert_eq!(t.on(Surface::Pill).text, c.pill_text);
+            // The command line is drawn on the chrome: its option keywords on the bar and on their
+            // hover fill, and the autocomplete rows on the hover fill.
+            // A field's edge shows against the card and the workspace behind it (3:1, a control
+            // boundary), resting and focused.
+            for (what, edge) in [("field edge", c.field_edge), ("focused field edge", c.focus_edge)] {
+                for (bg_name, bg) in [("card", c.card), ("workspace", c.workspace)] {
+                    assert!(contrast(edge, bg) >= 3.0, "{name}: {what} on the {bg_name} {:.2}", contrast(edge, bg));
+                }
+            }
+            // The focus colour is also egui's selected-text colour, drawn on the selection fill.
+            assert!(contrast(c.focus_edge, t.select_bg) >= 4.5, "{name}: selected text {:.2}", contrast(c.focus_edge, t.select_bg));
+            let b = t.on(Surface::Bar);
+            let bar_pairs = [
+                ("command keyword on the command line", b.cmd_keyword, b.cmd_bg),
+                ("hovered command keyword", b.cmd_keyword, b.cmd_keyword_hover),
+                ("autocomplete text on a hovered row", b.text, b.cmd_keyword_hover),
+                ("autocomplete label on a hovered row", b.text_faint, b.cmd_keyword_hover),
+                ("secondary chrome text on a hovered control", c.bar_text_dim, c.bar_control_hover),
+            ];
+            for (what, fg, bg) in bar_pairs {
+                assert!(contrast(fg, bg) >= 4.5, "{name}: {what} {:.2}", contrast(fg, bg));
+            }
+        }
+    }
+
+    /// A panic while painting on the chrome (the frame guard catches it) leaves the content
+    /// palette in place for the next frame.
+    #[test]
+    fn a_panic_inside_with_surface_restores_the_surface() {
+        use super::{Surface, Tokens, with_surface};
+        let before = Tokens::get();
+        let caught = std::panic::catch_unwind(|| with_surface(Surface::Bar, || panic!("painting failed")));
+        assert!(caught.is_err());
+        assert_eq!(Tokens::get(), before, "the chrome palette must not stick after a panic");
     }
 
     #[test]
-    fn the_default_theme_follows_the_system() {
-        assert_eq!(super::ThemePref::default(), super::ThemePref::System);
+    fn default_theme_is_the_craneye_light_look() {
+        assert_eq!(super::ThemePref::default(), super::ThemePref::Light);
+    }
+
+    /// Buttons, fields and tabs are fully rounded: a corner radius of at least half the default
+    /// control height, in both themes.
+    #[test]
+    fn controls_are_pills() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            super::apply(&ctx, theme, false);
+            let style = ctx.style_of(theme);
+            let half = style.spacing.interact_size.y / 2.0;
+            let w = &style.visuals.widgets;
+            for (state, radius) in [("inactive", w.inactive.corner_radius), ("hovered", w.hovered.corner_radius), ("active", w.active.corner_radius)]
+            {
+                assert!(f32::from(radius.nw) >= half && f32::from(radius.se) >= half, "{theme:?} {state} {radius:?} vs {half}");
+            }
+            // Cards and dialogs: rounded corners (the design's 12 px), not pills.
+            let window = style.visuals.window_corner_radius;
+            assert!((8..=16).contains(&window.nw), "{window:?}");
+        }
+    }
+
+    /// The drawing area keeps upstream's colours (commit 0f7940a9) in both themes and on every
+    /// surface: model space, grid, axes, selection, grips, snap markers, crosshair and paper.
+    #[test]
+    fn canvas_colours_are_untouched() {
+        use egui::Color32;
+        let rgb = Color32::from_rgb;
+        let upstream = [
+            rgb(0x22, 0x28, 0x2f),
+            rgb(0x29, 0x30, 0x3a),
+            rgb(0x31, 0x39, 0x45),
+            rgb(0x56, 0x28, 0x29),
+            rgb(0x28, 0x4a, 0x2e),
+            rgb(0x4a, 0x8f, 0xff),
+            rgb(0x9c, 0xc6, 0xff),
+            rgb(0x2f, 0x6b, 0xff),
+            rgb(0xff, 0x3b, 0x3b),
+            rgb(0x26, 0xc6, 0xe8),
+            rgb(0x2f, 0xd0, 0x62),
+            rgb(0x4c, 0xd9, 0x7b),
+            rgb(0xff, 0x5c, 0x5c),
+            rgb(0xff, 0xb4, 0x3c),
+            rgb(0x6f, 0xa8, 0xff),
+            rgb(0x7f, 0xe0, 0x7f),
+            rgb(0xa3, 0xaa, 0xb4),
+            rgb(0xe8, 0xe8, 0xe8),
+            Color32::WHITE,
+        ];
+        for (name, t) in views() {
+            let now = [
+                t.canvas,
+                t.grid_minor,
+                t.grid_major,
+                t.axis_x,
+                t.axis_y,
+                t.selection,
+                t.hover,
+                t.grip,
+                t.grip_hot,
+                t.grip_dyn,
+                t.snap,
+                t.compare_this,
+                t.compare_other,
+                t.compare_area,
+                t.window_stroke,
+                t.crossing_stroke,
+                t.canvas_ink,
+                t.crosshair,
+                t.paper,
+            ];
+            assert_eq!(now, upstream, "{name}");
+        }
     }
 
     /// An empty font file found first doesn't hide a readable one after it: the CJK, Arabic and
@@ -1145,6 +1573,35 @@ mod tests {
                     }
                 }
             });
+        }
+    }
+
+    /// craneye: every context shows the system fonts from one copy of each file. Upstream read the
+    /// files again for each context, and a test that makes a context per case then held one copy of
+    /// every system font per case (tens of gigabytes on macOS, enough to take the machine down).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn contexts_share_the_bytes_of_the_system_fonts() {
+        let system_fonts = || {
+            let ctx = egui::Context::default();
+            super::install_fonts(&ctx, "ja");
+            let mut output = ctx.run_ui(Default::default(), |_| {});
+            output.textures_delta.clear();
+            let fonts: Vec<(String, *const u8, usize)> = ctx.fonts(|fonts| {
+                let data = &fonts.definitions().font_data;
+                data.iter()
+                    .filter(|(name, _)| name.starts_with("system-"))
+                    .map(|(name, d)| (name.clone(), d.bytes().as_ptr(), d.bytes().len()))
+                    .collect()
+            });
+            (ctx, fonts)
+        };
+        // Both contexts are alive while they are compared.
+        let (first, second) = (system_fonts(), system_fonts());
+        assert_eq!(first.1, second.1, "each system font file is read once, not once per context");
+        // A machine without any system font has nothing to share (and nothing to run out of).
+        if super::cjk_font().is_some() {
+            assert!(first.1.iter().any(|(name, ..)| name.starts_with("system-cjk-")), "{:?}", first.1);
         }
     }
 }

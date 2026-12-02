@@ -625,7 +625,7 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     }
     // Command line overlay.
     if app.ui.show_command_line {
-        crate::cmdline::show(app, ui, full);
+        crate::skin::on_bar(|| crate::cmdline::show(app, ui, full)); // craneye: the command line is a chrome control
     }
     // Crosshair cursor.
     if inside && !on_menu {

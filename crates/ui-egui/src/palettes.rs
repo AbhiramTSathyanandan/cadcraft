@@ -155,21 +155,17 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
             let tr = Rect::from_min_size(pos2(x, r.top()), vec2(w, tab_h));
             let active = app.ui.toolset_tab == name;
             let resp = ui.interact(tr, ui.scope_id().with(("ts", name)), Sense::click());
-            p.rect_filled(tr, 0.0, if active { t.tab_active } else { t.chrome });
-            p.text(
-                tr.center(),
-                egui::Align2::CENTER_CENTER,
-                crate::i18n::t(name),
-                egui::FontId::proportional(13.5),
-                if active { t.text } else { t.text_dim },
-            );
+            // craneye: pill tabs; the current tool set is the white pill with the orange dot.
+            let (color, indent) = crate::skin::bar_tab(&p, tr, active, resp.hovered(), true);
+            let font = if active { crate::skin::semibold(ui.ctx(), 13.0) } else { egui::FontId::proportional(13.0) };
+            p.text(tr.center() + vec2(indent / 2.0, 0.0), egui::Align2::CENTER_CENTER, crate::i18n::t(name), font, color);
             icons::describe_control(ui, &resp, crate::i18n::t(name), Some(active), true);
             if resp.clicked() {
                 app.ui.toolset_tab = name.into();
             }
             x += w;
         }
-        p.rect_filled(Rect::from_min_max(pos2(x, r.top()), pos2(r.right(), r.top() + tab_h)), 0.0, t.chrome);
+        p.rect_filled(Rect::from_min_max(pos2(x, r.top()), pos2(r.right(), r.top() + tab_h)), 0.0, t.chrome); // (craneye: `t` is the chrome here)
         let cr = Rect::from_center_size(pos2(r.right() - 14.0, r.top() + tab_h / 2.0), vec2(14.0, 14.0));
         let cresp = ui.interact(cr, ui.scope_id().with("ts_collapse"), Sense::click());
         icons::paint(&p, cr, Icon::ChevronLeft, false);
@@ -191,6 +187,7 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                     // Header.
                     let (hr, hresp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
                     let pp = ui.painter();
+                    crate::skin::nav_pill(pp, hr, hresp.hovered()); // craneye: the group is a nav pill
                     icons::paint(
                         pp,
                         Rect::from_center_size(pos2(hr.left() + 11.0, hr.center().y), vec2(11.0, 11.0)),
@@ -201,7 +198,7 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                         pos2(hr.left() + 22.0, hr.center().y),
                         egui::Align2::LEFT_CENTER,
                         crate::i18n::t(name),
-                        egui::FontId::proportional(12.5),
+                        crate::skin::semibold(ui.ctx(), 12.5), // craneye: was regular
                         t.text,
                     );
                     let gear = Rect::from_center_size(pos2(hr.right() - 12.0, hr.center().y), vec2(13.0, 13.0));
@@ -314,7 +311,7 @@ fn section_header(ui: &mut egui::Ui, title: &str) -> Rect {
         pos2(hr.left() + 10.0, hr.center().y),
         egui::Align2::LEFT_CENTER,
         crate::i18n::t(title),
-        egui::FontId::proportional(14.0),
+        crate::skin::semibold(ui.ctx(), 14.0), // craneye: was regular
         t.text,
     );
     hr
@@ -331,6 +328,7 @@ fn swatch(p: &egui::Painter, r: Rect, c: Color) {
 pub fn toolsets_strip(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::left("cc_toolsets_strip").exact_size(22.0).resizable(false).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
+        crate::skin::bar_style(ui); // craneye: dark chrome
         let r = ui.max_rect();
         let resp = ui.interact(r, ui.scope_id().with("ts_expand"), Sense::click());
         icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.top() + 14.0), vec2(14.0, 14.0)), Icon::ChevronRight, false);
@@ -465,6 +463,7 @@ pub(crate) fn layers_section(app: &mut CadApp, ui: &mut egui::Ui) {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
         let p = ui.painter();
         p.rect_filled(rect, 3.0, t.control);
+        crate::skin::field_edge(p, rect, 3.0); // craneye: a visible field edge
         if let Some((name, on, frozen, locked, color)) = &cur_info {
             let mut x = rect.left() + 6.0;
             for icon in [
@@ -522,6 +521,7 @@ pub(crate) fn layers_section(app: &mut CadApp, ui: &mut egui::Ui) {
         let w = ui.available_width() - 10.0;
         let (rect, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
         ui.painter().rect_filled(rect, 3.0, t.control);
+        crate::skin::field_edge(ui.painter(), rect, 3.0); // craneye: a visible field edge
         ui.painter().text(
             pos2(rect.left() + 8.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -606,6 +606,8 @@ fn value_box(ui: &mut egui::Ui, text: &str, combo: bool, enabled: bool) -> egui:
     ui.painter().rect_filled(rect, 2.0, if enabled { t.control } else { t.panel });
     if !enabled {
         ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, t.control), egui::StrokeKind::Inside);
+    } else {
+        crate::skin::field_edge(ui.painter(), rect, 2.0); // craneye: a visible field edge
     }
     ui.painter().text(
         pos2(rect.left() + 6.0, rect.center().y),
@@ -802,8 +804,8 @@ fn properties_header(app: &mut CadApp, ui: &mut egui::Ui) {
     let (all_label, my_label) = (crate::tl!("All"), crate::tl!("My"));
     let width = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), crate::theme::small(), t.text).size().x;
     let (half, my) = segment_halves(hr.right() - 50.0, hr.top() + 4.0, width(all_label), width(my_label));
-    ui.painter().rect_filled(half.union(my), 3.0, t.chrome_dark);
-    ui.painter().rect_filled(if app.ui.properties_all { half } else { my }, 3.0, t.control);
+    crate::skin::segment_track(ui.painter(), half.union(my)); // craneye: pill segmented control
+    crate::skin::segment(ui.painter(), if app.ui.properties_all { half } else { my }, true); // craneye
     ui.painter().text(half.center(), egui::Align2::CENTER_CENTER, all_label, crate::theme::small(), t.text);
     ui.painter().text(my.center(), egui::Align2::CENTER_CENTER, my_label, crate::theme::small(), t.text_faint);
     ui.interact(my, ui.scope_id().with("prop_my"), Sense::hover()).on_hover_text(crate::tl!("My properties: not available yet"));

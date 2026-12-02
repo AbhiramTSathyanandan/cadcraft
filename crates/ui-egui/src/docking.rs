@@ -669,32 +669,42 @@ impl DockPanels<Panel> for Panels<'_> {
     /// Render `panel`'s existing view; Layers, Properties and External References scroll independently.
     fn body(&mut self, panel: &Panel, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let app = &mut *self.app;
-        match panel {
-            // The drawing is its group's `group_view`.
-            Panel::Canvas => {}
-            Panel::ToolSets => crate::palettes::toolsets(app, ui),
-            Panel::QuickCalc => crate::palettes::quickcalc::show(app, ui),
-            Panel::Layers => {
-                egui::ScrollArea::vertical()
-                    .id_salt("dock-layers")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| crate::palettes::layers_section(app, ui));
-            }
-            Panel::Properties => {
-                egui::ScrollArea::vertical().id_salt("dock-properties").auto_shrink([false, false]).show(ui, |ui| {
-                    crate::shortcut_menus::palette(app, ui, crate::palettes::properties_section, crate::shortcut_menus::properties_entries)
-                });
-            }
-            Panel::ExternalRefs => {
-                egui::ScrollArea::both().id_salt("dock-xrefs").auto_shrink([false, false]).show(ui, |ui| crate::xrefs::section(app, ui));
-            }
-            Panel::Blocks => {
-                egui::ScrollArea::vertical()
-                    .id_salt("dock-blocks")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| crate::blocks_palette::section(app, ui));
+        // craneye: the content panels are white cards on the workspace; Tool Sets is chrome.
+        let mut card = crate::skin::card_frame(!matches!(panel, Panel::ToolSets | Panel::Canvas)).begin(ui);
+        {
+            let ui = &mut card.content_ui;
+            match panel {
+                // The drawing is its group's `group_view`.
+                Panel::Canvas => {}
+                // craneye: Tool Sets is part of the dark chrome.
+                Panel::ToolSets => crate::skin::on_bar(|| {
+                    crate::skin::bar_style(ui);
+                    crate::palettes::toolsets(app, ui)
+                }),
+                Panel::QuickCalc => crate::palettes::quickcalc::show(app, ui),
+                Panel::Layers => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("dock-layers")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| crate::palettes::layers_section(app, ui));
+                }
+                Panel::Properties => {
+                    egui::ScrollArea::vertical().id_salt("dock-properties").auto_shrink([false, false]).show(ui, |ui| {
+                        crate::shortcut_menus::palette(app, ui, crate::palettes::properties_section, crate::shortcut_menus::properties_entries)
+                    });
+                }
+                Panel::ExternalRefs => {
+                    egui::ScrollArea::both().id_salt("dock-xrefs").auto_shrink([false, false]).show(ui, |ui| crate::xrefs::section(app, ui));
+                }
+                Panel::Blocks => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("dock-blocks")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| crate::blocks_palette::section(app, ui));
+                }
             }
         }
+        card.end(ui);
         let viewport = ui.ctx().viewport_id();
         if viewport != egui::ViewportId::ROOT {
             self.focused_windows.retain(|window| *window != viewport);
