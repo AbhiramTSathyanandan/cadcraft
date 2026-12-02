@@ -1139,8 +1139,9 @@ fn visuals(theme: Theme) -> Visuals {
     v.selection.bg_fill = t.select_bg;
     v.selection.stroke = egui::Stroke::new(1.0, t.craneye.focus_edge); // craneye: focused field edge, selected text
     // craneye: in Dark a black shadow vanishes over the dark canvas and chrome, so floating
-    // windows, menus and popups take a brighter 1 px edge there (was `t.border` in both themes).
-    v.window_stroke = egui::Stroke::new(1.0, if theme == Theme::Dark { t.cmd_border } else { t.border });
+    // windows, menus and popups take the controls' 1 px edge there, 3:1 or more over the canvas,
+    // the chrome and their own fill (was `t.border` in both themes).
+    v.window_stroke = egui::Stroke::new(1.0, if theme == Theme::Dark { t.craneye.field_edge } else { t.border });
     let shadow = Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 40 });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: shadow };
     // craneye: pill controls with no hard outline, 8 px cards, dialogs and menus.
@@ -1296,7 +1297,7 @@ mod tests {
         let t = Tokens::DARK;
         let edge = visuals(Theme::Dark).window_stroke.color;
         for (what, under) in [("canvas", t.canvas), ("chrome", t.craneye.bar), ("window", t.chrome)] {
-            assert!(contrast(edge, under) >= 2.5, "edge on the {what}: {:.2}", contrast(edge, under));
+            assert!(contrast(edge, under) >= 3.0, "edge on the {what}: {:.2}", contrast(edge, under));
         }
     }
 

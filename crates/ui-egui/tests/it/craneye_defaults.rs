@@ -82,3 +82,27 @@ fn a_dialog_opens_centred_below_the_title_bar() {
     assert!((r.center().x - screen.center().x).abs() < screen.width() * 0.15, "{r:?} is not centred in {screen:?}");
     assert!((r.center().y - screen.center().y).abs() < screen.height() * 0.2, "{r:?} is not centred in {screen:?}");
 }
+
+#[test]
+fn the_units_drop_downs_have_names_of_their_own() {
+    use egui_kittest::kittest::Queryable;
+    let mut a = app();
+    a.run("new", json!({})).unwrap();
+    a.ui.start_tab = false;
+    a.ui.dialog = Some("units".into());
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1200.0, 800.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            a,
+        );
+    h.run_steps(4);
+    for name in ["Length type", "Length precision", "Angle type", "Angle precision", "Units to scale inserted content"] {
+        let combo = egui_kittest::kittest::By::new().label(name).role(egui::accesskit::Role::ComboBox);
+        assert_eq!(h.query_all(combo).count(), 1, "{name}: one drop-down, and only one, has this name");
+    }
+}

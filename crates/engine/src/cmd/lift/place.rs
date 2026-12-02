@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::{CommandSpec, MAX_COORD, PLACE, bad, crane_type, default_of, merged, place, run_place};
 use crate::cmd::curves::KW;
-use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step, View as Screen};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step, View as ScreenView};
 
 /// A tool: its command id, its label (the button's tooltip), the `type` it gives `lift.place`
 /// and the field of `params` it fixes, if any (`shape` of a load, `kind` of rigging or a site
@@ -163,22 +163,31 @@ fn kinds_bounds(d: &cadcraft_doc::Drawing, kinds: Vec<cadcraft_doc::EntityKind>)
     b
 }
 
-/// The screen's width over its height, and the view a zoom works on (none without a drawing or
-/// with a view that is not usable).
-fn screen(s: &Session) -> (f64, Option<Screen>) {
-    let (w, h) = s.viewport_px;
-    let Ok(st) = s.state() else { return (1.0, None) };
-    let aspect = st.zoom_aspect(w / h.max(1.0));
-    let aspect = if aspect.is_finite() && aspect > 1e-6 { aspect } else { 1.0 };
-    let v = st.zoom_frame();
-    (aspect, (v.center.is_finite() && v.height.is_finite() && v.height > 0.0).then_some(v))
+/// The screen a placement keeps the object on: its width over its height, the view shown, and
+/// whether the placement may zoom it (not inside an unlocked layout viewport, where the zoom is
+/// the viewport's plot scale).
+struct Screen {
+    aspect: f64,
+    view: ScreenView,
+    adjustable: bool,
 }
 
-fn set_screen(s: &mut Session, v: Screen) {
+/// The [`Screen`]; none without a drawing or with a view that is not usable.
+fn screen(s: &Session) -> Option<Screen> {
+    let (w, h) = s.viewport_px;
+    let st = s.state().ok()?;
+    let aspect = w / h.max(1.0);
+    let aspect = if aspect.is_finite() && aspect > 1e-6 { aspect } else { 1.0 };
+    let view = st.view();
+    let usable = view.center.is_finite() && view.height.is_finite() && view.height > 0.0 && view.twist.is_finite();
+    usable.then_some(Screen { aspect, view, adjustable: st.zoom_viewport().is_none() })
+}
+
+fn set_screen(s: &mut Session, v: ScreenView) {
     if v.height.is_finite()
         && let Ok(st) = s.state_mut()
     {
-        st.set_zoom_frame(v);
+        st.set_view(v);
     }
 }
 
@@ -209,42 +218,51 @@ impl PlaceLiftM {
     }
 
     /// Zoom out about the view centre until the ghost, with the cursor anywhere in the middle
-    /// of the screen, fits on it with a margin. Never zooms in.
+    /// of the screen, fits on it with a margin. Never zooms in. Measured on the screen's own axes,
+    /// so a twisted view fits too.
     fn fit_ghost(&self, s: &mut Session) {
         let Ok(d) = s.doc() else { return };
         let ghost = kinds_bounds(d, self.ghost(s, Vec2::ZERO, 0.0));
-        if ghost.is_empty() {
+        let Some(Screen { aspect, view: v, adjustable }) = screen(s) else { return };
+        if ghost.is_empty() || !adjustable {
             return;
         }
-        // How far the ghost reaches from its insertion point, each way.
-        let reach = Vec2::new(ghost.min.x.abs().max(ghost.max.x.abs()), ghost.min.y.abs().max(ghost.max.y.abs())) * FIT_MARGIN;
-        let (aspect, v) = screen(s);
-        let Some(v) = v else { return };
+        // How far the ghost reaches from its insertion point, each way across the screen.
+        let on_screen = Bounds2::from_points(ghost.corners().map(|p| p.rotate(v.twist)));
+        let reach = Vec2::new(on_screen.min.x.abs().max(on_screen.max.x.abs()), on_screen.min.y.abs().max(on_screen.max.y.abs())) * FIT_MARGIN;
         let height = v.height.max(2.0 * reach.y).max(2.0 * reach.x / aspect);
         if height > v.height {
-            set_screen(s, Screen { height, ..v });
+            set_screen(s, ScreenView { height, ..v });
         }
     }
 
     /// After placing: when part of object `h` is off screen, zoom out to show it with the part of
-    /// the drawing that was on screen.
+    /// the drawing that was on screen. Inside a layout viewport whose zoom is its plot scale the
+    /// view is left alone and the command line says so.
     fn show_placed(s: &mut Session, h: cadcraft_doc::Handle) {
         let Ok(d) = s.doc() else { return };
         let Some(e) = d.entity(h) else { return };
         let placed = cadcraft_doc::entity_bounds(d, e, 0);
-        let (aspect, v) = screen(s);
-        let Some(v) = v else { return };
-        if placed.is_empty() || v.twist != 0.0 {
+        let Some(Screen { aspect, view: v, adjustable }) = screen(s) else { return };
+        if placed.is_empty() {
             return;
         }
+        // Both boxes on the screen's axes (turned by the view twist).
+        let turn = |b: Bounds2| Bounds2::from_points(b.corners().map(|p| p.rotate(v.twist)));
         let half = Vec2::new(v.height * aspect / 2.0, v.height / 2.0);
-        let shown = Bounds2::new(v.center - half, v.center + half);
+        let centre = v.center.rotate(v.twist);
+        let shown = Bounds2::new(centre - half, centre + half);
+        let placed = turn(placed);
         if shown.contains(placed.min) && shown.contains(placed.max) {
+            return;
+        }
+        if !adjustable {
+            s.echo("Part of the placed object is outside this viewport; zoom out to see all of it.");
             return;
         }
         let both = shown.union(&placed);
         let height = both.height().max(both.width() / aspect) * FIT_MARGIN;
-        set_screen(s, Screen { center: both.center(), height, twist: v.twist });
+        set_screen(s, ScreenView { center: both.center().rotate(-v.twist), height, twist: v.twist });
     }
 
     fn finish(&mut self, s: &mut Session, rotation: f64) -> Result<Step> {

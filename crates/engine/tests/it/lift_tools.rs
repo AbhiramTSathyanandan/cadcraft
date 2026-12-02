@@ -716,3 +716,30 @@ fn json_placement_never_changes_the_view() {
     s.execute("lift.place", &json!({ "type": "tower", "view": "elevation", "at": [-50, 0] })).unwrap();
     assert_eq!(s.state().unwrap().view(), before);
 }
+
+/// Whether all of `b` (world) is on the screen of a view that may be twisted.
+fn on_screen(s: &Session, b: &Bounds2) -> bool {
+    let v = s.state().unwrap().view();
+    let (w, h) = s.viewport_px;
+    let (centre, bw, bh) = cadcraft_engine::View::twisted_box(*b, v.twist);
+    let off = (centre - v.center).rotate(v.twist);
+    !b.is_empty() && off.x.abs() + bw / 2.0 <= v.height * w / h / 2.0 + 1e-6 && off.y.abs() + bh / 2.0 <= v.height / 2.0 + 1e-6
+}
+
+#[test]
+fn placement_keeps_the_object_in_a_twisted_view() {
+    // A tall, narrow screen turned a quarter: the crane's height lies along the narrow side.
+    let mut s = Session::empty();
+    s.viewport_px = (500.0, 1600.0);
+    s.execute("new", &json!({ "metric": true })).unwrap();
+    let v = s.state().unwrap().view();
+    s.state_mut().unwrap().set_view(cadcraft_engine::View { twist: std::f64::consts::FRAC_PI_2, ..v });
+    s.start("lift.place.all_terrain").unwrap();
+    s.input(Input::Enter).unwrap();
+    let mid = s.state().unwrap().view().center;
+    assert!(on_screen(&s, &preview_bounds(&s, mid)), "the ghost is not on the twisted screen");
+    s.input(Input::Point(mid)).unwrap();
+    s.input(Input::Enter).unwrap();
+    let h = *lift_objects(&s).last().unwrap();
+    assert!(on_screen(&s, &object_bounds(&s, h)), "the placed crane is not on the twisted screen");
+}
