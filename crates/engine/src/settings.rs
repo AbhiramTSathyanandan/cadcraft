@@ -23,7 +23,7 @@ pub struct Settings {
     /// ZOOMFACTOR: how far one mouse wheel step zooms (3..=100).
     pub zoomfactor: u32,
     /// MEASUREINIT: the units of a new drawing made without a template (NEW, QNEW and the first
-    /// drawing at startup): `false` (0, the default) imperial, `true` (1) metric.
+    /// drawing at startup): `false` (0) imperial, `true` (1, Craneye's default) metric.
     pub measureinit: bool,
     /// -VIEW sEttings > Layer snapshot: named views save the layer settings with them.
     pub view_layer_snapshot: bool,
@@ -162,7 +162,7 @@ impl Default for Settings {
             gridunit: Vec2::new(0.5, 0.5),
             gridmajor: 5,
             zoomfactor: 60,
-            measureinit: false,
+            measureinit: true, // craneye: new drawings are metric (lift objects are in metres); was false
             view_layer_snapshot: true,
             layer_state_mask: cadcraft_doc::LayerState::ALL,
             dynmode: true,

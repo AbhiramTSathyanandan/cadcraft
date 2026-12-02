@@ -270,7 +270,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                             Source::Objects => !app.wblock.picked_handles.is_empty(),
                             Source::EntireDrawing => true,
                         };
-                    if ui.add_enabled(can_ok, egui::Button::new(crate::tl!("OK"))).clicked() {
+                    if ui.add_enabled(can_ok, crate::skin::primary(crate::tl!("OK"))).clicked() {
+                        // craneye: OK is the green primary button
                         ok = true;
                     }
                 });

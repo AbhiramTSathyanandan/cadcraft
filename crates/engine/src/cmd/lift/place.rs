@@ -2,14 +2,20 @@
 //! rigging kind or site object. Its JSON form is `lift.place` with `type` (and the preset
 //! `params`) filled in; its interactive machine asks for the view, the insertion point and the
 //! rotation, with the object previewed under the cursor, and leaves the new object selected.
+//!
+//! The interactive machine also keeps the object in view: a crane is tens of metres, which is
+//! tens of thousands of units in a millimetre drawing, so once the view is chosen the screen
+//! zooms out (about its centre) until the ghost fits around the cursor, and once the object is
+//! placed the screen zooms out again if any of it is off screen. The JSON forms never move the
+//! view: a script or the embedded editor decides what is shown.
 
 use cadcraft_doc::lift::{LiftParams, View};
-use cadcraft_geom::{Vec2, Vec3};
+use cadcraft_geom::{Bounds2, Vec2, Vec3};
 use serde_json::{Map, Value, json};
 
 use super::{CommandSpec, MAX_COORD, PLACE, bad, default_of, merged, place, run_place};
 use crate::cmd::curves::KW;
-use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step, View as ScreenView};
 
 /// A tool: its command id, its label (the button's tooltip), the `type` it gives `lift.place`
 /// and the field of `params` it fixes, if any (`shape` of a load, `kind` of rigging or a site
@@ -133,6 +139,47 @@ fn params_of(t: &Tool, view: View) -> Result<LiftParams> {
     }
 }
 
+/// Room left around an object the view is fitted to.
+const FIT_MARGIN: f64 = 1.1;
+
+/// The box of what `kinds` draw.
+fn kinds_bounds(d: &cadcraft_doc::Drawing, kinds: Vec<cadcraft_doc::EntityKind>) -> Bounds2 {
+    let mut b = Bounds2::EMPTY;
+    for kind in kinds {
+        let e = cadcraft_doc::Entity { handle: cadcraft_doc::Handle(0), common: cadcraft_doc::Common::default(), kind };
+        b = b.union(&cadcraft_doc::entity_bounds(d, &e, 0));
+    }
+    b
+}
+
+/// The screen a placement keeps the object on: its width over its height, the view shown, and
+/// whether the placement may zoom it (not inside an unlocked layout viewport, where the zoom is
+/// the viewport's plot scale).
+struct Screen {
+    aspect: f64,
+    view: ScreenView,
+    adjustable: bool,
+}
+
+/// The [`Screen`]; none without a drawing or with a view that is not usable.
+fn screen(s: &Session) -> Option<Screen> {
+    let (w, h) = s.viewport_px;
+    let st = s.state().ok()?;
+    let aspect = w / h.max(1.0);
+    let aspect = if aspect.is_finite() && aspect > 1e-6 { aspect } else { 1.0 };
+    let view = st.view();
+    let usable = view.center.is_finite() && view.height.is_finite() && view.height > 0.0 && view.twist.is_finite();
+    usable.then_some(Screen { aspect, view, adjustable: st.zoom_viewport().is_none() })
+}
+
+fn set_screen(s: &mut Session, v: ScreenView) {
+    if v.height.is_finite()
+        && let Ok(st) = s.state_mut()
+    {
+        st.set_view(v);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ask {
     View,
@@ -159,9 +206,58 @@ impl PlaceLiftM {
         }
     }
 
+    /// Zoom out about the view centre until the ghost, with the cursor anywhere in the middle
+    /// of the screen, fits on it with a margin. Never zooms in. Measured on the screen's own axes,
+    /// so a twisted view fits too.
+    fn fit_ghost(&self, s: &mut Session) {
+        let Ok(d) = s.doc() else { return };
+        let ghost = kinds_bounds(d, self.ghost(s, Vec2::ZERO, 0.0));
+        let Some(Screen { aspect, view: v, adjustable }) = screen(s) else { return };
+        if ghost.is_empty() || !adjustable {
+            return;
+        }
+        // How far the ghost reaches from its insertion point, each way across the screen.
+        let on_screen = Bounds2::from_points(ghost.corners().map(|p| p.rotate(v.twist)));
+        let reach = Vec2::new(on_screen.min.x.abs().max(on_screen.max.x.abs()), on_screen.min.y.abs().max(on_screen.max.y.abs())) * FIT_MARGIN;
+        let height = v.height.max(2.0 * reach.y).max(2.0 * reach.x / aspect);
+        if height > v.height {
+            set_screen(s, ScreenView { height, ..v });
+        }
+    }
+
+    /// After placing: when part of object `h` is off screen, zoom out to show it with the part of
+    /// the drawing that was on screen. Inside a layout viewport whose zoom is its plot scale the
+    /// view is left alone and the command line says so.
+    fn show_placed(s: &mut Session, h: cadcraft_doc::Handle) {
+        let Ok(d) = s.doc() else { return };
+        let Some(e) = d.entity(h) else { return };
+        let placed = cadcraft_doc::entity_bounds(d, e, 0);
+        let Some(Screen { aspect, view: v, adjustable }) = screen(s) else { return };
+        if placed.is_empty() {
+            return;
+        }
+        // Both boxes on the screen's axes (turned by the view twist).
+        let turn = |b: Bounds2| Bounds2::from_points(b.corners().map(|p| p.rotate(v.twist)));
+        let half = Vec2::new(v.height * aspect / 2.0, v.height / 2.0);
+        let centre = v.center.rotate(v.twist);
+        let shown = Bounds2::new(centre - half, centre + half);
+        let placed = turn(placed);
+        if shown.contains(placed.min) && shown.contains(placed.max) {
+            return;
+        }
+        if !adjustable {
+            s.echo("Part of the placed object is outside this viewport; zoom out to see all of it.");
+            return;
+        }
+        let both = shown.union(&placed);
+        let height = both.height().max(both.width() / aspect) * FIT_MARGIN;
+        set_screen(s, ScreenView { center: both.center().rotate(-v.twist), height, twist: v.twist });
+    }
+
     fn finish(&mut self, s: &mut Session, rotation: f64) -> Result<Step> {
         let p = params_of(self.tool, self.view)?;
         let h = place(s, p, self.at, rotation.to_degrees())?;
+        Self::show_placed(s, h);
         // Selected at once, so its grips and properties show.
         s.set_selection(vec![h]);
         Ok(Step::Done)
@@ -199,6 +295,7 @@ impl Interactive for PlaceLiftM {
                     }
                 }
                 self.step = Ask::Point;
+                self.fit_ghost(s);
             }
             Ask::Point => {
                 if let Input::Point(p) = i {

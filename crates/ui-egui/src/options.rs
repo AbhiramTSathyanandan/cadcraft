@@ -496,6 +496,7 @@ impl CadApp {
             "rightClickCommand": self.options.right_click_command.as_str(),
             "interfaceScale": self.options.interface_scale,
             "checkUpdatesAtStart": self.options.check_updates_at_start,
+            "craneyeUnits": 1, // craneye: MEASUREINIT here was chosen under Craneye's metric default
         })
         .to_string()
     }
@@ -508,7 +509,15 @@ impl CadApp {
         }
         let Ok(v) = serde_json::from_str::<Value>(json) else { return };
         if let Some(vars) = v.get("sysvars") {
-            cadcraft_engine::cmd::options::restore(&mut self.session, vars);
+            // craneye: a profile saved before Craneye's metric default carries upstream's default
+            // MEASUREINIT 0, which nobody chose: new drawings stay metric for it.
+            let mut vars = vars.clone();
+            if v.get("craneyeUnits").is_none()
+                && let Some(m) = vars.as_object_mut()
+            {
+                m.retain(|k, _| !k.eq_ignore_ascii_case("MEASUREINIT"));
+            }
+            cadcraft_engine::cmd::options::restore(&mut self.session, &vars);
         }
         // The user's aliases (ALIASEDIT) are settings, not drawing data; a malformed section is
         // skipped by the engine without touching the aliases already in use.

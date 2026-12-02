@@ -645,3 +645,134 @@ fn crane_saved_with_older_geometry_opens_as_saved_then_redraws() {
     s.undo().unwrap();
     assert_eq!(format!("{:?}", saved_kinds(&s, crane)), format!("{older:?}"), "one undo did not bring the saved geometry back");
 }
+
+/// The world box the screen shows (the view is untwisted in these tests).
+fn visible(s: &Session) -> Bounds2 {
+    let v = s.state().unwrap().view();
+    let (w, h) = s.viewport_px;
+    let half = Vec2::new(v.height * w / h / 2.0, v.height / 2.0);
+    Bounds2::new(v.center - half, v.center + half)
+}
+
+fn inside(outer: &Bounds2, inner: &Bounds2) -> bool {
+    !inner.is_empty() && outer.contains(inner.min) && outer.contains(inner.max)
+}
+
+fn object_bounds(s: &Session, h: Handle) -> Bounds2 {
+    let d = s.doc().unwrap();
+    entity_bounds(d, d.entity(h).unwrap(), 0)
+}
+
+#[test]
+fn interactive_placement_keeps_the_object_in_view() {
+    // In a fresh drawing of either unit: a crane is tens of metres, so tens of thousands of
+    // millimetres or over a thousand inches against a sheet-sized view.
+    for metric in [true, false] {
+        for (id, _) in TOOLS {
+            let mut s = Session::empty();
+            s.execute("new", &json!({ "metric": metric })).unwrap();
+            let before = s.state().unwrap().view();
+            s.start(id).unwrap();
+            s.input(Input::Enter).unwrap();
+            // The ghost at the middle of the screen is on the screen, whole.
+            let mid = s.state().unwrap().view().center;
+            let ghost = preview_bounds(&s, mid);
+            assert!(inside(&visible(&s), &ghost), "{id} (metric {metric}): the ghost {ghost:?} is not inside the view {:?}", visible(&s));
+            // Zooming only ever goes out, around the same centre.
+            let now = s.state().unwrap().view();
+            assert!(now.height >= before.height - 1e-9, "{id}: zoomed in");
+            assert!(now.center.dist(before.center) < 1e-9, "{id}: the view centre moved");
+            // Placed near a corner of the screen, the object is still all on screen.
+            let corner = visible(&s).min + (visible(&s).max - visible(&s).min) * 0.9;
+            s.input(Input::Point(corner)).unwrap();
+            s.input(Input::Enter).unwrap();
+            assert!(s.running.is_none(), "{id}");
+            let h = *lift_objects(&s).last().unwrap();
+            assert!(inside(&visible(&s), &object_bounds(&s, h)), "{id} (metric {metric}): the placed object is not inside the view");
+        }
+    }
+}
+
+#[test]
+fn a_small_object_in_a_wide_view_keeps_the_view() {
+    let mut s = Session::empty();
+    s.execute("new", &json!({ "metric": true })).unwrap();
+    s.state_mut().unwrap().set_view(cadcraft_engine::View { center: Vec2::new(0.0, 0.0), height: 1_000_000.0, twist: 0.0 });
+    let before = s.state().unwrap().view();
+    s.start("lift.place.rigging.shackle").unwrap();
+    s.input(Input::Enter).unwrap();
+    s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+    s.input(Input::Enter).unwrap();
+    assert_eq!(s.state().unwrap().view(), before, "a view that already shows the object was changed");
+}
+
+#[test]
+fn json_placement_never_changes_the_view() {
+    let mut s = Session::empty();
+    s.execute("new", &json!({ "metric": false })).unwrap();
+    let before = s.state().unwrap().view();
+    s.execute("lift.place.all_terrain", &json!({ "at": [5, 5] })).unwrap();
+    s.execute("lift.place", &json!({ "type": "tower", "view": "elevation", "at": [-50, 0] })).unwrap();
+    assert_eq!(s.state().unwrap().view(), before);
+}
+
+/// Whether all of `b` (world) is on the screen of a view that may be twisted.
+fn on_screen(s: &Session, b: &Bounds2) -> bool {
+    let v = s.state().unwrap().view();
+    let (w, h) = s.viewport_px;
+    let (centre, bw, bh) = cadcraft_engine::View::twisted_box(*b, v.twist);
+    let off = (centre - v.center).rotate(v.twist);
+    !b.is_empty() && off.x.abs() + bw / 2.0 <= v.height * w / h / 2.0 + 1e-6 && off.y.abs() + bh / 2.0 <= v.height / 2.0 + 1e-6
+}
+
+#[test]
+fn placement_keeps_the_object_in_a_twisted_view() {
+    // A tall, narrow screen turned a quarter: the crane's height lies along the narrow side.
+    let mut s = Session::empty();
+    s.viewport_px = (500.0, 1600.0);
+    s.execute("new", &json!({ "metric": true })).unwrap();
+    let v = s.state().unwrap().view();
+    s.state_mut().unwrap().set_view(cadcraft_engine::View { twist: std::f64::consts::FRAC_PI_2, ..v });
+    s.start("lift.place.all_terrain").unwrap();
+    s.input(Input::Enter).unwrap();
+    let mid = s.state().unwrap().view().center;
+    assert!(on_screen(&s, &preview_bounds(&s, mid)), "the ghost is not on the twisted screen");
+    s.input(Input::Point(mid)).unwrap();
+    s.input(Input::Enter).unwrap();
+    let h = *lift_objects(&s).last().unwrap();
+    assert!(on_screen(&s, &object_bounds(&s, h)), "the placed crane is not on the twisted screen");
+    // Placed half way to the left edge of the twisted screen: the crane rises toward that edge
+    // (its up is the screen's left) and past it, while across the screen's tall side it fits,
+    // so only a check on the screen's own axes sees it leave.
+    let v = s.state().unwrap().view();
+    let (w, hpx) = s.viewport_px;
+    let half = Vec2::new(v.height * w / hpx / 2.0, v.height / 2.0);
+    let corner = (v.center.rotate(v.twist) - Vec2::new(half.x * 0.5, 0.0)).rotate(-v.twist);
+    s.start("lift.place.all_terrain").unwrap();
+    s.input(Input::Enter).unwrap();
+    s.input(Input::Point(corner)).unwrap();
+    s.input(Input::Enter).unwrap();
+    let h = *lift_objects(&s).last().unwrap();
+    assert!(on_screen(&s, &object_bounds(&s, h)), "the crane placed toward the edge is not on the twisted screen");
+}
+
+#[test]
+fn placement_through_a_layout_viewport_keeps_its_scale() {
+    let mut s = Session::empty();
+    s.execute("new", &json!({ "metric": true })).unwrap();
+    s.execute("layout.set", &json!({ "name": "Layout1" })).unwrap();
+    let r = s.execute("mview", &json!({ "count": 1, "p1": [20, 20], "p2": [220, 120] })).unwrap();
+    let vp = r["viewports"][0].as_str().unwrap().to_string();
+    s.execute("mspace", &json!({ "handle": vp })).unwrap();
+    let scale = |s: &Session| s.state().unwrap().zoom_viewport().map(|v| v.view_height);
+    let before = scale(&s);
+    assert!(before.is_some(), "not inside an unlocked layout viewport");
+    s.start("lift.place.all_terrain").unwrap();
+    s.input(Input::Enter).unwrap();
+    let at = s.state().unwrap().view().center;
+    s.input(Input::Point(at)).unwrap();
+    s.input(Input::Enter).unwrap();
+    assert!(s.running.is_none());
+    assert_eq!(scale(&s), before, "placing changed the viewport's scale");
+    assert!(s.log.iter().any(|l| l.contains("outside this viewport")), "no word that the crane is partly outside: {:?}", s.log);
+}

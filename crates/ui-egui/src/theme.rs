@@ -1138,7 +1138,10 @@ fn visuals(theme: Theme) -> Visuals {
     v.widgets.active.fg_stroke.color = t.craneye.pressed_fg; // craneye: text on the pressed fill
     v.selection.bg_fill = t.select_bg;
     v.selection.stroke = egui::Stroke::new(1.0, t.craneye.focus_edge); // craneye: focused field edge, selected text
-    v.window_stroke = egui::Stroke::new(1.0, t.border);
+    // craneye: in Dark a black shadow vanishes over the dark canvas and chrome, so floating
+    // windows, menus and popups take the controls' 1 px edge there, 3:1 or more over the canvas,
+    // the chrome and their own fill (was `t.border` in both themes).
+    v.window_stroke = egui::Stroke::new(1.0, if theme == Theme::Dark { t.craneye.field_edge } else { t.border });
     let shadow = Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 40 });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: shadow };
     // craneye: pill controls with no hard outline, 8 px cards, dialogs and menus.
@@ -1285,6 +1288,17 @@ mod tests {
         // The dark theme keeps the same chrome and darkens the cards.
         assert_eq!(Tokens::DARK.craneye.bar, c.bar);
         assert!(luminance(Tokens::DARK.craneye.card) < 0.2);
+    }
+
+    #[test]
+    // craneye: floating windows and menus keep a visible edge over what is under them in Dark.
+    fn floating_edges_stand_out_in_dark() {
+        use super::{Theme, Tokens, visuals};
+        let t = Tokens::DARK;
+        let edge = visuals(Theme::Dark).window_stroke.color;
+        for (what, under) in [("canvas", t.canvas), ("chrome", t.craneye.bar), ("window", t.chrome)] {
+            assert!(contrast(edge, under) >= 3.0, "edge on the {what}: {:.2}", contrast(edge, under));
+        }
     }
 
     #[test]

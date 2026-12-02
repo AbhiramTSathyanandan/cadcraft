@@ -308,7 +308,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.add_enabled(!selecting, egui::Button::new(crate::tl!("OK"))).clicked() {
+                if ui.add_enabled(!selecting, crate::skin::primary(crate::tl!("OK"))).clicked() {
+                    // craneye: OK is the green primary button
                     action = Action::Ok;
                 }
                 if ui.button(crate::tl!("Cancel")).clicked() {

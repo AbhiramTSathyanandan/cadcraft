@@ -531,7 +531,8 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     );
     let mut y = left.top() + 140.0;
     let mut action = None;
-    for (label, cmd) in [("Open...", "open"), ("New", "new"), ("New (metric)", "new.metric"), ("Open sample drawing", "sample")] {
+    // craneye: "New" is metric (MEASUREINIT), so the second choice is imperial (was "New (metric)").
+    for (label, cmd) in [("Open...", "open"), ("New", "new"), ("New (imperial)", "new.imperial"), ("Open sample drawing", "sample")] {
         let br = Rect::from_min_size(pos2(left.left() + 34.0, y), vec2(220.0, 34.0));
         let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
         crate::skin::nav_pill(&p, br.expand2(vec2(4.0, 1.0)), resp.hovered()); // craneye: was a 1 px outline
@@ -593,8 +594,8 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
             app.start("new");
             app.ui.start_tab = false;
         }
-        Some("new.metric") => {
-            let _ = app.run("new", json!({ "metric": true }));
+        Some("new.imperial") => {
+            let _ = app.run("new", json!({ "metric": false })); // craneye: was new.metric / true
             app.ui.start_tab = false;
         }
         Some("sample") => {
