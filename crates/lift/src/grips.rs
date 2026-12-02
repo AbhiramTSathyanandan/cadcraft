@@ -219,6 +219,43 @@ fn radius_at(c: &CraneParams, angle_deg: f64) -> f64 {
     Pose::of(&c).hook.x.abs()
 }
 
+/// The least and greatest hook radius `c` has over the boom angles `min_deg..=max_deg`, and the
+/// angles that give them. With a jib the greatest radius lies a little above horizontal, not at
+/// an end of the range, so the ends alone understate it: scan in 1° steps, then refine each
+/// extreme between its neighbouring samples.
+fn reach_over(c: &CraneParams, min_deg: f64, max_deg: f64) -> (Reach, f64, f64) {
+    let (mut lo_at, mut hi_at) = (min_deg, min_deg);
+    let (mut lo_r, mut hi_r) = (radius_at(c, min_deg), radius_at(c, min_deg));
+    let mut angle = min_deg;
+    while angle < max_deg {
+        angle = (angle + 1.0).min(max_deg);
+        let r = radius_at(c, angle);
+        if r < lo_r {
+            (lo_r, lo_at) = (r, angle);
+        }
+        if r > hi_r {
+            (hi_r, hi_at) = (r, angle);
+        }
+    }
+    // Golden-section search for the extreme between the samples either side of `at`.
+    let refine = |at: f64, sign: f64| {
+        let (mut a, mut b) = ((at - 1.0).max(min_deg), (at + 1.0).min(max_deg));
+        for _ in 0..80 {
+            let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+            if sign * radius_at(c, m1) < sign * radius_at(c, m2) {
+                a = m1;
+            } else {
+                b = m2;
+            }
+        }
+        let best = (a + b) / 2.0;
+        if sign * radius_at(c, best) >= sign * radius_at(c, at) { best } else { at }
+    };
+    let (lo_at, hi_at) = (refine(lo_at, -1.0), refine(hi_at, 1.0));
+    let reach = Reach { min_m: radius_at(c, lo_at), max_m: radius_at(c, hi_at), fixed_angle: false };
+    (reach, lo_at, hi_at)
+}
+
 /// The boom angle, in degrees, that puts the hook of `c` at `radius_m` with its boom length,
 /// jib and chassis as they are. Refused with the reach when the type's boom angle is fixed or
 /// the radius lies outside what the type's angle range gives.
@@ -229,20 +266,33 @@ pub fn angle_for_radius(c: &CraneParams, radius_m: f64) -> Result<f64, Reach> {
         let now = radius_at(&c, range.min);
         return Err(Reach { min_m: now, max_m: now, fixed_angle: true });
     }
-    let (steep, flat) = (radius_at(&c, range.max), radius_at(&c, range.min));
-    let reach = Reach { min_m: steep.min(flat), max_m: steep.max(flat), fixed_angle: false };
+    let (reach, at_min, at_max) = reach_over(&c, range.min, range.max);
     if !radius_m.is_finite() || radius_m < reach.min_m - REACH_TOL_M || radius_m > reach.max_m + REACH_TOL_M {
         return Err(reach);
     }
     let want = radius_m.clamp(reach.min_m, reach.max_m);
+    // A radius at an end of the reach sits at a turning point the 1° scan below can step over.
+    for angle in [at_min, at_max] {
+        if (radius_at(&c, angle) - want).abs() <= REACH_TOL_M {
+            return Ok(angle);
+        }
+    }
     let miss = |angle: f64| radius_at(&c, angle) - want;
 
-    // Scan in 1° steps for two angles the radius lies between: with a jib the radius need not
-    // fall steadily as the boom rises, so the whole range is not a bracket by itself.
-    let mut lo = range.min;
+    // Scan in 1° steps, and through the turning points, for two angles the radius lies between:
+    // with a jib the radius need not fall steadily as the boom rises, so the whole range is not
+    // a bracket by itself.
+    let mut stops = vec![range.min, at_min, at_max, range.max];
+    let mut a = range.min + 1.0;
+    while a < range.max {
+        stops.push(a);
+        a += 1.0;
+    }
+    stops.sort_by(f64::total_cmp);
+    stops.dedup();
     let mut bracket = None;
-    while lo < range.max {
-        let hi = (lo + 1.0).min(range.max);
+    for pair in stops.windows(2) {
+        let (lo, hi) = (pair[0], pair[1]);
         let (f_lo, f_hi) = (miss(lo), miss(hi));
         if f_lo == 0.0 {
             return Ok(lo);
@@ -254,7 +304,6 @@ pub fn angle_for_radius(c: &CraneParams, radius_m: f64) -> Result<f64, Reach> {
             bracket = Some((lo, hi, f_lo < 0.0));
             break;
         }
-        lo = hi;
     }
     let Some((mut lo, mut hi, lo_is_short)) = bracket else { return Err(reach) };
     for _ in 0..60 {
@@ -352,6 +401,85 @@ mod tests {
             assert!(b.boom_tip.dist(to) < MM, "slew {slew}: tip {:?} vs cursor {to:?}", b.boom_tip);
             assert_eq!(faces_rear(crane(&q).slew_deg), faces_rear(slew), "dragging the tip does not slew");
         }
+    }
+
+    #[test]
+    fn drag_boom_angle_sets_the_angle_and_keeps_the_length() {
+        for slew in [0.0, 180.0] {
+            let p = with(CraneType::AllTerrain, View::Elevation, |c| c.slew_deg = slew);
+            let a = anchors(&p);
+            let dir = if faces_rear(slew) { 125f64 } else { 55f64 };
+            let to = a.boom_pivot + Vec2::from_angle(dir.to_radians()) * 23.0;
+            let q = drag(&p, GripId::BoomAngle, to, DragMods::default());
+            assert!((crane(&q).boom.angle_deg - 55.0).abs() < 1e-6, "slew {slew}: angle {}", crane(&q).boom.angle_deg);
+            assert_eq!(crane(&q).boom.length_m, crane(&p).boom.length_m, "slew {slew}: the angle grip does not resize the boom");
+        }
+    }
+
+    #[test]
+    fn drag_jib_offset_measures_below_the_boom_line() {
+        for slew in [0.0, 180.0] {
+            let p = with(CraneType::AllTerrain, View::Elevation, |c| {
+                c.slew_deg = slew;
+                add_jib(c);
+            });
+            let a = anchors(&p);
+            let boom = crane(&p).boom.angle_deg;
+            // A point 20° below the line of the boom, on the side the boom faces.
+            let below = (boom - 20.0).to_radians();
+            let d = Vec2::new(below.cos() * if faces_rear(slew) { -1.0 } else { 1.0 }, below.sin());
+            let q = drag(&p, GripId::JibOffset, a.boom_tip + d * 9.0, DragMods::default());
+            let offset = crane(&q).jib.map_or(f64::NAN, |j| j.offset_deg);
+            assert!((offset - 20.0).abs() < 1e-9, "slew {slew}: offset {offset}");
+            assert_eq!(crane(&q).boom, crane(&p).boom, "slew {slew}: the jib grip leaves the boom alone");
+        }
+    }
+
+    #[test]
+    fn drag_plan_boom_tip_slews_and_sets_the_radius() {
+        for jib in [false, true] {
+            let p = with(CraneType::AllTerrain, View::Plan, |c| {
+                if jib {
+                    add_jib(c);
+                }
+            });
+            let reach = reach_of(crane(&p));
+            let radius = (reach.min_m + reach.max_m) / 2.0;
+            let to = Vec2::from_angle(40f64.to_radians()) * radius;
+            let q = drag(&p, GripId::BoomLength, to, DragMods::default());
+            let hook = anchors(&q).hook;
+            assert!(hook.dist(to) < MM, "jib {jib}: hook {hook:?} vs cursor {to:?}");
+            assert_eq!(crane(&q).boom.length_m, crane(&p).boom.length_m, "jib {jib}");
+        }
+    }
+
+    #[test]
+    fn drag_hook_drop_puts_the_hook_at_the_cursor() {
+        let p = with(CraneType::AllTerrain, View::Elevation, add_jib);
+        let a = anchors(&p);
+        assert!(crane(&p).jib.is_some());
+        let to = Vec2::new(a.hook.x, a.jib_tip.y - 3.0);
+        let q = drag(&p, GripId::HookDrop, to, DragMods::default());
+        let hook = anchors(&q).hook;
+        assert!((hook.y - to.y).abs() < 1e-9, "hook at {} vs cursor {}", hook.y, to.y);
+    }
+
+    #[test]
+    fn reach_is_the_true_extreme_over_the_angle_range() {
+        let p = with(CraneType::AllTerrain, View::Elevation, add_jib);
+        let c = crane(&p);
+        let range = limits(c.crane_type).boom_angle;
+        let ends = radius_at(c, range.min).max(radius_at(c, range.max));
+        let reach = reach_of(c);
+        assert!(reach.max_m > ends + 0.05, "the greatest radius {} is above the ends' {ends}", reach.max_m);
+        let asked = (ends + reach.max_m) / 2.0;
+        let angle = angle_for_radius(c, asked).unwrap_or_else(|e| panic!("{asked} m refused: {e:?}"));
+        assert!((radius_at(c, angle) - asked).abs() < MM, "asked {asked}, got {}", radius_at(c, angle));
+        let top = angle_for_radius(c, reach.max_m).unwrap_or_else(|e| panic!("the greatest radius refused: {e:?}"));
+        assert!((radius_at(c, top) - reach.max_m).abs() < MM);
+        assert!(angle_for_radius(c, reach.max_m + 0.01).is_err());
+        let hostile = angle_for_radius(c, f64::NAN);
+        assert!(hostile.is_err());
     }
 
     #[test]
