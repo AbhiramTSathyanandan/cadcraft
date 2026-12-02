@@ -362,3 +362,39 @@ fn a_reference_that_cannot_be_inverted_offers_no_grip_edit() {
     assert!(e.contains("scale"), "{e}");
     assert!(s.running.is_none());
 }
+
+// ---------- Task 4.6: a crane that does not slew ----------
+
+#[test]
+fn a_pick_and_carry_has_no_slew_grip_and_says_why() {
+    let mut s = Session::new();
+    for view in ["elevation", "plan"] {
+        let h = place(&mut s, json!({"type": "pick_and_carry", "view": view, "at": [0, 0]}));
+        let e = s.execute("lift.grip", &json!({"handle": h.hex(), "grip": "slew", "value": 90})).unwrap_err().to_string();
+        assert!(e.contains("pick-and-carry"), "{view}: the error names the type: {e}");
+        assert!(s.start_lift_grip(h, GripId::Slew).is_err(), "{view}");
+        let grips = s.execute("lift.grips", &json!({"handle": h.hex()})).unwrap();
+        assert!(!grips.to_string().contains("\"slew\""), "{view}: {grips}");
+    }
+}
+
+#[test]
+fn plan_boom_tip_drag_on_a_non_slewing_crane_changes_only_the_radius() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "pick_and_carry", "view": "plan", "at": [0, 0]}));
+    let before = crane(&s, h);
+    let r0 = radius(&mut s, h);
+    // Off the boom's bearing, a little further out: the bearing stays, the radius follows. The
+    // point is built in the drawing's units from the joint and the hook.
+    let (joint, hook) = (anchor(&mut s, h, "slewCentre"), anchor(&mut s, h, "hook"));
+    let to = joint + (hook - joint).rotate(0.6) * ((r0 + 0.5) / r0);
+    let r = s.execute("lift.grip", &json!({"handle": h.hex(), "grip": "boomLength", "to": [to.x, to.y]})).unwrap();
+    let after = crane(&s, h);
+    assert_eq!(after.slew_deg, 0.0, "{r}");
+    assert_eq!(after.chassis, before.chassis, "the articulation is not touched");
+    assert!(after.boom.angle_deg != before.boom.angle_deg, "the boom angle changed");
+    assert!((radius(&mut s, h) - (r0 + 0.5)).abs() < 1e-6);
+    // The patch carried no slew: undo restores, and a second drag to the same point is a no-op.
+    s.undo().unwrap();
+    assert_eq!(crane(&s, h), before);
+}

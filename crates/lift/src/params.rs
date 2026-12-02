@@ -421,7 +421,8 @@ impl CraneParams {
         // Slew is an angle that wraps, not a value that can be out of range: it is folded into
         // [0, 360). `rem_euclid` of a tiny negative rounds up to exactly 360, so that maps to 0.
         let slew = if self.slew_deg.is_finite() { self.slew_deg.rem_euclid(360.0) } else { 0.0 };
-        self.slew_deg = if slew >= 360.0 { 0.0 } else { slew };
+        // A type that does not slew keeps its boom straight ahead.
+        self.slew_deg = if slew >= 360.0 || !l.slews { 0.0 } else { slew };
 
         let b = &mut self.boom;
         b.length_m = l.boom_length.fix(b.length_m);

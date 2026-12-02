@@ -385,6 +385,50 @@ pub const SPIDER_HINGE_IN: f64 = 0.15;
 pub const SPIDER_SPLAY_DEG: f64 = 60.0;
 pub const SPIDER_REACH: f64 = 3.40;
 
+// ── pick-and-carry, from published figures of the Terex Franna AT-15 ──
+//
+// From `research-proportions.md` (web pages read on 2026-12-02, nothing downloaded): "published"
+// figures were printed on a rating manual excerpt (olympuscranes.com) or a hire company's spec page
+// (universalcranes.com); the rest are ours. Proportions only.
+
+/// Carrier length (5.925, published: AT-15 rating manual). The 9.0 m overall length includes the
+/// boom head ahead of the front body.
+pub const PNC_LEN: f64 = 5.925;
+/// Width (2.455 to 2.50 m published across three sources; 2.47 taken).
+pub const PNC_W: f64 = 2.47;
+/// Wheelbase (3.80, published), the articulation joint at its middle (estimated).
+pub const PNC_WHEELBASE: f64 = 3.8;
+/// The joint to the front end: half the wheelbase plus a 0.9 m front overhang (estimated), so the
+/// front body is about 0.47 of the carrier, near the plan's 0.45.
+pub const PNC_JOINT_TO_FRONT: f64 = 2.8;
+/// Tyre radius (11.00-20 tyres, about 1.05 m across: estimated).
+pub const PNC_TYRE_R: f64 = 0.525;
+/// Gap either side of the joint between the two bodies (Craneye).
+pub const PNC_JOINT_GAP: f64 = 0.2;
+/// Joint pin height and radius (Craneye).
+pub const PNC_JOINT_H: f64 = 0.8;
+pub const PNC_JOINT_R: f64 = 0.25;
+/// Body bottoms and decks: the front body low, the rear (engine) body higher (estimated).
+pub const PNC_BODY_Y0: f64 = 0.45;
+pub const PNC_FRONT_DECK: f64 = 1.3;
+pub const PNC_REAR_DECK: f64 = 1.6;
+/// Driver cab: length and roof (estimated; the roof under the stowed boom).
+pub const PNC_CAB_L: f64 = 1.6;
+pub const PNC_CAB_TOP: f64 = 2.25;
+/// Counterweight block on the rear body's tail (estimated).
+pub const PNC_CW_DEPTH: f64 = 0.6;
+pub const PNC_CW_H: f64 = 0.6;
+/// The block's inset from the body sides in plan (Craneye).
+pub const PNC_CW_INSET: f64 = 0.1;
+/// Boom foot on the rear body, behind the joint (estimated), at the published 2.95 m travel height
+/// less half the boom depth; the boom post's half width (Craneye).
+pub const PNC_PIVOT_X: f64 = -2.0;
+pub const PNC_BOOM_DEPTH: f64 = 0.6;
+pub const PNC_PIVOT_H: f64 = 2.95 - PNC_BOOM_DEPTH / 2.0;
+pub const PNC_POST_HALF: f64 = 0.3;
+/// Retracted boom (5.65, published: AT-15).
+pub const PNC_BOOM_BASE: f64 = 5.65;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -430,7 +474,15 @@ pub const PROVENANCE: &[(&str, Source)] = &[
              read; replace when a spider brochure arrives",
         ),
     ),
-    ("pick_and_carry", Source::Provisional(PLACEHOLDER)),
+    (
+        "pick_and_carry",
+        Source::Provisional(
+            "Terex Franna AT-15 from published web figures (olympuscranes.com rating manual excerpt, universalcranes.com): \
+             carrier length 5.925, width 2.46-2.50, wheelbase 3.80, travel height 2.95, retracted boom 5.65, articulation \
+             +/-40 deg - published; joint at mid-wheelbase, front overhang, tyre size, body heights, cab, counterweight \
+             block, boom foot position - estimated. No brochure page read; replace when a pick-and-carry brochure arrives",
+        ),
+    ),
     ("jib.fixed_fly", Source::Provisional("not drawn yet")),
     ("jib.luffing", Source::Provisional("not drawn yet")),
     ("jib.swing_away", Source::Provisional("not drawn yet")),

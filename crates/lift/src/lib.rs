@@ -14,7 +14,7 @@ mod params;
 mod prim;
 mod recipe;
 
-pub use grips::{DragMods, GripId, GripShape, LiftGrip, Reach};
+pub use grips::{DragMods, GripId, GripShape, LiftGrip, Reach, missing_grip_reason};
 pub use limits::{Limits, MAX_LABEL_CHARS, ObjectLimits, Range, Steps, limits, object_limits};
 pub use params::*;
 pub use prim::{Part, Piece, Prim};

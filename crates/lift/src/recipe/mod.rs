@@ -21,6 +21,7 @@ mod hook;
 mod mini_spider;
 mod objects;
 pub(crate) mod outriggers;
+mod pick_and_carry;
 mod rough_terrain;
 mod truck_mounted;
 
@@ -108,6 +109,7 @@ pub(crate) enum Kind {
     TruckMounted,
     RoughTerrain,
     MiniSpider,
+    PickAndCarry,
     /// The placeholder outline (`generic.rs`), until the type gets its own recipe.
     Generic,
 }
@@ -130,7 +132,8 @@ pub(crate) fn kind(t: CraneType) -> Kind {
         CraneType::TruckMounted => Kind::TruckMounted,
         CraneType::RoughTerrain => Kind::RoughTerrain,
         CraneType::MiniSpider => Kind::MiniSpider,
-        CraneType::Tower | CraneType::MobileTower | CraneType::PickAndCarry => Kind::Generic,
+        CraneType::PickAndCarry => Kind::PickAndCarry,
+        CraneType::Tower | CraneType::MobileTower => Kind::Generic,
     }
 }
 
@@ -138,7 +141,7 @@ pub(crate) fn kind(t: CraneType) -> Kind {
 fn boom_of(k: Kind) -> Boom {
     match k {
         Kind::Carrier(b) | Kind::Crawler(b) => b,
-        Kind::TruckMounted | Kind::RoughTerrain | Kind::MiniSpider => Boom::Telescopic,
+        Kind::TruckMounted | Kind::RoughTerrain | Kind::MiniSpider | Kind::PickAndCarry => Boom::Telescopic,
         Kind::Generic => Boom::Line,
     }
 }
@@ -212,6 +215,7 @@ impl Pose {
             Kind::TruckMounted => truck_mounted::frame(c),
             Kind::RoughTerrain => rough_terrain::frame(c),
             Kind::MiniSpider => mini_spider::frame(c),
+            Kind::PickAndCarry => pick_and_carry::frame(c),
             Kind::Generic => generic::frame(c),
         };
         let dir = Vec2::from_angle(c.boom.angle_deg.to_radians());
@@ -279,6 +283,10 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                     mini_spider::chassis_elevation(c, &mut base);
                     mini_spider::upper_elevation(c, &mut up);
                 }
+                Kind::PickAndCarry => {
+                    pick_and_carry::chassis_elevation(c, &mut base);
+                    pick_and_carry::upper_elevation(c, &mut up);
+                }
                 Kind::Generic => {
                     generic::chassis_elevation(c, &mut base);
                     generic::upper_elevation(&pose.frame, &mut up);
@@ -311,6 +319,10 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                 Kind::MiniSpider => {
                     mini_spider::chassis_plan(c, &mut base);
                     mini_spider::upper_plan(&mut up);
+                }
+                Kind::PickAndCarry => {
+                    pick_and_carry::chassis_plan(c, &mut base);
+                    pick_and_carry::upper_plan(c, &mut up);
                 }
                 Kind::Generic => {
                     generic::chassis_plan(c, &mut base);

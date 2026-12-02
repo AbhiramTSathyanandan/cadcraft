@@ -117,6 +117,7 @@ fn options_a_type_does_not_take_are_removed_or_reset() {
 
     let pc = wild(CraneType::PickAndCarry).clamped();
     assert_eq!(crane(&pc).chassis.articulation_deg, 40.0);
+    assert_eq!(crane(&pc).slew_deg, 0.0, "a pick-and-carry does not slew (Task 4.6)");
 }
 
 #[test]

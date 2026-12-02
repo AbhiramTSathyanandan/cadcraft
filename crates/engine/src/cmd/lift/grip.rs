@@ -6,7 +6,7 @@
 //! The arithmetic (where the grips are, what a drag does) is `cadcraft_lift::grips`, in the
 //! object's own metres; this module maps it to and from the drawing with [`WorldFrame`].
 
-use cadcraft_doc::lift::grips::{drag, grips, set_value};
+use cadcraft_doc::lift::grips::{drag, grips, missing_grip_reason, set_value};
 use cadcraft_doc::lift::{DragMods, GripId, GripShape, LiftKind, LiftParams, View, anchors};
 use cadcraft_doc::{Drawing, Entity, EntityKind, Handle};
 use cadcraft_geom::Vec2;
@@ -70,9 +70,10 @@ fn with_grip(cmd: &str, d: &Drawing, h: Handle, grip: GripId) -> Result<LiftPara
         return Err(bad(cmd, format!("{} is not a crane; only cranes have grips", h.hex())));
     }
     if !grips(&p).iter().any(|g| g.id == grip) {
-        let why = match (&p.kind, grip) {
-            (LiftKind::Crane(c), GripId::JibOffset) if c.jib.is_none() => " (the crane has no jib)",
-            _ => "",
+        let why = match (&p.kind, grip, missing_grip_reason(&p, grip)) {
+            (_, _, Some(reason)) => format!(" ({reason})"),
+            (LiftKind::Crane(c), GripId::JibOffset, None) if c.jib.is_none() => " (the crane has no jib)".to_string(),
+            _ => String::new(),
         };
         return Err(bad(cmd, format!("{} is not a grip of this crane in {} view{why}", grip_name(grip), view_name(p.view))));
     }

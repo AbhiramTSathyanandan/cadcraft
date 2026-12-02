@@ -434,6 +434,9 @@ fn hostile_lift_params_never_panic() {
         json!({"boom": {"sections": -1}}),
         json!({"chassis": {"axles": 99_999_999_999u64}}),
         json!({"slewDeg": 1e308, "hookDropM": -1e308}),
+        json!({"chassis": {"articulationDeg": 1e9}}),
+        json!({"chassis": {"articulationDeg": "NaN"}}),
+        json!({"chassis": {"articulationDeg": null}, "slewDeg": 123}),
         json!({"jib": {"kind": "rocket", "lengthM": 1e308}}),
         json!({"superlift": {"radiusM": 1e308, "mastM": "x"}}),
         json!({"boom": null, "jib": null, "superlift": []}),
@@ -456,6 +459,16 @@ fn hostile_lift_params_never_panic() {
         // Whatever the edit left, the crane still inspects, with numbers throughout.
         let seen = no_panic(&mut s, "lift.inspect", &json!({"handle": hx})).unwrap_or_else(|| panic!("{b}: the crane no longer inspects"));
         assert!(!seen["anchors"].to_string().contains("null"), "{b}: {}", seen["anchors"]);
+    }
+    // The same bodies on a pick-and-carry, whose articulation is live and whose slew is fixed.
+    let pc = place(&mut s, json!({"type": "pick_and_carry", "view": "plan", "at": [0, 0]}));
+    for b in &bodies {
+        no_panic(&mut s, "lift.set", &json!({"handle": pc.hex(), "params": b}));
+        let p = params(&s, pc);
+        assert_eq!(p.clone().clamped(), p, "{b}: pick-and-carry out of range");
+        let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
+        assert!(c.chassis.articulation_deg.is_finite() && c.chassis.articulation_deg.abs() <= 40.0, "{b}");
+        assert_eq!(c.slew_deg, 0.0, "{b}: a pick-and-carry does not slew");
     }
     for p in [
         json!({"type": long.clone(), "view": "plan", "at": [0, 0]}),

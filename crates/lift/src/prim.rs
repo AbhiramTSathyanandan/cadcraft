@@ -54,6 +54,12 @@ pub enum Piece {
     Carbody,
     /// The crane subframe on a truck's rear deck.
     SubFrame,
+    /// The pick-and-carry's front body (front axle, driver cab), turned by the articulation.
+    FrontBody,
+    /// The pick-and-carry's rear body (engine, rear axle, counterweight, boom foot).
+    RearBody,
+    /// The pick-and-carry's articulation joint between its two bodies.
+    Articulation,
     // outriggers
     OutriggerBeam,
     OutriggerJack,

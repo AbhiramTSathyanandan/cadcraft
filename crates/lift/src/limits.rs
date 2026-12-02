@@ -287,9 +287,12 @@ pub fn limits(t: CraneType) -> Limits {
             ..b
         },
         CraneType::PickAndCarry => Limits {
-            chassis_length: Range::new(3.0, 9.0, 5.0),
-            chassis_width: Range::new(1.5, 2.5, 2.0),
+            // Terex Franna AT-15 (published): carrier length and width. The boom is fixed to the
+            // rear body: no slew.
+            chassis_length: Range::new(5.0, 13.0, crate::recipe::defaults::PNC_LEN),
+            chassis_width: Range::new(2.0, 3.0, crate::recipe::defaults::PNC_W),
             axles: Steps::fixed(2),
+            slews: false,
             articulation: Range::new(-40.0, 40.0, 0.0),
             boom_length: Range::new(3.0, 25.0, 10.0),
             boom_angle: Range::new(0.0, 60.0, 30.0),

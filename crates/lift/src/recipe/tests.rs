@@ -121,7 +121,8 @@ fn hook_hangs_vertical_below_tip() {
 #[test]
 fn slew_180_mirrors_superstructure_not_chassis() {
     let upper = [Part::Superstructure, Part::Counterweight, Part::Boom, Part::Jib, Part::Hook];
-    for t in drawn() {
+    // A type that does not slew is held at slew 0 (`pick_and_carry_offers_no_slew`).
+    for t in drawn().into_iter().filter(|t| crate::limits(*t).slews) {
         let at = |slew: f64| build(&crane(t, View::Elevation, |c| c.slew_deg = slew));
         let front = at(0.0);
         for (slew, mirrored) in [(180.0, true), (90.0, true), (270.0, true), (89.0, false), (271.0, false)] {
@@ -140,7 +141,7 @@ fn slew_180_mirrors_superstructure_not_chassis() {
 
 #[test]
 fn plan_slew_rotates_the_upper_works_about_the_slew_centre() {
-    for t in drawn() {
+    for t in drawn().into_iter().filter(|t| crate::limits(*t).slews) {
         let a0 = anchors(&crane(t, View::Plan, |_| {}));
         let a = anchors(&crane(t, View::Plan, |c| c.slew_deg = 90.0));
         assert!(near(a.hook, a0.hook.rotate(std::f64::consts::FRAC_PI_2), MM), "{t:?}");
@@ -1251,4 +1252,90 @@ fn telescopic_sections_overlap_even_beyond_their_reach() {
         }
         assert!((s.last().map_or(0.0, |q| q.1) - length).abs() < 1e-9);
     }
+}
+
+// ---------- Task 4.6: pick-and-carry ----------
+
+#[test]
+fn must_show_pick_and_carry() {
+    let t = CraneType::PickAndCarry;
+    let e = build(&LiftParams::default_for(t, View::Elevation));
+    for piece in [Piece::FrontBody, Piece::RearBody, Piece::Articulation, Piece::BoomSection] {
+        assert!(count(&e, piece) > 0, "{piece:?}");
+    }
+    // The driver cab sits on the front body.
+    let (f0, f1) = x_range(&pieces(&e, Piece::FrontBody));
+    let (c0, c1) = x_range(&pieces(&e, Piece::DriverCab));
+    assert!(c0 >= f0 - MM && c1 <= f1 + MM, "the cab {c0}..{c1} is on the front body {f0}..{f1}");
+    // No outriggers, whatever is asked for.
+    for pos in [OutriggerPosition::Full, OutriggerPosition::Half, OutriggerPosition::Retracted, OutriggerPosition::None] {
+        for v in [View::Elevation, View::Plan] {
+            let p = build(&crane(t, v, |c| c.outriggers.position = pos));
+            assert!(of_part(&p, Part::Outrigger).is_empty(), "{pos:?} {v:?}: no outriggers");
+        }
+    }
+    // At boom angle 0 the boom lies over the cab and clears its roof.
+    let flat = build(&crane(t, View::Elevation, |c| c.boom.angle_deg = 0.0));
+    let boom = of_part(&flat, Part::Boom);
+    let (b0, b1) = x_range(&boom);
+    let cab = pieces(&flat, Piece::DriverCab);
+    let (c0, c1) = x_range(&cab);
+    assert!(b0 <= c0 && b1 >= c1, "the boom {b0}..{b1} covers the cab {c0}..{c1}");
+    let roof = cab.iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+    let low = boom.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+    assert!(low > roof, "the boom's underside {low} clears the cab roof {roof}");
+    // The load is carried in front: the default hook is ahead of the front body.
+    let a = anchors(&LiftParams::default_for(t, View::Elevation));
+    assert!(a.hook.x > f1, "the hook {} is ahead of the front body's end {f1}", a.hook.x);
+}
+
+/// The direction of the long side of a rectangle polyline.
+fn long_axis_deg(p: &Prim) -> f64 {
+    let pts = p.points();
+    let (a, b, c) = (pts[0], pts[1], pts[2]);
+    let (u, v) = (b - a, c - b);
+    let d = if u.len() >= v.len() { u } else { v };
+    d.y.atan2(d.x).to_degrees().rem_euclid(180.0)
+}
+
+#[test]
+fn articulation_turns_the_front_body_not_the_boom() {
+    let t = CraneType::PickAndCarry;
+    let straight = build(&LiftParams::default_for(t, View::Plan));
+    let bent = build(&crane(t, View::Plan, |c| c.chassis.articulation_deg = 30.0));
+    let front = |ps: &[Prim]| ps.iter().find(|q| q.piece() == Piece::FrontBody).map(long_axis_deg).unwrap_or(f64::NAN);
+    let rear = |ps: &[Prim]| ps.iter().find(|q| q.piece() == Piece::RearBody).map(long_axis_deg).unwrap_or(f64::NAN);
+    assert!((front(&straight) - 0.0).abs() < 1e-6 || (front(&straight) - 180.0).abs() < 1e-6);
+    assert!((front(&bent) - 30.0).abs() < 1e-6, "the front body turns 30 deg: {}", front(&bent));
+    assert!((rear(&bent) - rear(&straight)).abs() < 1e-9, "the rear body stays");
+    // The front body turns about the joint: its points keep their distance from it.
+    let pts = |ps: &[Prim]| ps.iter().filter(|q| q.piece() == Piece::FrontBody).flat_map(Prim::points).collect::<Vec<_>>();
+    for (a, b) in pts(&straight).into_iter().zip(pts(&bent)) {
+        assert!((a.len() - b.len()).abs() < 1e-9, "turned about the joint");
+        assert!(near(a.rotate(30_f64.to_radians()), b, 1e-9));
+    }
+    // The boom stays on the rear body's axis.
+    assert_eq!(of_part(&bent, Part::Boom), of_part(&straight, Part::Boom), "the boom does not turn");
+    let a0 = anchors(&LiftParams::default_for(t, View::Plan));
+    let a1 = anchors(&crane(t, View::Plan, |c| c.chassis.articulation_deg = 30.0));
+    assert!(near(a0.hook, a1.hook, 1e-9));
+}
+
+#[test]
+fn pick_and_carry_offers_no_slew() {
+    let t = CraneType::PickAndCarry;
+    for v in [View::Elevation, View::Plan] {
+        let p = LiftParams::default_for(t, v);
+        assert!(crate::grips::grips(&p).iter().all(|g| g.id != crate::GripId::Slew), "{v:?}: no slew grip");
+        let turned = crane(t, v, |c| c.slew_deg = 123.0).clamped();
+        let LiftKind::Crane(c) = &turned.kind else { panic!("not a crane") };
+        assert_eq!(c.slew_deg, 0.0, "{v:?}: a pick-and-carry does not slew");
+    }
+    // A plan drag of the boom tip sets the radius, keeping the bearing.
+    let p = LiftParams::default_for(t, View::Plan);
+    let r0 = anchors(&p).radius_m;
+    let dragged = crate::grips::drag(&p, crate::GripId::BoomLength, Vec2::new(0.0, r0 + 1.0), crate::DragMods::default());
+    let LiftKind::Crane(c) = &dragged.kind else { panic!("not a crane") };
+    assert_eq!(c.slew_deg, 0.0, "the bearing is fixed");
+    assert!((anchors(&dragged).radius_m - (r0 + 1.0)).abs() < 1e-6, "the radius follows the cursor's distance");
 }

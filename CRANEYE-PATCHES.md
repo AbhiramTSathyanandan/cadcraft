@@ -130,6 +130,7 @@ Phase 3 (posing and the tool sections).
 - `ATTRIBUTION.md`: rows for the four new truck-mounted snapshots (`truck_mounted_{elevation,plan}_pose{2,3}.svg`) (Task 4.2; `cargo xtask assets`).
 - `ATTRIBUTION.md`: rows for the four new rough-terrain snapshots (`rough_terrain_{elevation,plan}_pose{2,3}.svg`) (Task 4.1; `cargo xtask assets`).
 - `ATTRIBUTION.md`: rows for the four new mini crawler (spider) snapshots (`mini_spider_{elevation,plan}_pose{2,3}.svg`) (Task 4.5; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new pick-and-carry snapshots (`pick_and_carry_{elevation,plan}_pose{2,3}.svg`) (Task 4.6; `cargo xtask assets`).
 
 ## Build facts
 

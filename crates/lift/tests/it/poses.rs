@@ -54,6 +54,16 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
             c.boom.length_m = l.boom_length.max;
             c.jib = Some(JibParams { kind: JibKind::FixedFly, length_m: l.jib_length.def, offset_deg: l.jib_offset.def });
         }
+        // Articulated in plan with the boom high and long; in elevation travelling, boom down.
+        CraneType::PickAndCarry => {
+            c.boom.length_m = l.boom_length.max;
+            if v == View::Plan {
+                c.chassis.articulation_deg = -30.0;
+                c.boom.angle_deg = 50.0;
+            } else {
+                c.boom.angle_deg = 0.0;
+            }
+        }
         _ => return second_pose(t, v),
     }
     p

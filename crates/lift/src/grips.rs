@@ -112,6 +112,19 @@ fn offers(c: &CraneParams, id: GripId) -> bool {
     }
 }
 
+/// Why `p` has no grip `id` because of its type, for a message: `None` when the type offers the
+/// grip (it may still be missing from a view, or a jib offset without a jib).
+pub fn missing_grip_reason(p: &LiftParams, id: GripId) -> Option<String> {
+    let LiftKind::Crane(c) = &p.kind else { return None };
+    if offers(c, id) {
+        return None;
+    }
+    Some(match id {
+        GripId::Slew => format!("a {} crane does not slew", type_word(c.crane_type)),
+        _ => format!("a {} crane has no {} grip", type_word(c.crane_type), grip_word(id)),
+    })
+}
+
 /// How a crane type is named in a message.
 fn type_word(t: crate::params::CraneType) -> &'static str {
     use crate::params::CraneType as T;
@@ -212,7 +225,11 @@ fn drag_plan(c: &mut CraneParams, id: GripId, to: Vec2) {
     match id {
         GripId::Slew => c.slew_deg = bearing + 180.0,
         GripId::BoomLength => {
-            c.slew_deg = bearing;
+            // The bearing follows the cursor, unless the boom cannot slew: then only the radius
+            // (the cursor's distance from the slew centre, or the joint) changes.
+            if limits(c.crane_type).slews {
+                c.slew_deg = bearing;
+            }
             // A radius out of reach keeps the boom angle; the slew still follows the cursor.
             if let Ok(angle) = angle_for_radius(c, to.x.hypot(to.y)) {
                 c.boom.angle_deg = angle;
@@ -624,7 +641,16 @@ mod tests {
                             None => panic!("{why}: no {id:?} grip"),
                         };
                         on(GripId::BoomLength, a.boom_tip);
-                        let slew_at = at(GripId::Slew).unwrap_or_else(|| panic!("{why}: no slew grip"));
+                        let Some(slew_at) = at(GripId::Slew) else {
+                            // Only a type that does not slew goes without (pick-and-carry); its
+                            // other grips are still where they belong.
+                            assert!(!limits(t).slews, "{why}: no slew grip");
+                            if v == View::Elevation {
+                                on(GripId::HookDrop, a.hook);
+                            }
+                            continue;
+                        };
+                        assert!(limits(t).slews, "{why}: a slew grip on a type that does not slew");
                         assert!((slew_at.len() - a.tail_swing_m).abs() < MM || v == View::Elevation, "{why}");
                         match v {
                             View::Elevation => {
