@@ -122,6 +122,9 @@ Phase 3 (posing and the tool sections).
 - `crates/engine/src/session/interactive.rs`: one line in `Session::after_command`, after `assoc::after_command`: `cmd::lift::follow::after_command(self, before, uid);` (Task 3.4; loads and rigging follow their crane's hook in the same undo step as the command that moved the crane).
 - `crates/engine/tests/it/main.rs`: `mod lift_attach;` (Task 3.4; the attachment tests, new file).
 - `crates/engine/src/file_access/commands.rs` and `crates/ui-egui/src/i18n/zh.tsv`: `lift.attach`, `lift.detach` in `NO_FILES` and their Chinese labels (Task 3.4; registry-wide tests).
+- `crates/ui-egui/src/canvas.rs` (Task 3.2c): `lift_grips` cache field beside `dyn_grips`; a click on a lift grip starts the lift grip edit, between the dynamic-grip and ordinary-grip branches, in both click paths; `press_takes` counts a lift grip as owned (so a press on one is not a selection pick).
+- `crates/ui-egui/src/canvas/cycle.rs`: a lift grip under the press is not a selection-cycling pick (Task 3.2c).
+- `crates/ui-egui/src/canvas/grips.rs`: `lift_ui::grips::draw` after `dyngrips::draw` (Task 3.2c; draws the selected cranes' lift grips and the hover tooltip).
 
 ## Build facts
 

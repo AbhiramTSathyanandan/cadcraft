@@ -344,3 +344,21 @@ fn hostile_radius_params_never_panic() {
     let p = s.doc().unwrap().lift_of(h).cloned().unwrap();
     assert_eq!(p.clone().clamped(), p);
 }
+
+#[test]
+fn a_reference_that_cannot_be_inverted_offers_no_grip_edit() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    s.doc_mut()
+        .unwrap()
+        .modify_entity(h, |e| {
+            if let EntityKind::Insert(i) = &mut e.kind {
+                i.scale = Vec3::new(0.0, 1.0, 1.0);
+            }
+        })
+        .unwrap();
+    assert!(cadcraft_engine::lift_grips(s.doc().unwrap(), h).is_empty(), "grips offered on a flattened reference");
+    let e = s.start_lift_grip(h, GripId::BoomLength).unwrap_err().to_string();
+    assert!(e.contains("scale"), "{e}");
+    assert!(s.running.is_none());
+}

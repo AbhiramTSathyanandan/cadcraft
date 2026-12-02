@@ -1,4 +1,5 @@
 //! Craneye CAD's lift user interface: the lift tool groups of the Tool Sets and their icons
 //! (the icons are compiled as `crate::icons::lift_icons`, a child of `icons.rs`).
 
+pub mod grips;
 pub mod tools;

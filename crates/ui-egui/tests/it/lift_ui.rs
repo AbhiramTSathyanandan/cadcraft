@@ -228,3 +228,140 @@ fn jib_button_with_nothing_selected_asks_for_a_crane() {
     let prompt = s.running.as_ref().map(|r| r.machine.prompt(s).message);
     assert_eq!(prompt.as_deref(), Some("Select a crane"));
 }
+
+// ---------- Task 3.2c: lift grips on the canvas ----------
+
+fn place_selected(h: &mut Harness<'_, CadApp>, p: serde_json::Value) -> Handle {
+    let r = h.state_mut().session.execute("lift.place", &p).unwrap();
+    let c = r["handle"].as_str().and_then(Handle::parse_hex).unwrap();
+    h.state_mut().session.set_selection(vec![c]);
+    steps(h, 3);
+    c
+}
+
+fn anchor(h: &mut Harness<'_, CadApp>, c: Handle, key: &str) -> Vec2 {
+    let r = h.state_mut().session.execute("lift.inspect", &json!({"handle": c.hex()})).unwrap();
+    Vec2::new(r["anchors"][key][0].as_f64().unwrap(), r["anchors"][key][1].as_f64().unwrap())
+}
+
+fn screen(h: &Harness<'_, CadApp>, p: Vec2) -> Pos2 {
+    h.state().canvas.xf.unwrap().to_screen(p)
+}
+
+fn world(h: &Harness<'_, CadApp>, p: Pos2) -> Vec2 {
+    h.state().canvas.xf.unwrap().to_world(p)
+}
+
+fn crane_params(h: &Harness<'_, CadApp>, c: Handle) -> cadcraft_engine::doc::lift::CraneParams {
+    match h.state().session.doc().unwrap().lift_of(c).map(|p| p.kind.clone()) {
+        Some(LiftKind::Crane(k)) => k,
+        k => panic!("{k:?}"),
+    }
+}
+
+const CRANE_AT: [i64; 2] = [-10_000, -30_000];
+
+#[test]
+fn lift_grips_appear_on_a_selected_crane() {
+    use cadcraft_ui_egui::lift_ui::grips::of_selection;
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    assert_eq!(of_selection(h.state_mut()).len(), 4, "elevation, no jib");
+    h.state_mut().session.execute("lift.jib.fixed_fly", &json!({"handle": c.hex()})).unwrap();
+    steps(&mut h, 2);
+    assert_eq!(of_selection(h.state_mut()).len(), 5, "elevation with a jib");
+    let p = place_selected(&mut h, json!({"type": "all_terrain", "view": "plan", "at": CRANE_AT}));
+    let _ = p;
+    assert_eq!(of_selection(h.state_mut()).len(), 2, "plan");
+    place_selected(&mut h, json!({"type": "load", "view": "elevation", "at": CRANE_AT}));
+    assert!(of_selection(h.state_mut()).is_empty(), "a load has no lift grips");
+    // Two lift objects selected: both cranes' grips.
+    h.state_mut().session.set_selection(vec![c, p]);
+    steps(&mut h, 2);
+    assert_eq!(of_selection(h.state_mut()).len(), 7);
+}
+
+#[test]
+fn lift_grips_skip_a_crane_on_a_locked_layer() {
+    use cadcraft_ui_egui::lift_ui::grips::of_selection;
+    let mut h = harness();
+    h.state_mut().session.execute("layer.new", &json!({"name": "Cranes", "current": true})).unwrap();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    assert_eq!(of_selection(h.state_mut()).len(), 4);
+    h.state_mut().session.execute("layer.set", &json!({"name": "Cranes", "locked": true})).unwrap();
+    h.state_mut().session.set_selection(vec![c]);
+    steps(&mut h, 2);
+    assert!(of_selection(h.state_mut()).is_empty(), "a crane on a locked layer offers lift grips");
+    // …and a click where the boom tip is starts no lift grip edit.
+    let tip = anchor(&mut h, c, "boomTip");
+    let at = screen(&h, tip);
+    click_at(&mut h, at);
+    assert_ne!(running(&h).as_deref(), Some("lift.grip"));
+}
+
+#[test]
+fn clicking_a_lift_grip_starts_the_lift_grip_edit() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let tip = anchor(&mut h, c, "boomTip");
+    let at = screen(&h, tip);
+    click_at(&mut h, at);
+    assert_eq!(running(&h).as_deref(), Some("lift.grip"));
+}
+
+#[test]
+fn click_move_click_poses_the_boom() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let p0 = crane_params(&h, c);
+    let (tip, pivot) = (anchor(&mut h, c, "boomTip"), anchor(&mut h, c, "boomPivot"));
+    let at = screen(&h, tip);
+    click_at(&mut h, at);
+    let target = screen(&h, pivot + (tip - pivot) * 1.15 + Vec2::new(-1500.0, 0.0));
+    let want = world(&h, target);
+    click_at(&mut h, target);
+    assert!(running(&h).is_none(), "the second click did not end the edit");
+    let now = anchor(&mut h, c, "boomTip");
+    assert!((now - want).len() < 1.0, "the tip {now:?} is not where clicked {want:?}");
+    h.state_mut().session.undo().unwrap();
+    assert_eq!(crane_params(&h, c), p0, "one undo did not restore the crane");
+}
+
+#[test]
+fn shift_click_sets_angle_only() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let p0 = crane_params(&h, c);
+    let (tip, pivot) = (anchor(&mut h, c, "boomTip"), anchor(&mut h, c, "boomPivot"));
+    let at = screen(&h, tip);
+    click_at(&mut h, at);
+    let target = screen(&h, pivot + Vec2::new(15_000.0, 30_000.0));
+    // Shift held from before the second click until after it.
+    h.input_mut().events.push(Event::ModifiersChanged(Modifiers::SHIFT));
+    h.input_mut().events.push(Event::PointerMoved(target));
+    steps(&mut h, 1);
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos: target, button: PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        steps(&mut h, 1);
+    }
+    h.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
+    steps(&mut h, 2);
+    let p1 = crane_params(&h, c);
+    assert_eq!(p1.boom.length_m, p0.boom.length_m, "Shift kept the length");
+    assert_ne!(p1.boom.angle_deg, p0.boom.angle_deg);
+}
+
+#[test]
+fn dynamic_and_ordinary_grips_still_work() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let ins = Vec2::new(CRANE_AT[0] as f64, CRANE_AT[1] as f64);
+    let at = screen(&h, ins);
+    click_at(&mut h, at);
+    assert_eq!(running(&h).as_deref(), Some("grip"), "the insertion-point grip did not start the ordinary grip edit");
+    let to = screen(&h, ins + Vec2::new(5_000.0, 2_000.0));
+    let want = world(&h, to);
+    click_at(&mut h, to);
+    let now = anchor(&mut h, c, "slewCentre");
+    assert!((now - want).len() < 1.0, "the crane did not move with its insertion grip: {now:?} vs {want:?}");
+}

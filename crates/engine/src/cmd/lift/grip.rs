@@ -54,6 +54,11 @@ fn view_name(v: View) -> &'static str {
 /// Empty for anything that is not a crane, or a reference whose grips are not finite points.
 pub fn lift_grips(d: &Drawing, handle: Handle) -> Vec<(GripId, Vec2, GripShape)> {
     let (Some(p), Some(frame)) = (d.lift_of(handle), WorldFrame::of(d, handle)) else { return Vec::new() };
+    // A reference flattened to no size (a zero or non-finite scale) cannot map the cursor back into
+    // the crane, so its grips could not be edited: none are offered.
+    if frame.to_local(frame.origin).is_none() {
+        return Vec::new();
+    }
     grips(p).into_iter().map(|g| (g.id, frame.to_world(g.at), g.shape)).filter(|(_, at, _)| at.is_finite()).collect()
 }
 
@@ -268,6 +273,9 @@ impl Session {
         }
         let d = self.doc()?;
         with_grip(GRIP, d, handle, grip)?;
+        if WorldFrame::of(d, handle).and_then(|f| f.to_local(f.origin)).is_none() {
+            return Err(EngineError::Other(format!("{} cannot be edited with grips: its reference's scale is zero or not a number", handle.hex())));
+        }
         let from = lift_grips(d, handle)
             .into_iter()
             .find(|(id, _, _)| *id == grip)
