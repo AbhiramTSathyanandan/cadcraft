@@ -488,6 +488,7 @@ fn main() -> eframe::Result {
     // nightly build is updated by the Launcher only, so it never finishes a stable helper.
     #[cfg(not(target_arch = "wasm32"))]
     if !is_nightly()
+        && cadcraft_ui_egui::brand::UPDATES_ENABLED // craneye: no update helper when updates are off
         && let Some(done) = craft_update::self_update::finish(&cadcraft_ui_egui::UPDATE_APP, &arguments)
     {
         if let Err(e) = done {

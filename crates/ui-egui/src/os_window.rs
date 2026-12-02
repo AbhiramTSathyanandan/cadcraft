@@ -44,7 +44,7 @@ pub fn app_id() -> &'static str {
 
 pub const fn name_for(identity: LaunchIdentity) -> &'static str {
     match identity {
-        LaunchIdentity::Stable => "CADCraft",
+        LaunchIdentity::Stable => crate::brand::APP_NAME, // craneye: was "CADCraft"
         LaunchIdentity::NightlyV1 => "CADCraft Nightly",
     }
 }
@@ -71,7 +71,7 @@ mod tests {
     fn nightly_identity_is_distinct_and_never_enables_stable_services() {
         assert_eq!(id_for(LaunchIdentity::Stable), APP_ID);
         assert_ne!(id_for(LaunchIdentity::NightlyV1), APP_ID);
-        assert_eq!(name_for(LaunchIdentity::Stable), "CADCraft");
+        assert_eq!(name_for(LaunchIdentity::Stable), crate::brand::APP_NAME); // craneye: was "CADCraft"
         assert_eq!(name_for(LaunchIdentity::NightlyV1), "CADCraft Nightly");
         assert!(stable_services_for(LaunchIdentity::Stable));
         assert!(!stable_services_for(LaunchIdentity::NightlyV1));

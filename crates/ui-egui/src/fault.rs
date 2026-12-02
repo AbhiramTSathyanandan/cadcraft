@@ -118,14 +118,14 @@ fn notice(app: &mut CadApp, ctx: &egui::Context) {
 /// All that's left once the interface keeps panicking.
 fn broken_window(app: &CadApp, ctx: &egui::Context) {
     let t = Tokens::get();
-    egui::Window::new("CADCraft has to close")
+    egui::Window::new(crate::brand::rebrand("CADCraft has to close")) // craneye: product name
         .id(egui::Id::unique("cc_fault_broken"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.label("Part of CADCraft keeps failing, so it can't continue.");
+            ui.label(crate::brand::rebrand("Part of CADCraft keeps failing, so it can't continue.")); // craneye: product name
             ui.label(saved_text(app.fault.autosaved));
             ui.label(RichText::new("Drawing Recovery offers them at the next start.").strong());
             ui.add_space(4.0);

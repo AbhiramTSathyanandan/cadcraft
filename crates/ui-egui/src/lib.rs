@@ -23,6 +23,7 @@ pub mod attedit;
 pub mod attentry;
 pub mod autosave;
 pub mod bedit;
+pub mod brand; // craneye: Craneye CAD identity (new file)
 pub mod canvas;
 pub mod capture;
 pub mod chrome;

@@ -10,8 +10,7 @@ CADCraft contributors or third-party material under an open licence (OSI open so
 / CC0, or Creative Commons that allows redistribution). Screenshots of Autodesk software are never
 committed. Font files are not added here: shared fonts live in
 [storytold/craft-fonts](https://github.com/storytold/craft-fonts), an optional build input. The one
-exception is the ArtCraft brand in `docs/brand/`: ArtCraft trademarks, not open source, used under
-`docs/brand/LICENSE-brand.txt`.
+exception is Craneye's own brand marks in `assets/brand-craneye/` (and the app icons made from them): not open source, see `assets/brand-craneye/README.md`.
 
 Generated-in-code assets are original and have no file to list:
 - the UI icon set (`crates/ui-egui/src/icons.rs`);
@@ -44,8 +43,8 @@ Generated-in-code assets are original and have no file to list:
 | `assets/app-icon/cadcraft.ico` | CADCraft contributors | generated (packaging/icons.sh) | MIT OR Apache-2.0 | Windows icon |
 | `assets/app-icon/cadcraft-64.png` | CADCraft contributors | generated | MIT OR Apache-2.0 | |
 | `assets/app-icon/cadcraft-256.png` | CADCraft contributors | generated | MIT OR Apache-2.0 | |
-| `assets/app-icon/cadcraft-1024.png` | CADCraft contributors | generated | MIT OR Apache-2.0 | |
-| `assets/app-icon/cadcraft-macos-512.png` | CADCraft contributors | generated (macOS margin variant) | MIT OR Apache-2.0 | |
+| `assets/app-icon/cadcraft-1024.png` | Craneye | generated from `assets/brand-craneye/craneye-icon.svg` (Craneye CAD icon master) | Craneye mark: all rights reserved, not open source | |
+| `assets/app-icon/cadcraft-macos-512.png` | Craneye | generated from `assets/brand-craneye/craneye-icon.svg` (macOS margin variant) | Craneye mark: all rights reserved, not open source | |
 | `assets/app-icon/README.md` | CADCraft contributors | original work for this repository | MIT OR Apache-2.0 | How each icon is generated and which mark each channel uses |
 | `assets/app-icon/cadcraft-nightly.png` | CADCraft contributors | generated from `assets/app-icon/cadcraft-1024.png` | MIT OR Apache-2.0 | Nightly mark: same glyph, deeper background `#0c657b`; the Linux nightly tar's icon |
 | `assets/app-icon/cadcraft-nightly-1024.png` | CADCraft contributors | generated from `assets/app-icon/cadcraft-1024.png` | MIT OR Apache-2.0 | 1024 master the nightly `.icns` is generated from |
@@ -58,14 +57,14 @@ Generated-in-code assets are original and have no file to list:
 | `docs/images/ui-apartment.png` | CADCraft contributors | screenshot of CADCraft itself (examples/apartment.dxf) | MIT OR Apache-2.0 | Original; no Autodesk UI |
 | `docs/images/ui-layout.png` | CADCraft contributors | screenshot of CADCraft itself (a layout of examples/apartment.dxf) | MIT OR Apache-2.0 | Original; no Autodesk UI |
 | `docs/images/ui-bracket.png` | CADCraft contributors | screenshot of CADCraft itself (sample drawing generated in code) | MIT OR Apache-2.0 | Original; no Autodesk UI |
-| `docs/brand/artcraft-logo-white.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-logo-white.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-logo.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-logo.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-mark-black.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-mark-black.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-mark.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-mark.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
+| `assets/brand-craneye/craneye-icon.svg` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/craneye-logo-inverse.svg` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/craneye-logo.svg` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/craneye-mark-256.png` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/craneye-mark-black.svg` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/craneye-mark-white.svg` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/craneye-mark.svg` | Craneye | Craneye's own artwork | Craneye mark: all rights reserved, not open source (`assets/brand-craneye/README.md`) | Craneye brand mark |
+| `assets/brand-craneye/README.md` | Craneye | original work for this repository | MIT OR Apache-2.0 | States that the marks are not open source |
 
 ## Interface translations
 

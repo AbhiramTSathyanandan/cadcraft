@@ -7,7 +7,29 @@ that Craneye adds are not listed here. Each patched line in source carries a
 
 ## Upstream-file edits
 
-None so far.
+Task 1.1 (brand). Hooks read `crates/ui-egui/src/brand.rs` (new file).
+
+| File | What | Why |
+|---|---|---|
+| `crates/ui-egui/src/lib.rs` | `pub mod brand;` | Register the brand module. |
+| `crates/ui-egui/src/i18n.rs` | `tr` and `tr_menu` pass their result through `brand::rebrand` | Show "Craneye CAD" in English and every translated catalogue without editing the catalogues. |
+| `crates/ui-egui/src/chrome.rs` | Drawn title row built by `brand::title_row` | Product name in the title bar. |
+| `crates/ui-egui/src/os_window.rs` | `name_for(Stable)` returns `brand::APP_NAME` (and its test) | Window title. |
+| `crates/ui-egui/src/dialogs.rs` | About: ArtCraft team credit, site and Discord links replaced by `brand::BASED_ON` | Remove ArtCraft marks; keep the credit the licence asks for. |
+| `crates/ui-egui/src/fault.rs` | Two un-translated strings pass through `brand::rebrand` | Product name. |
+| `crates/ui-egui/src/menus.rs` | `ui.updates.check` command and its Help item removed | Updates are off (`brand::UPDATES_ENABLED`). |
+| `crates/ui-egui/src/options/dialog.rs` | "Check for updates" preference gated on `UPDATES_ENABLED` | Same. |
+| `crates/ui-egui/src/updates_ui.rs` | `enable_update_check` follows `UPDATES_ENABLED`; new test; two existing tests set the flag directly | Same. |
+| `apps/cadcraft/src/main.rs` | Self-update helper only when `UPDATES_ENABLED` | Same. |
+| `apps/cadcraft/src/native_menu.rs` | macOS app menu named from `APP_NAME`; Discord item removed | Product name; ArtCraft link. |
+| `apps/cadcraft/src/profile_root.rs` | Forbidden install root `Craneye\CAD` (and its test) | Matches the new MSI install folder. The settings/profile directory itself is unchanged. |
+| `apps/cadcraft/build.rs` | Windows version resource: product, description, company, copyright | Product name. Nightly strings untouched. |
+| `apps/cadcraft-web/index.html`, `apps/cadcraft-web/src/main.rs` | Page title, loading text, tab title from `APP_NAME` (and tests) | Product name. |
+| `packaging/macos/Info.plist.in` | Display name, bundle id `com.craneye.cad`, UTI ids | Never replaces an installed CADCraft. |
+| `packaging/windows/cadcraft.wxs`, `install-policy.json`, `install-policy.wxi`, `check-install-policy.ps1`, `INSTALLATION.md` | New UpgradeCode and component GUIDs, product name, manufacturer, `Craneye\CAD` folder, registry keys and ProgId; ArtCraft links removed | Never upgrades or shares state with an installed CADCraft; the policy check must agree with the wxs. |
+| `ATTRIBUTION.md` | Rows for `assets/brand-craneye/` and the replaced icons | `cargo xtask assets` requires them. |
+| `assets/app-icon/*` | Regenerated from the Craneye hexagon C with `packaging/icons.sh` | App icon. Nightly icons not regenerated. |
+| `docs/brand/artcraft-*` | Deleted (LICENSE-brand.txt kept) | Remove ArtCraft artwork. |
 
 ## Build facts
 
