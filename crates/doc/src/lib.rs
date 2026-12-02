@@ -14,6 +14,7 @@ mod format;
 mod gdt;
 mod header;
 pub mod library;
+pub mod lift; // craneye: lift objects (Craneye CAD)
 mod names;
 mod plotstyle;
 mod plotter;

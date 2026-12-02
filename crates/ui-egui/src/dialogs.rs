@@ -245,13 +245,20 @@ const INSERTION_UNITS: [&str; 25] = [
 ];
 
 /// A combo box over `(value, label)` options.
-fn pick(ui: &mut egui::Ui, salt: &str, value: &mut i64, options: &[(i64, String)]) {
+fn pick(ui: &mut egui::Ui, salt: &str, value: &mut i64, options: &[(i64, String)], name: &str) {
     let current = options.iter().find(|o| o.0 == *value).map(|o| o.1.clone()).unwrap_or_default();
-    egui::ComboBox::from_id_salt(salt).selected_text(current).width(180.0).show_ui(ui, |ui| {
-        for (k, label) in options {
-            ui.selectable_value(value, *k, label);
-        }
-    });
+    let response = egui::ComboBox::from_id_salt(salt)
+        .selected_text(current)
+        .width(180.0)
+        .show_ui(ui, |ui| {
+            for (k, label) in options {
+                ui.selectable_value(value, *k, label);
+            }
+        })
+        .response;
+    // craneye: named with its row's label first, then its section ("Type (length)"), so the two Type and the two
+    // Precision drop-downs are told apart (was unnamed; accessibility rule 21).
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
 }
 
 /// Length precision choices for a LUNITS format. Architectural (4) and Fractional (5) step through
@@ -284,28 +291,35 @@ fn units(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     egui::Window::new(title).id(egui::Id::unique("Drawing Units")).open(open).resizable(false).collapsible(false).show(ctx, |ui| {
         let [lu, lp, au, ap, ins] = &mut v;
         let types = |t: &[(i64, &str)]| t.iter().map(|(k, l)| (*k, crate::i18n::t(l).to_string())).collect::<Vec<_>>();
+        // craneye: each drop-down has an accessible name of its own (`pick`'s last argument).
         egui::Grid::new("units_grid").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
             ui.strong(crate::tl!("Length"));
             ui.end_row();
             ui.label(crate::tl!("Type"));
-            pick(ui, "units_lunits", lu, &types(&LENGTH_TYPES));
+            pick(ui, "units_lunits", lu, &types(&LENGTH_TYPES), crate::tl!("Type (length)"));
             ui.end_row();
             ui.label(crate::tl!("Precision"));
-            pick(ui, "units_luprec", lp, &length_precisions(*lu));
+            pick(ui, "units_luprec", lp, &length_precisions(*lu), crate::tl!("Precision (length)"));
             ui.end_row();
             ui.strong(crate::tl!("Angle"));
             ui.end_row();
             ui.label(crate::tl!("Type"));
-            pick(ui, "units_aunits", au, &types(&ANGLE_TYPES));
+            pick(ui, "units_aunits", au, &types(&ANGLE_TYPES), crate::tl!("Type (angle)"));
             ui.end_row();
             ui.label(crate::tl!("Precision"));
-            pick(ui, "units_auprec", ap, &(0..=8).map(|p| (p, format_angle(45f64.to_radians(), *au, p))).collect::<Vec<_>>());
+            pick(
+                ui,
+                "units_auprec",
+                ap,
+                &(0..=8).map(|p| (p, format_angle(45f64.to_radians(), *au, p))).collect::<Vec<_>>(),
+                crate::tl!("Precision (angle)"),
+            );
             ui.end_row();
             ui.strong(crate::tl!("Insertion scale"));
             ui.end_row();
             ui.label(crate::tl!("Units to scale inserted content"));
             let names = INSERTION_UNITS.iter().enumerate().map(|(k, l)| (k as i64, crate::i18n::t(l).to_string())).collect::<Vec<_>>();
-            pick(ui, "units_insunits", ins, &names);
+            pick(ui, "units_insunits", ins, &names, crate::tl!("Units to scale inserted content"));
             ui.end_row();
             ui.strong(crate::tl!("Sample output"));
             ui.end_row();
@@ -318,7 +332,7 @@ fn units(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            apply = ui.button(crate::tl!("OK")).clicked();
+            apply = ui.add(crate::skin::primary(crate::tl!("OK"))).clicked(); // craneye: OK is the green primary button
             cancel = ui.button(crate::tl!("Cancel")).clicked();
         });
     });

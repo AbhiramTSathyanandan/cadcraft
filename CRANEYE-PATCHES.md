@@ -44,6 +44,98 @@ Task 1.2 (theme and typeface). New files: `crates/ui-egui/src/typeface.rs`, `ass
 | `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | Text colour of the accent-filled Save buttons is `accent_fg` | Readable on the accent fill in both themes. |
 | `ATTRIBUTION.md` | Rows for the Zalando Sans files and for `tools/web-smoke/fixtures/sheet.dxf` | `cargo xtask assets`. |
 
+Memory fix (system fonts shared between egui contexts).
+
+| File | What | Why |
+|---|---|---|
+| `crates/ui-egui/src/theme.rs` | `install_fonts` takes system font files through a new `shared_font` (one `Arc` of each file's bytes per process, via `FontData::from_blob`) instead of `read_capped` + `from_owned` per call; Korean face shared instead of cloned; test `contexts_share_the_bytes_of_the_system_fonts` | Upstream bug: every context held its own copy of every system font (~70 MB on macOS with STHeiti), and craft-ui keeps an installed context alive, so `i18n::tests::dialogs_render_in_every_language_and_keep_their_source_ids` (207 contexts) grew to 10+ GB and panicked the Mac twice. |
+
+Task 1.3 (the new Craneye design: dark chrome, white cards, pills). New files: `crates/ui-egui/src/skin.rs`, `assets/fonts/craneye-sans/`, `tools/craneye-fonts/instance.py`.
+
+| File | What | Why |
+|---|---|---|
+| `crates/ui-egui/src/theme.rs` | New `Craneye` token group (`Tokens::craneye`: chrome, pills, workspace, cards, secondary, segment, cta text); `Surface` + `with_surface` + `Tokens::on`, read by `Tokens::get`; LIGHT and DARK content values from the Figma file (node ids in comments; green accent and neutral muted text per the owner); pill/card (12 px) radii and no widget outlines in `visuals`; button padding 10; `ThemePref` default `Light`; `install_fonts` registers the two weights; `pressed_fg` (text on a pressed fill, separate from `accent_fg`, text on the accent) and `bar_keyword` tokens; `with_surface` restores through a drop guard; `field_edge`/`focus_edge` tokens: 1 px edge on card controls (`visuals` bg_stroke, green when hovered/pressed, `selection.stroke` for the focused field), darker DARK `select_bg`; DARK/LIGHT muted greys made neutral; tests replaced/extended (`accent_is_craneye_green`, `muted_text_is_neutral_grey`, `a_panic_inside_with_surface_restores_the_surface`, `main_action_is_orange_and_warning_is_not`, `chrome_is_dark_and_cards_are_light_in_the_light_theme`, `text_contrast_meets_4_5`, `default_theme_is_the_craneye_light_look`, `controls_are_pills`, `canvas_colours_are_untouched`) | The design's palette and shapes in one place. Canvas colours unchanged (tested against upstream 0f7940a9). |
+| `crates/ui-egui/src/typeface.rs` | `SEMIBOLD`, `BOLD` statics | Embed the static weights. |
+| `crates/ui-egui/src/lib.rs` | `pub mod skin;`; title/tool bar, menu bar, status bar, file tabs and the Tool Sets strip drawn under `skin::on_bar`; `skin::sync_heading` each frame (semibold Heading style once the weight is installed); theme test starts from the Light default and checks a saved Dark is kept | Chrome is dark; default theme is Light. |
+| `crates/ui-egui/src/chrome.rs` | `skin::bar_style` in the three chrome panels; round hover on toolbar buttons; file tabs and layout tabs painted by `skin::bar_tab` (white pill, green dot on the current drawing, semibold active name; tab separators dropped); close X on the white pill painted dark; status toggles by `skin::bar_toggle` | The design's pills and selected look. |
+| `crates/ui-egui/src/menus.rs` | `skin::bar_style` in the menu bar; menu popups run under `skin::on_content` | Dark menu bar, menus stay cards. |
+| `crates/ui-egui/src/palettes.rs` | `skin::field_edge` on the hand-painted layer and layer-state drop-downs and on `value_box`; Tool Sets tabs by `skin::bar_tab`; group headers and section headers semibold; Properties All/My by `skin::segment_track`/`segment`; Tool Sets strip `bar_style` | Pills, weights, segmented control. |
+| `crates/ui-egui/src/docking.rs` | Tool Sets panel body under `skin::on_bar` + `bar_style` | Tool Sets is chrome (decision 1). |
+| `crates/ui-egui/src/canvas.rs` | `cmdline::show` under `skin::on_bar` | Command line follows the header control look (decision 4). |
+| `crates/ui-egui/src/cmdline.rs` | Bar and history radii `skin::PILL` / `skin::CARD` (were 3.0) | Pill command line. |
+| `crates/ui-egui/src/icons.rs` | `button_bare` radius 6 (was 3) | Rounded-square icon holders. |
+| `crates/ui-egui/src/framework.rs` | `RootEnv::library_theme(skin::craft_theme())` | The framework's dock, tabs and dialogs take the Craneye colours and pill buttons. |
+| `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | Save / Save As fill `cta` with `craneye.cta_fg` text | The one main action per dialog is the orange pill (decision 5). |
+| `crates/ui-egui/tests/it/options_dialog.rs` | Reset expectation is `light`; `model_background_reaches_the_drawing_area_tokens` expects the Light tokens | Default theme is Light. |
+| `ATTRIBUTION.md` | Rows for `assets/fonts/craneye-sans/*` | `cargo xtask assets`. |
+
+Tasks 2.1–2.4 (lift objects).
+
+- `Cargo.toml`: added `cadcraft-lift` to `[workspace.dependencies]` (Task 2.1; the new crate `crates/lift` needs a workspace entry).
+- `crates/doc/Cargo.toml`: depends on `cadcraft-lift` (Task 2.3; the document keeps lift parameters and draws their recipes).
+- `crates/doc/src/lib.rs`: `pub mod lift;` (Task 2.3; the lift object methods on `Drawing` and the re-exported parameter types live in the new `crates/doc/src/lift.rs`).
+- `crates/doc/src/tables.rs`: `Block::lift: Option<LiftParams>`, beside `Block::array`, and `lift: None` in `Block::new` (Task 2.3; a lift block keeps its parameters where an array block keeps its own).
+- `crates/io/src/dxf_ext.rs`: `mod lift;` and its re-export (Task 2.3; the lift xdata writer and reader live in the new `crates/io/src/dxf_ext/lift.rs`, beside `array_xdata`/`read_array`).
+- `crates/io/src/dxf_write/sections.rs`: writes the `LIFT` xdata list on a lift block's BLOCK_RECORD, after the array's (Task 2.3; parameters survive a DXF save).
+- `crates/io/src/dxf_read.rs`: `Rx::block_lifts` and `Rx::lifts_unread`, and one read note when lift parameters could not be read (Task 2.3; a damaged lift opens as a plain block with a warning).
+- `crates/io/src/dxf_read/tables.rs`: reads the `LIFT` list from BLOCK_RECORDs, beside `read_array` (Task 2.3).
+- `crates/io/src/dxf_read/document.rs`: puts the read parameters on the block, or counts them as unreadable, beside the array's (Task 2.3).
+- `crates/io/tests/it/main.rs`: `mod lift_roundtrip;`, above the `#[cfg]` that gates `low_handseed` (Task 2.3; the DXF tests of lift objects, new file).
+- `crates/engine/tests/it/main.rs`: `mod lift_copy;` (Task 2.3; the copy tests of lift objects, new file).
+- `crates/io/tests/it/roundtrip/compare.rs`, `crates/engine/src/spatial.rs` (test), `crates/engine/tests/it/pick_text.rs`: the new `Block::lift` field in exhaustive `Block` literals and patterns (Task 2.3; they list every field).
+- `crates/engine/src/cmd/modify/transform.rs`: `edit_entities` calls `Drawing::unshare_lift` on every copy it makes (Task 2.3; COPY, MIRROR, ROTATE, SCALE and grip copies give a copied lift object its own block; arrays share theirs).
+- `xtask/src/layers.rs`: registers `lift` at L0 after `geom` (Task 2.3; `cadcraft-doc` now depends on it and the layer check needs the crate placed).
+- `crates/io/src/dxf_ext.rs` (Task 2.3 fix round 1): the array's JSON-list xdata encoding is now `json_list_xdata(label, json)` and its reading `json_list_text(xdata, label)` (with `xdata_list_opt`, which tells a missing list from an empty one); `array_xdata`/`read_array`/`xdata_list` call them, and lift objects use the same helpers, so a fix to the encoding reaches both.
+- `crates/engine/src/cmd/gripcmds.rs`: `stretch_grips` calls `Drawing::unshare_lift` on each copy it makes (Task 2.3 fix round 1; stretch-mode grip Copy builds its copies without `edit_entities`).
+- `crates/doc/src/dynblock/apply.rs`: dynamic block variants reset `lift` as they reset `array` (Task 2.3 fix round 1; a variant is not a lift block).
+- `crates/io/src/dxf_read/document.rs` (Task 2.3 fix round 1): the read parameters are kept only when the block's entities still match the saved-geometry fingerprint written with them (`lift::fingerprint_matches`; a record without one is trusted); otherwise a plain block and the same read note. Never compared with the current recipe, so recipe changes keep saved cranes adjustable.
+- `crates/io/src/dxf_write/sections.rs` (Task 2.3 fix round 1): `lift_xdata` also takes the block's entities, to write the `LIFTGEOM` fingerprint list after `LIFT`.
+- `crates/engine/src/cmd.rs`: `mod lift;` and `v.extend(lift::specs());` (Task 2.4; registers `lift.place`, `lift.set` and `lift.inspect`, which live in the new `crates/engine/src/cmd/lift.rs`).
+- `crates/engine/src/file_access/commands.rs`: `lift.place`, `lift.set` and `lift.inspect` in `NO_FILES` (Task 2.4; every registered command must be classified for the automation roots, and these touch no file).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the three lift commands, at the end under a `# craneye:` line (Task 2.4; `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog).
+- `crates/engine/tests/it/main.rs`: `mod lift_commands;` (Task 2.4; the command tests of lift objects and the DWG round trip, new file).
+- `crates/engine/tests/panic_hunt.rs`: two lift-shaped entries in `adversarial()` (Task 2.4; the every-command hostile sweep reaches the lift commands' own fields; the sweep against a drawing that holds a lift object is `hostile_lift_params_never_panic` in the new test file).
+
+Phase 3 (posing and the tool sections).
+
+- `crates/engine/tests/it/main.rs`: `mod lift_tools;` (Task 3.1a; the tests of the `lift.place.<kind>` tool commands, new file).
+- `crates/engine/src/file_access/commands.rs`: the 26 `lift.place.<kind>` ids in `NO_FILES` (Task 3.1a; every registered command must be classified, and these touch no file).
+- `crates/engine/src/cmd/file/pgp.rs`: `MAX_COMMAND_ID_CHARS` 32 → 40 (Task 3.1a; `lift.place.load.vessel_horizontal` is 33 characters, and `every_command_id_fits_the_saved_alias_bound` keeps the bound above the longest id. It only widens the alias-profile size bound derived from it).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the 26 placement tools, at the end under a `# craneye:` line (Task 3.1a; `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog).
+- `crates/ui-egui/src/lib.rs`: `pub mod lift_ui;` (Task 3.1c; the lift tool groups, new files under `crates/ui-egui/src/lift_ui/`).
+- `crates/ui-egui/src/icons.rs`: the variant `Icon::Lift(lift_icons::LiftIcon)`, the child module `#[path = "lift_ui/icons.rs"] pub mod lift_icons;` and one `lift_icons::paint` call in `paint` (Task 3.1c; the lift icons are drawn in their own file with the private `Pen`, so upstream gains three lines instead of 26 variants and arms).
+- `crates/ui-egui/src/palettes.rs` (Task 3.1c): the Drafting tool set lists `lift_ui::tools::LIFT`'s groups ahead of `DRAFTING`'s (Phase 3 ruling 1: Cranes, Rigging, Loads and Site above Draw, no new tab); a group with a `group_icon` draws it after the chevron and moves its name right; a group's large tools are laid out in rows of as many as fit the panel (the ten cranes take three rows; every upstream group still fits one row, so it looks as before).
+- `crates/ui-egui/tests/it/main.rs`: `mod lift_ui;` (Task 3.1c; the tests of the lift tool groups, new file).
+- `ATTRIBUTION.md`: one row per SVG snapshot in `crates/lift/tests/snapshots/` (Task 3.1c fix round 1; Phase 2's generated test snapshots had no rows, so `cargo xtask assets` failed).
+- `crates/ui-egui/src/palettes.rs` (Task 3.1c fix round 1): the large-tool row count comes from `lift_ui::tools::large_per_row`, which counts n buttons with n − 1 gaps, so a group that fit one row upstream still does at exactly its width.
+- `crates/engine/src/blockedit.rs`: `refusal` refuses a lift object's block with `cmd::lift_edit_refusal` before the anonymous-block check (Task 3.1b; the message names the lift object and what to use instead, and pins the refusal should upstream ever open anonymous blocks).
+- `crates/engine/src/cmd/blocks/refedit.rs`: `run_refedit` refuses a lift object with the same message as soon as the reference is known (Task 3.1b; same reason).
+- `crates/engine/src/cmd.rs`: `pub(crate) use lift::edit_refusal as lift_edit_refusal;` (Task 3.1b; the two guards above share one message from the private `lift` module).
+- `crates/engine/src/file_access/commands.rs`: the 12 part commands (`lift.jib.*`, `lift.boom.*`, `lift.counterweight.*`, `lift.superlift.*`) in `NO_FILES` (Task 3.1b).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the 12 part commands, under a `# craneye:` line (Task 3.1b).
+- `crates/engine/tests/it/main.rs`: `mod lift_grips;` (Task 3.2b; the grip edit tests, new file).
+- `crates/engine/src/cmd.rs` and `crates/engine/src/lib.rs`: `pub use lift::lift_grips;` / `pub use cmd::lift_grips;` (Task 3.2b; the UI reads a lift object's grips from `cadcraft_engine::lift_grips`).
+- `crates/engine/src/file_access/commands.rs`: `lift.grip` and `lift.grips` in `NO_FILES` (Task 3.2b).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for `lift.grip` and `lift.grips` (Task 3.2b).
+- `crates/engine/src/file_access/commands.rs` and `crates/ui-egui/src/i18n/zh.tsv`: `lift.radius` in `NO_FILES` and its Chinese label (Task 3.3a; registry-wide tests).
+- `crates/engine/src/cmd.rs`: `mod lift;` → `pub(crate) mod lift;` on its existing marked line (Task 3.4; the session's post-command pass calls `cmd::lift::follow`).
+- `crates/engine/src/session/interactive.rs`: one line in `Session::after_command`, after `assoc::after_command`: `cmd::lift::follow::after_command(self, before, uid);` (Task 3.4; loads and rigging follow their crane's hook in the same undo step as the command that moved the crane).
+- `crates/engine/tests/it/main.rs`: `mod lift_attach;` (Task 3.4; the attachment tests, new file).
+- `crates/engine/src/file_access/commands.rs` and `crates/ui-egui/src/i18n/zh.tsv`: `lift.attach`, `lift.detach` in `NO_FILES` and their Chinese labels (Task 3.4; registry-wide tests).
+- `crates/ui-egui/src/canvas.rs` (Task 3.2c): `lift_grips` cache field beside `dyn_grips`; a click on a lift grip starts the lift grip edit, between the dynamic-grip and ordinary-grip branches, in both click paths; `press_takes` counts a lift grip as owned (so a press on one is not a selection pick).
+- `crates/ui-egui/src/canvas/cycle.rs`: a lift grip under the press is not a selection-cycling pick (Task 3.2c).
+- `crates/ui-egui/src/canvas/grips.rs`: `lift_ui::grips::draw` after `dyngrips::draw` (Task 3.2c; draws the selected cranes' lift grips and the hover tooltip).
+- `crates/ui-egui/src/palettes.rs` (Task 3.3b): `prop_row` and `edit_field` made `pub(crate)`; `properties_section` calls `lift_ui::panel::section` right after reading the selection (the Lift section at the top of Properties when one lift object is selected).
+- `crates/ui-egui/tests/accessibility_names.rs`: new test `lift_section_fields_are_labelled_and_reachable_by_keyboard` (Task 3.3b).
+- `ATTRIBUTION.md`: rows for the four new truck-mounted snapshots (`truck_mounted_{elevation,plan}_pose{2,3}.svg`) (Task 4.2; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new rough-terrain snapshots (`rough_terrain_{elevation,plan}_pose{2,3}.svg`) (Task 4.1; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new mini crawler (spider) snapshots (`mini_spider_{elevation,plan}_pose{2,3}.svg`) (Task 4.5; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new pick-and-carry snapshots (`pick_and_carry_{elevation,plan}_pose{2,3}.svg`) (Task 4.6; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new tower snapshots (`tower_{elevation,plan}_pose{2,3}.svg`) (Task 4.3; `cargo xtask assets`).
+- `ATTRIBUTION.md`: rows for the four new mobile tower snapshots and the third-pose snapshots of the four ported types (`{all_terrain,wheeled_lattice,crawler_lattice,crawler_telescopic}_{elevation,plan}_pose3.svg`, every type now has three poses) (Task 4.4; `cargo xtask assets`).
+- `crates/ui-egui/src/i18n/zh.tsv`: the three jib labels re-keyed to "Fixed fly jib", "Luffing jib", "Swing-away jib", their translations without "（尚未绘制）" (Task 4.7: jibs are drawn).
+- `crates/ui-egui/src/i18n/zh.tsv`: the two superlift labels re-keyed to "Superlift with tray", "Superlift with wagon", their translations without "（尚未绘制）" (Task 4.8: superlifts are drawn).
+
 ## Phase 6 (desktop)
 
 | File | What | Why |
@@ -117,3 +209,23 @@ checks everything the ERP's embed relies on (ready handshake, open, commands, DX
 control WebSocket, origin allow-list); see `tools/web-smoke/README.md`. Last run: 17/17. `SMOKE_DUMP_COMMANDS=<file>` also writes the live command catalogue that
 `tools/command-reference/build.sh <file>` turns into `docs/assistant-reference.md`.
 Re-run it after every change to the web build, the embed relay or the control protocol.
+
+UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
+
+| File | What | Why |
+|---|---|---|
+| `crates/engine/src/settings.rs` | `Settings::default` `measureinit: true` (was false); doc line | Craneye CAD's new drawings are metric: lift objects are drawn in metres, and an inch drawing showed a default crane at ~1,600 units in a 12-unit view, so it could not be seen or picked. The one hook: NEW, QNEW, the native first drawing and (now) the web first drawing all read MEASUREINIT; `new {metric:false}` and MEASUREINIT 0 still give imperial, and an opened file keeps its own header. |
+| `crates/engine/tests/measureinit.rs` | `imperial_by_default` → `metric_by_default` (also checks imperial on request); `an_opened_imperial_drawing_stays_imperial`; `only_zero_or_one` compares with the default; `kept_in_the_profile` saves 0 | Follow the new default without losing what each test guards. |
+| `apps/cadcraft-web/src/main.rs` | Starts from `Session::empty()` and makes the first drawing after the profile is read, in MEASUREINIT's units (none when embedded) | `Session::new()` always made an imperial Drawing1; the desktop app already did this. |
+| `crates/ui-egui/src/options.rs` | `profile_json` writes `"craneyeUnits": 1`; `load_profile` drops MEASUREINIT from a profile without it | A profile saved before the metric default carries upstream's default 0, which nobody chose; without this every existing browser profile turned new drawings imperial again. |
+| `crates/ui-egui/src/chrome.rs` | Start page: "New (metric)" became "New (imperial)" (`new {metric:false}`) | "New" is metric now, so the other choice is imperial. |
+| `crates/ui-egui/tests/it/main.rs` | `mod craneye_defaults;` | Tests of the Craneye defaults the interface keeps (new file). |
+| `crates/ui-egui/src/lib.rs` | `draw`: `skin::note_windows` at the start, the drawing area's rect kept from the CentralPanel, `skin::centre_new_windows` at the end | Dialogs that name no position opened 16 px from the top left of the screen, over the title bar and toolbar (egui's automatic placement); they now open centred on the drawing area. Windows that name a position, follow an anchor or were placed before keep theirs. |
+| `crates/ui-egui/src/{wblock,hatchdlg,bedit,arraydlg,mtext_editor,attedit,textdlg,attentry,dialogs,aliasdlg,managers}.rs`, `crates/ui-egui/src/managers/dimstyle.rs` | Each dialog's OK button is `skin::primary` (13 buttons) | OK was a grey pill like Cancel; it is now the green primary button (accent fill, `accent_fg` text). Orange stays for Save / Save As. |
+| `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | `.stroke(Stroke::NONE)` on the orange Save / Save As | The grey-green control edge (1.2:1 on the orange) looked like a mistake. |
+| `apps/cadcraft-web/src/main.rs` | Start-failure text names `brand::APP_NAME` | Said "CADCraft failed to start". |
+| `crates/ui-egui/src/dialogs.rs` | Drawing Units: `pick` names each drop-down by the label in its row (`labelled_by`) | Its five drop-downs had no accessible name (rule 21); egui_kittest's accessibility check refused the window in the new centring test. |
+| `crates/ui-egui/src/theme.rs` | Dark: `window_stroke` (floating windows, menus, popups) is the controls' edge `craneye.field_edge` #5E7A83 instead of `border` #223A44 (review round 1: #3D7384 was 2.82:1 on the canvas); test `floating_edges_stand_out_in_dark` asserts 3:1 over the canvas, chrome and window fill. Shadows unchanged; docked panels and cards still have none | Over the dark canvas and chrome the black shadow is invisible and the old edge was about 1.3:1, so menus and dialogs melted into what was under them. Light keeps its edge and shadow (the white window already separates from the dark canvas; the shadow separates it from white cards). |
+| `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` (review round 1) | Save / Save As built by `skin::main_action` | `skin::Filled` paints the focus ring egui does not draw on a button with its own fill and no stroke (keyboard focus was invisible). |
+| `crates/ui-egui/src/dialogs.rs` (review round 1) | `pick` sets each Drawing Units drop-down's accessible name ("Type (length)", "Precision (length)", "Type (angle)", "Precision (angle)", "Units to scale inserted content": the visible label first) instead of `labelled_by` | The two Type and two Precision drop-downs had identical names. |
+| `crates/engine/tests/it/main.rs` (Phase 5, Task 5.0) | `mod lift_objects;` | The command tests of loads, rigging and site objects (saved outlines, the drawn label, hostile params), new file. |

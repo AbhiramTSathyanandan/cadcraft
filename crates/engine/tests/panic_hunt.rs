@@ -91,6 +91,9 @@ fn adversarial() -> Vec<Value> {
         json!({"count": -1, "rows": -1, "columns": -1, "levels": -1, "items": -1, "sides": -1, "segments": -1, "index": -1}),
         json!({"name": long, "layer": long, "text": long, "style": long, "mode": long}),
         json!({"name": "\u{0}\u{202e}\u{1f4a5}", "text": r"%%%\P{\H0;", "gradient": {"name": 5, "color1": [1], "angle": "x", "centered": "y"}}),
+        // craneye: lift.place / lift.set / lift.inspect fields (tests/it/lift_commands.rs sweeps them on a drawing with a lift object).
+        json!({"type": "all_terrain", "view": "plan", "at": [1e308, -1e308], "rotation": 1e308, "handle": "1", "params": {"boom": {"lengthM": 1e308, "sections": 1e18, "angleDeg": "x"}, "chassis": {"axles": 99_999_999_999u64}, "jib": {"kind": 5}, "craneType": long}}),
+        json!({"type": "site", "view": "elevation", "at": [0, 0], "params": {"kind": "x", "widthM": -1e308, "nope": 1}}),
     ]
 }
 

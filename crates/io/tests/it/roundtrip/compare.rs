@@ -40,6 +40,7 @@ pub(super) fn model(expected: &Drawing, actual: &Drawing, context: &str) {
             explodable,
             units,
             array,
+            lift, // craneye: lift object parameters
             // Session state (when an xref was read), never in a file.
             xref_stamp: _,
         } = block.as_ref();
@@ -55,6 +56,7 @@ pub(super) fn model(expected: &Drawing, actual: &Drawing, context: &str) {
         equal(explodable, &back.explodable, &path, "explodable");
         equal(units, &back.units, &path, "units");
         equal(array, &back.array, &path, "array");
+        equal(lift, &back.lift, &path, "lift"); // craneye: lift object parameters
         entities(expected, actual, contents, &back.entities, &path);
     }
 }

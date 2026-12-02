@@ -384,7 +384,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ok = ui.button(crate::tl!("OK")).clicked();
+            ok = ui.add(crate::skin::primary(crate::tl!("OK"))).clicked(); // craneye: OK is the green primary button
             cancel = ui.button(crate::tl!("Cancel")).clicked();
             apply_clicked = ui.button(crate::tl!("Apply")).clicked();
         });

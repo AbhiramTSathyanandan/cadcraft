@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="259.89" height="114.09" viewBox="0 0 259.89 114.09" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="69.39" x2="259.89" y2="69.39" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="82.50" y1="0.00" x2="82.50" y2="114.09" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="RearBody" points="20.00,94.09 78.50,94.09 78.50,44.69 20.00,44.69"/>
+<polygon data-piece="Wheel" points="34.00,52.57 55.00,52.57 55.00,44.69 34.00,44.69"/>
+<polygon data-piece="Wheel" points="34.00,94.09 55.00,94.09 55.00,86.22 34.00,86.22"/>
+<circle data-piece="Articulation" cx="82.50" cy="69.39" r="5.00"/>
+</g>
+<g data-part="counterweight">
+<polygon data-piece="Slab" points="20.00,92.09 32.00,92.09 32.00,46.69 20.00,46.69"/>
+</g>
+<g data-part="chassis">
+<polygon data-piece="FrontBody" points="98.31,88.78 143.35,62.78 118.65,20.00 73.61,46.00"/>
+<polygon data-piece="Wheel" points="97.90,41.07 116.09,30.57 112.15,23.75 93.97,34.25"/>
+<polygon data-piece="Wheel" points="118.67,77.03 136.85,66.53 132.91,59.71 114.73,70.21"/>
+<polygon data-piece="DriverCab" points="114.63,77.05 140.62,62.05 117.92,22.73 91.93,37.73"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="36.50,75.39 48.50,75.39 48.50,63.39 36.50,63.39"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="30.91,64.59 151.65,64.59 151.65,74.19 30.91,74.19"/>
+<polygon data-piece="BoomSection" points="113.45,65.02 193.67,65.02 193.67,73.76 113.45,73.76"/>
+<polygon data-piece="BoomSection" points="155.47,65.45 235.69,65.45 235.69,73.33 155.47,73.33"/>
+</g>
+<g data-part="hook">
+<circle data-piece="HookBlock" cx="235.69" cy="69.39" r="4.20"/>
+</g>
+</svg>

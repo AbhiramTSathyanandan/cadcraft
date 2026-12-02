@@ -1105,7 +1105,7 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             preview = ui.button("Preview").on_hover_text("The sheet as these settings plot it").clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 cancel = ui.button("Cancel").clicked();
-                ok |= ui.button("OK").clicked();
+                ok |= ui.add(crate::skin::primary("OK")).clicked(); // craneye: OK is the green primary button
             });
         });
     });

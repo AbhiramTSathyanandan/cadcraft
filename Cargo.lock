@@ -800,6 +800,7 @@ version = "0.21.0"
 dependencies = [
  "cadcraft-color",
  "cadcraft-geom",
+ "cadcraft-lift",
  "craft-dxf",
  "serde",
  "serde_json",
@@ -875,6 +876,15 @@ dependencies = [
  "thiserror 2.0.21",
  "tiff",
  "tiny-skia",
+]
+
+[[package]]
+name = "cadcraft-lift"
+version = "0.21.0"
+dependencies = [
+ "cadcraft-geom",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

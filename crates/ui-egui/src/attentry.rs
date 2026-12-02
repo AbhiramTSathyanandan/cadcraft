@@ -115,7 +115,8 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button(crate::tl!("OK")).clicked() {
+                if ui.add(crate::skin::primary(crate::tl!("OK"))).clicked() {
+                    // craneye: OK is the green primary button
                     done = Done::Ok;
                 }
                 if ui.button(crate::tl!("Cancel")).clicked() {

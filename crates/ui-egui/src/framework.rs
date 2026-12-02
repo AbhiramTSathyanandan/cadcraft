@@ -146,6 +146,11 @@ impl CadApp {
             egui::Theme::Dark => craft_theme::Mode::Dark,
         };
         let root = RootEnv::new().mode(mode).scale(Scale::new(self.options.interface_scale));
+        // craneye: the dock and framework dialogs draw with the Craneye colours and shapes.
+        let root = match crate::skin::craft_theme() {
+            Some(def) => root.library_theme(def),
+            None => root,
+        };
         let app_modal = crate::docking::native_input_blocked(self, ctx).then_some(ViewportId::ROOT);
         FrameInput::new(root).commands(CommandInput::new().overrides(command_overrides())).host(Arc::clone(&self.framework_host)).app_modal(app_modal)
     }

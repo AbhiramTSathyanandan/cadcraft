@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="751.13" height="948.45" viewBox="0 0 751.13 948.45" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="928.45" x2="751.13" y2="928.45" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="160.00" y1="0.00" x2="160.00" y2="948.45" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="outrigger">
+<polygon data-piece="Mat" points="64.00,928.45 256.00,928.45 256.00,927.25 64.00,927.25"/>
+</g>
+<g data-part="chassis">
+<line data-piece="Track" x1="86.00" y1="895.25" x2="234.00" y2="895.25"/>
+<line data-piece="Track" x1="86.00" y1="927.25" x2="234.00" y2="927.25"/>
+<path data-piece="Track" d="M 234.00,927.25 A 16.00 16.00 0 0 0 234.00,895.25"/>
+<path data-piece="Track" d="M 86.00,895.25 A 16.00 16.00 0 0 0 86.00,927.25"/>
+<circle data-piece="TrackWheel" cx="86.00" cy="911.25" r="12.16"/>
+<circle data-piece="TrackWheel" cx="234.00" cy="911.25" r="12.16"/>
+<polygon data-piece="Carbody" points="110.00,895.25 210.00,895.25 210.00,875.25 110.00,875.25"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="68.00,875.25 200.00,875.25 200.00,843.25 68.00,843.25"/>
+<polygon data-piece="CraneCab" points="200.00,875.25 226.00,875.25 226.00,852.15 217.00,833.25 200.00,833.25"/>
+</g>
+<g data-part="counterweight">
+<polygon data-piece="Slab" points="20.00,875.25 68.00,875.25 68.00,861.91 20.00,861.91"/>
+<polygon data-piece="Slab" points="20.00,861.91 68.00,861.91 68.00,848.58 20.00,848.58"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="164.99,864.82 263.04,654.56 302.91,673.16 204.87,883.42"/>
+<polygon data-piece="BoomSection" points="232.29,725.18 281.74,619.15 318.03,636.07 268.58,742.11"/>
+<polygon data-piece="BoomSection" points="250.99,689.77 300.44,583.73 333.14,598.98 283.69,705.02"/>
+<polygon data-piece="BoomSection" points="269.69,654.35 319.13,548.31 348.25,561.89 298.80,667.93"/>
+<polygon data-piece="BoomSection" points="288.39,618.94 337.83,512.90 363.36,524.80 313.91,630.84"/>
+<polygon data-piece="BoomSection" points="307.09,583.52 356.53,477.48 378.47,487.71 329.02,593.75"/>
+<polygon data-piece="BoomSection" points="325.79,548.11 375.23,442.07 393.58,450.62 344.13,556.66"/>
+<polygon data-piece="BoomSection" points="344.49,512.69 393.93,406.65 408.69,413.53 359.24,519.57"/>
+<circle data-piece="BoomHead" cx="401.31" cy="410.09" r="6.40"/>
+<circle data-piece="FootPin" cx="190.00" cy="863.25" r="3.60"/>
+</g>
+<g data-part="jib">
+<line data-piece="JibChord" x1="392.88" y1="403.02" x2="714.28" y2="20.00"/>
+<line data-piece="JibChord" x1="409.74" y1="417.16" x2="731.13" y2="34.14"/>
+<polyline data-piece="JibLacing" points="392.88,403.02 430.95,391.88 435.31,352.46 473.37,341.33 477.73,301.90 515.80,290.77 520.15,251.35 558.22,240.21 562.58,200.79 600.64,189.65 605.00,150.23 643.07,139.09 647.43,99.67 685.49,88.53 689.85,49.11 727.92,37.97"/>
+<line data-piece="JibLacing" x1="392.88" y1="403.02" x2="409.74" y2="417.16"/>
+<line data-piece="JibLacing" x1="714.28" y1="20.00" x2="731.13" y2="34.14"/>
+<circle data-piece="JibHinge" cx="401.31" cy="410.09" r="5.00"/>
+<line data-piece="JibStrut" x1="401.31" y1="410.09" x2="391.17" y2="362.09"/>
+<line data-piece="JibStay" x1="391.17" y1="362.09" x2="722.70" y2="27.07"/>
+</g>
+<g data-part="hook">
+<line data-piece="HoistLine" x1="720.90" y1="31.07" x2="719.10" y2="77.07"/>
+<line data-piece="HoistLine" x1="722.10" y1="31.07" x2="721.50" y2="77.07"/>
+<line data-piece="HoistLine" x1="723.30" y1="31.07" x2="723.90" y2="77.07"/>
+<line data-piece="HoistLine" x1="724.50" y1="31.07" x2="726.30" y2="77.07"/>
+<polygon data-piece="HookBlock" points="715.70,97.07 729.70,97.07 729.70,77.07 715.70,77.07"/>
+<line data-piece="Hook" x1="726.70" y1="97.07" x2="726.70" y2="103.07"/>
+<path data-piece="Hook" d="M 718.70,103.07 A 4.00 4.00 0 0 0 726.70,103.07"/>
+<line data-piece="Hook" x1="718.70" y1="103.07" x2="718.70" y2="100.67"/>
+</g>
+</svg>

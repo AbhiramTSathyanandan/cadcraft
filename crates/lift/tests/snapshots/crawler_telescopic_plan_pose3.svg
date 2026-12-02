@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320.00" height="749.70" viewBox="0 0 320.00 749.70" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="589.70" x2="320.00" y2="589.70" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="160.00" y1="0.00" x2="160.00" y2="749.70" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="outrigger">
+<polygon data-piece="Mat" points="64.00,537.70 256.00,537.70 256.00,501.70 64.00,501.70"/>
+<polygon data-piece="Mat" points="64.00,677.70 256.00,677.70 256.00,641.70 64.00,641.70"/>
+</g>
+<g data-part="chassis">
+<polygon data-piece="Track" points="70.00,531.70 250.00,531.70 250.00,507.70 70.00,507.70"/>
+<polygon data-piece="Track" points="70.00,671.70 250.00,671.70 250.00,647.70 70.00,647.70"/>
+<polygon data-piece="Carbody" points="110.00,647.70 210.00,647.70 210.00,531.70 110.00,531.70"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="188.00,681.70 188.00,557.70 132.00,557.70 132.00,681.70"/>
+<polygon data-piece="CraneCab" points="149.00,583.70 149.00,549.70 134.00,549.70 134.00,583.70"/>
+</g>
+<g data-part="counterweight">
+<polyline data-piece="Slab" points="132.00,726.87 132.00,681.70 188.00,681.70 188.00,726.87"/>
+<path data-piece="Slab" d="M 132.00,726.87 A 140.00 140.00 0 0 0 188.00,726.87"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="142.40,564.77 142.40,466.73 177.60,466.73 177.60,564.77"/>
+<polygon data-piece="BoomSection" points="143.98,499.27 143.98,449.82 176.02,449.82 176.02,499.27"/>
+<polygon data-piece="BoomSection" points="145.57,482.36 145.57,432.92 174.43,432.92 174.43,482.36"/>
+<polygon data-piece="BoomSection" points="147.15,465.46 147.15,416.01 172.85,416.01 172.85,465.46"/>
+<polygon data-piece="BoomSection" points="148.74,448.55 148.74,399.11 171.26,399.11 171.26,448.55"/>
+<polygon data-piece="BoomSection" points="150.32,431.65 150.32,382.20 169.68,382.20 169.68,431.65"/>
+<polygon data-piece="BoomSection" points="151.90,414.74 151.90,365.30 168.10,365.30 168.10,414.74"/>
+<polygon data-piece="BoomSection" points="153.49,397.84 153.49,348.39 166.51,348.39 166.51,397.84"/>
+</g>
+<g data-part="jib">
+<line data-piece="JibChord" x1="151.20" y1="348.39" x2="151.20" y2="27.00"/>
+<line data-piece="JibChord" x1="168.80" y1="348.39" x2="168.80" y2="27.00"/>
+<polyline data-piece="JibLacing" points="151.20,348.39 168.80,331.42 151.20,314.45 168.80,297.49 151.20,280.52 168.80,263.55 151.20,246.58 168.80,229.61 151.20,212.64 168.80,195.67 151.20,178.70 168.80,161.73 151.20,144.76 168.80,127.79 151.20,110.82 168.80,93.85 151.20,76.88 168.80,59.91 151.20,42.94"/>
+<line data-piece="JibLacing" x1="151.20" y1="348.39" x2="168.80" y2="348.39"/>
+<line data-piece="JibLacing" x1="151.20" y1="27.00" x2="168.80" y2="27.00"/>
+</g>
+<g data-part="hook">
+<circle data-piece="HookBlock" cx="160.00" cy="27.00" r="7.00"/>
+</g>
+</svg>

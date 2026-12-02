@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190.89" height="141.72" viewBox="0 0 190.89 141.72" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="70.86" x2="190.89" y2="70.86" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="71.30" y1="0.00" x2="71.30" y2="141.72" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="Carbody" points="43.30,78.36 99.30,78.36 99.30,63.36 43.30,63.36"/>
+<polygon data-piece="Track" points="50.30,67.36 92.30,67.36 92.30,63.36 50.30,63.36"/>
+<polygon data-piece="Track" points="50.30,78.36 92.30,78.36 92.30,74.36 50.30,74.36"/>
+</g>
+<g data-part="outrigger">
+<line data-piece="Leg" x1="96.30" y1="63.36" x2="119.61" y2="23.00"/>
+<polygon data-piece="OutriggerPad" points="116.61,26.00 122.61,26.00 122.61,20.00 116.61,20.00"/>
+<line data-piece="Leg" x1="96.30" y1="78.36" x2="119.61" y2="118.72"/>
+<polygon data-piece="OutriggerPad" points="116.61,121.72 122.61,121.72 122.61,115.72 116.61,115.72"/>
+<line data-piece="Leg" x1="46.30" y1="63.36" x2="23.00" y2="23.00"/>
+<polygon data-piece="OutriggerPad" points="20.00,26.00 26.00,26.00 26.00,20.00 20.00,20.00"/>
+<line data-piece="Leg" x1="46.30" y1="78.36" x2="23.00" y2="118.72"/>
+<polygon data-piece="OutriggerPad" points="20.00,121.72 26.00,121.72 26.00,115.72 20.00,115.72"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="53.30,76.86 81.30,76.86 81.30,64.86 53.30,64.86"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="46.82,68.46 89.24,68.46 89.24,73.26 46.82,73.26"/>
+<polygon data-piece="BoomSection" points="77.36,68.68 109.04,68.68 109.04,73.05 77.36,73.05"/>
+<polygon data-piece="BoomSection" points="97.16,68.89 128.84,68.89 128.84,72.83 97.16,72.83"/>
+<polygon data-piece="BoomSection" points="116.96,69.11 148.64,69.11 148.64,72.61 116.96,72.61"/>
+<polygon data-piece="BoomSection" points="136.76,69.33 168.44,69.33 168.44,72.40 136.76,72.40"/>
+</g>
+<g data-part="hook">
+<circle data-piece="HookBlock" cx="168.44" cy="70.86" r="2.45"/>
+</g>
+</svg>

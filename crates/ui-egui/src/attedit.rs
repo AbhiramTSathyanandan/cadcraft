@@ -249,7 +249,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let dirty = !changed(&st.rows).is_empty();
-                if ui.button(crate::tl!("OK")).clicked() {
+                if ui.add(crate::skin::primary(crate::tl!("OK"))).clicked() {
+                    // craneye: OK is the green primary button
                     choice = Some("ok");
                 }
                 if ui.button(crate::tl!("Cancel")).clicked() {

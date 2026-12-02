@@ -1529,3 +1529,61 @@ menu	View	视图
 
 # ArtCraft feature naming
 	Additional Tools	其他工具
+
+# craneye: Craneye CAD lift object commands (crates/engine/src/cmd/lift.rs)
+	Place Lift Object	放置吊装对象
+	Change Lift Object	修改吊装对象
+	Inspect Lift Object	查看吊装对象
+
+# craneye: Craneye CAD lift placement tools (crates/engine/src/cmd/lift/place.rs)
+	All-terrain crane	全地面起重机
+	Rough-terrain crane	越野轮胎起重机
+	Truck-mounted crane	汽车起重机
+	Crawler crane, lattice boom	履带起重机（桁架臂）
+	Crawler crane, telescopic boom	履带起重机（伸缩臂）
+	Wheeled lattice-boom crane	轮式桁架臂起重机
+	Tower crane	塔式起重机
+	Mobile tower crane	移动式塔式起重机
+	Mini crawler (spider) crane	微型履带（蜘蛛）起重机
+	Pick-and-carry crane	吊运行驶起重机
+	Box load	箱形载荷
+	Horizontal vessel	卧式容器
+	Vertical vessel	立式容器
+	Beam	梁
+	Module	模块
+	Two-leg sling	双腿吊索
+	Four-leg sling	四腿吊索
+	Shackle	卸扣
+	Spreader beam	撑杆式吊梁
+	Lifting beam	吊梁
+	Building	建筑物
+	Pipe rack	管廊
+	Tank	储罐
+	Fence	围栏
+	Road	道路
+	Ground line	地面线
+
+# craneye: Craneye CAD lift part commands (crates/engine/src/cmd/lift/parts.rs)
+	Fixed fly jib	固定副臂
+	Luffing jib	动臂式副臂
+	Swing-away jib	折叠式副臂
+	Remove jib	移除副臂
+	Add a boom section	增加一节吊臂
+	Remove a boom section	减少一节吊臂
+	Add a counterweight slab	增加一块配重
+	Remove a counterweight slab	减少一块配重
+	Carbody counterweight on or off	车身配重开关
+	Superlift with tray	带托盘的超起装置
+	Superlift with wagon	带拖车的超起装置
+	Remove superlift	移除超起装置
+
+# craneye: Craneye CAD lift grip commands (crates/engine/src/cmd/lift/grip.rs)
+	Move Lift Grip	移动吊装夹点
+	List Lift Grips	列出吊装夹点
+
+# craneye: Craneye CAD lift.radius (crates/engine/src/cmd/lift/radius.rs)
+	Set Lift Radius	设置吊装半径
+
+# craneye: Craneye CAD hanging loads (crates/engine/src/cmd/lift/attach.rs)
+	Attach to Hook	挂到吊钩
+	Detach from Hook	从吊钩取下

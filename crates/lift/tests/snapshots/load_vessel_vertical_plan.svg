@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="84.00" height="80.00" viewBox="0 0 84.00 80.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="40.00" x2="84.00" y2="40.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="42.00" y1="0.00" x2="42.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="load">
+<circle data-piece="Shell" cx="42.00" cy="40.00" r="20.00"/>
+<circle data-piece="Head" cx="42.00" cy="40.00" r="16.00"/>
+<circle data-piece="Lug" cx="22.00" cy="40.00" r="2.00"/>
+<circle data-piece="Lug" cx="62.00" cy="40.00" r="2.00"/>
+<text data-piece="Label" x="42.00" y="40.00" font-size="5.03" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+</g>
+</svg>

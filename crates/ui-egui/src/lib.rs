@@ -24,7 +24,6 @@ pub mod attentry;
 pub mod autosave;
 pub mod bedit;
 pub mod brand; // craneye: Craneye CAD identity (new file)
-pub mod typeface; // craneye: Zalando Sans interface font (new file)
 pub mod desktop_session; // craneye: stage and account line for About (new file)
 pub mod canvas;
 pub mod capture;
@@ -40,6 +39,8 @@ pub mod docking;
 mod drawing_fonts;
 pub mod fault;
 pub mod framework;
+pub mod skin; // craneye: the Craneye design's chrome, cards and pills (new file)
+pub mod typeface; // craneye: Zalando Sans interface font (new file)
 // The Find and Replace window behind the FIND command.
 pub mod arraydlg;
 pub mod finddlg;
@@ -64,6 +65,7 @@ pub mod i18n;
 pub mod icons;
 pub mod keys;
 pub mod layers;
+pub mod lift_ui; // craneye: the lift tool groups of the Tool Sets (new files)
 pub mod managers;
 pub mod menus;
 pub mod modal;
@@ -1173,6 +1175,7 @@ impl CadApp {
             self.shown_theme = Some(shown);
             self.shown_follows_system = follows_system;
         }
+        skin::sync_heading(ctx); // craneye: semibold titles once the weight is installed
         // Resolved every frame too, so a System choice follows the OS setting live.
         let animate = self.shows_animations();
         if self.shown_animations != Some(animate) {
@@ -1215,22 +1218,24 @@ impl CadApp {
         let t0 = now_ms();
         self.sync_bars();
         control::begin_frame(ui.ctx());
+        skin::note_windows(ui.ctx()); // craneye: new dialogs open centred (see centre_new_windows)
         let t = theme::Tokens::get();
-        chrome::title_and_toolbar(self, ui);
+        // craneye: the bars are the design's dark chrome (`skin::on_bar`).
+        skin::on_bar(|| chrome::title_and_toolbar(self, ui));
         if self.ui.in_window_menu {
-            menus::menu_bar(self, ui);
+            skin::on_bar(|| menus::menu_bar(self, ui));
         }
         if self.ui.show_status_bar {
-            chrome::status_bar(self, ui);
+            skin::on_bar(|| chrome::status_bar(self, ui));
         }
         if self.ui.show_file_tabs {
-            chrome::file_tabs(self, ui);
+            skin::on_bar(|| chrome::file_tabs(self, ui));
         }
         let has_doc = !self.session.docs.is_empty() && !self.ui.start_tab;
         if has_doc && !self.ui.show_toolsets {
-            palettes::toolsets_strip(self, ui);
+            skin::on_bar(|| palettes::toolsets_strip(self, ui));
         }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+        let drawing_area = egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             if has_doc {
                 docking::show(self, ui);
             } else {
@@ -1238,6 +1243,7 @@ impl CadApp {
                 chrome::start_page(self, ui);
             }
         });
+        let drawing_area = drawing_area.response.rect; // craneye: where new dialogs are centred
         self.opening.show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, ui.ctx());
@@ -1249,6 +1255,7 @@ impl CadApp {
         autosave::gpu_notice(self, ui.ctx());
         autosave::failure_notice(self, ui.ctx());
         self.run_framework_dialogs(ui);
+        skin::centre_new_windows(ui.ctx(), drawing_area); // craneye: not jammed in the top-left corner
         self.frame_ms = now_ms() - t0;
     }
 
@@ -1470,27 +1477,28 @@ mod tests {
     #[test]
     fn theme_choice_persists_and_drives_tokens() {
         let mut a = app();
-        assert_eq!(a.ui.theme, ThemePref::System, "default follows the system"); // craneye: was Dark
+        assert_eq!(a.ui.theme, ThemePref::Light, "default is the Craneye light look"); // craneye: was Dark
         assert!(a.run("ui.theme", json!({ "theme": "Purple" })).is_err());
-        assert_eq!(a.run("ui.theme", json!({ "theme": "light" })).ok(), Some(json!({ "theme": "light", "shown": "light" })));
+        // craneye: a saved Dark choice is still respected (the choice saved is no longer the default).
+        assert_eq!(a.run("ui.theme", json!({ "theme": "dark" })).ok(), Some(json!({ "theme": "dark", "shown": "dark" })));
         // Saved and restored by the host.
         let mut b = app();
         b.load_prefs(&a.prefs_json());
-        assert_eq!(b.ui.theme, ThemePref::Light);
+        assert_eq!(b.ui.theme, ThemePref::Dark);
         b.load_prefs("not json");
         b.load_prefs(r#"{"theme": "sepia"}"#);
-        assert_eq!(b.ui.theme, ThemePref::Light, "bad prefs are ignored");
+        assert_eq!(b.ui.theme, ThemePref::Dark, "bad prefs are ignored");
         // A fixed choice ignores the OS; the tokens and egui follow the choice.
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
-        frame(&mut b, &ctx, Some(egui::Theme::Dark));
-        assert_eq!(Tokens::get(), Tokens::LIGHT);
-        assert_eq!(ctx.theme(), egui::Theme::Light);
-        // The menu items reach the same setting; so does `ui.set` (the UiState JSON).
-        b.start("ui.theme.dark");
         frame(&mut b, &ctx, Some(egui::Theme::Light));
         assert_eq!(Tokens::get(), Tokens::DARK);
         assert_eq!(ctx.theme(), egui::Theme::Dark);
+        // The menu items reach the same setting; so does `ui.set` (the UiState JSON).
+        b.start("ui.theme.light");
+        frame(&mut b, &ctx, Some(egui::Theme::Dark));
+        assert_eq!(Tokens::get(), Tokens::LIGHT);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
         let ui: UiState = serde_json::from_value(json!({ "theme": "system" })).unwrap_or_default();
         assert_eq!(ui.theme, ThemePref::System);
     }

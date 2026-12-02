@@ -327,6 +327,10 @@ fn index_table_handles(recs: &[(String, &[Tag])], rx: &mut Rx) {
                 if let Some(array) = crate::dxf_ext::read_array(tags) {
                     rx.block_arrays.insert(name.to_ascii_uppercase(), array);
                 }
+                // craneye: lift object parameters, beside the array's.
+                if let Some(lift) = crate::dxf_ext::read_lift(tags) {
+                    rx.block_lifts.insert(name.to_ascii_uppercase(), lift);
+                }
                 rx.brs.insert(handle.trim().to_ascii_uppercase(), name);
             }
             "LTYPE" => {

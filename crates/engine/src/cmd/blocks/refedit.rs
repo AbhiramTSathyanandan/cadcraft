@@ -372,6 +372,9 @@ fn run_refedit(s: &mut Session, p: &Value) -> Result<Value> {
         Some(EntityKind::Insert(i)) => (i.clone(), d.space_of(ih).ok_or_else(|| bad("refedit", "the reference is in no space"))?),
         _ => return Err(bad("refedit", "select a block reference")),
     };
+    if d.lift_of(ih).is_some() {
+        return Err(bad("refedit", crate::cmd::lift_edit_refusal(&ins.block))); // craneye: a lift object says what to use instead
+    }
     // A dynamic block reference shows an anonymous copy (`*U12`) made for its values.
     if let Some(r) = cadcraft_doc::dynblock::reference(d, ih) {
         return Err(bad(

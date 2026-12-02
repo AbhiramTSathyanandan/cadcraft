@@ -25,6 +25,9 @@ mod inquiry;
 pub mod interface;
 mod layer;
 mod layout;
+pub(crate) mod lift; // craneye: lift.place, lift.set, lift.inspect (crates/engine/src/cmd/lift.rs); crate-visible for the follow pass
+pub(crate) use lift::edit_refusal as lift_edit_refusal; // craneye: BEDIT and REFEDIT refuse lift objects with this
+pub use lift::lift_grips; // craneye: where a lift object's grips are, for the UI
 mod lisp;
 mod merge;
 mod mleader_content;
@@ -223,6 +226,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(txt2mtxt::specs());
         v.extend(constraints::specs());
         v.extend(lisp::specs());
+        v.extend(lift::specs()); // craneye: lift object commands
         v
     })
 }

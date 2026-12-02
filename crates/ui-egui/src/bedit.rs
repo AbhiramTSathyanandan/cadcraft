@@ -231,7 +231,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                     if ui.button(crate::tl!("Cancel")).clicked() {
                         cancel = true;
                     }
-                    if ui.add_enabled(!typed.is_empty(), egui::Button::new(crate::tl!("OK"))).clicked() {
+                    if ui.add_enabled(!typed.is_empty(), crate::skin::primary(crate::tl!("OK"))).clicked() {
+                        // craneye: OK is the green primary button
                         ok = true;
                     }
                 });

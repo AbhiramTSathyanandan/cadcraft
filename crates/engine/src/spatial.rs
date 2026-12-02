@@ -430,6 +430,7 @@ mod tests {
             units: 0,
             scale_uniformly: false,
             array: None,
+            lift: None, // craneye: lift object parameters
             xref_stamp: None,
         };
         blk.entities

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="343.70" height="99.00" viewBox="0 0 343.70 99.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="79.00" x2="343.70" y2="79.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="82.50" y1="0.00" x2="82.50" y2="99.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="RearBody" points="20.00,70.00 78.50,70.00 78.50,47.00 20.00,47.00"/>
+<polygon data-piece="FrontBody" points="86.50,70.00 138.50,70.00 138.50,53.00 86.50,53.00"/>
+<circle data-piece="Articulation" cx="82.50" cy="63.00" r="5.00"/>
+<circle data-piece="Wheel" cx="120.50" cy="68.50" r="10.50"/>
+<circle data-piece="Hub" cx="120.50" cy="68.50" r="4.73"/>
+<circle data-piece="Wheel" cx="44.50" cy="68.50" r="10.50"/>
+<circle data-piece="Hub" cx="44.50" cy="68.50" r="4.73"/>
+<polygon data-piece="DriverCab" points="138.50,53.00 138.50,37.00 135.50,34.00 106.50,34.00 106.50,53.00"/>
+</g>
+<g data-part="counterweight">
+<polygon data-piece="Slab" points="20.00,47.00 32.00,47.00 32.00,35.00 20.00,35.00"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="36.50,47.00 48.50,47.00 48.50,26.00 36.50,26.00"/>
+</g>
+<g data-part="boom">
+<polygon data-piece="BoomSection" points="30.50,20.00 155.50,20.00 155.50,32.00 30.50,32.00"/>
+<polygon data-piece="BoomSection" points="130.15,20.54 237.50,20.54 237.50,31.46 130.15,31.46"/>
+<polygon data-piece="BoomSection" points="212.15,21.08 319.50,21.08 319.50,30.92 212.15,30.92"/>
+<circle data-piece="BoomHead" cx="319.50" cy="26.00" r="3.84"/>
+<circle data-piece="FootPin" cx="42.50" cy="26.00" r="3.60"/>
+</g>
+<g data-part="hook">
+<line data-piece="HoistLine" x1="317.70" y1="28.40" x2="317.34" y2="61.00"/>
+<line data-piece="HoistLine" x1="318.90" y1="28.40" x2="318.78" y2="61.00"/>
+<line data-piece="HoistLine" x1="320.10" y1="28.40" x2="320.22" y2="61.00"/>
+<line data-piece="HoistLine" x1="321.30" y1="28.40" x2="321.66" y2="61.00"/>
+<polygon data-piece="HookBlock" points="315.30,73.00 323.70,73.00 323.70,61.00 315.30,61.00"/>
+<line data-piece="Hook" x1="321.90" y1="73.00" x2="321.90" y2="76.60"/>
+<path data-piece="Hook" d="M 317.10,76.60 A 2.40 2.40 0 0 0 321.90,76.60"/>
+<line data-piece="Hook" x1="317.10" y1="76.60" x2="317.10" y2="75.16"/>
+</g>
+</svg>

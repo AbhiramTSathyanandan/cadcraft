@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="124.00" height="84.00" viewBox="0 0 124.00 84.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="42.00" x2="124.00" y2="42.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="62.00" y1="0.00" x2="62.00" y2="84.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="load">
+<polygon data-piece="Outline" points="22.00,62.00 102.00,62.00 102.00,22.00 22.00,22.00"/>
+<line data-piece="FrameMember" x1="42.00" y1="62.00" x2="42.00" y2="22.00"/>
+<line data-piece="FrameMember" x1="62.00" y1="62.00" x2="62.00" y2="22.00"/>
+<line data-piece="FrameMember" x1="82.00" y1="62.00" x2="82.00" y2="22.00"/>
+<circle data-piece="Lug" cx="102.00" cy="22.00" r="2.00"/>
+<circle data-piece="Lug" cx="22.00" cy="22.00" r="2.00"/>
+<circle data-piece="Lug" cx="22.00" cy="62.00" r="2.00"/>
+<circle data-piece="Lug" cx="102.00" cy="62.00" r="2.00"/>
+<text data-piece="Label" x="62.00" y="42.00" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+</g>
+</svg>

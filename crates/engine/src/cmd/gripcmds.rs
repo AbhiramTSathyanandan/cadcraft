@@ -305,6 +305,7 @@ pub(super) fn stretch_grips(s: &mut Session, hot: &[(Handle, usize)], others: &[
                 st.push(Entity { handle: nh, kind: k, ..e });
                 out.push(nh);
             }
+            d.unshare_lift(nh); // craneye: a copied lift object gets a block of its own
         } else {
             d.modify_entity(h, |e| e.kind = k)?;
             out.push(h);

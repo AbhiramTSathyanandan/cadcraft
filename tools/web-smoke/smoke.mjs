@@ -442,8 +442,11 @@ async function main() {
       assert(m.data.name === "plan.dxf", `name ${m.data.name}`);
       const dxf = b64ToText(m.data.bytes.b64);
       assert(/^\s*0\s+SECTION/.test(dxf) && dxf.includes("CIRCLE"), "not a DXF holding the circle");
+      // Keeps a drawing saved by this build, so the next build can be checked against it (SMOKE_OPEN_DXF).
+      if (process.env.SMOKE_SAVE_DXF) fs.writeFileSync(process.env.SMOKE_SAVE_DXF, dxf);
       return `${m.data.name}, ${m.data.bytes.byteLength} bytes`;
     });
+
 
     // Every control method the ERP's drawing assistant maps its tools to (cad-assist.ts toolToControl).
     await check("the assistant's tool mappings (cmdline.input/script/key, engine.commands {filter}, drawing.inspect, zoom e) all answer ok:true", async () => {
@@ -500,6 +503,82 @@ async function main() {
       assert(n > 0, "no cadcraft:dirty message at all");
       return `${n} message(s)`;
     });
+
+    // Lift objects (Phase 2): place a crane, re-pose it, and keep it adjustable through a DXF save and reopen.
+    await check("lift.place, lift.set and lift.inspect pose a crane, and it stays adjustable after a DXF save and reopen", async () => {
+      const x = async (command, params) => {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+        assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        return r.result;
+      };
+      // The tool-set buttons run lift.place.<kind>; their JSON form must place the same objects.
+      for (const tool of ["lift.place.crawler_lattice", "lift.place.load.box", "lift.place.site.ground_line"]) {
+        const t = await x(tool, { at: [120, 0] });
+        assert(t && t.handle, `${tool} returned ${JSON.stringify(t)}`);
+      }
+      const placed = await x("lift.place", { type: "all_terrain", view: "elevation", at: [60, 0] });
+      const handle = placed && placed.handle;
+      assert(handle, `lift.place returned ${JSON.stringify(placed)}`);
+      const before = await x("lift.inspect", { handle });
+      const boomAngle = (p) => JSON.stringify(p).match(/"angleDeg":\s*(-?[\d.]+)/);
+      const a0 = boomAngle(before.params);
+      assert(a0, `no boom angle in ${JSON.stringify(before.params).slice(0, 300)}`);
+      const target = Number(a0[1]) > 50 ? 35 : 65;
+      await x("lift.set", { handle, params: { boom: { angleDeg: target } } });
+      const after = await x("lift.inspect", { handle });
+      assert(Number(boomAngle(after.params)[1]) === target, `boom angle is ${boomAngle(after.params)[1]}, asked ${target}`);
+      assert(JSON.stringify(after.anchors) !== JSON.stringify(before.anchors), "the anchors did not move, so the crane was not redrawn");
+      const saved = await x("document.bytes", { format: "dxf" });
+      const dxf = b64ToText(saved.data);
+      assert(dxf.includes("LIFT"), "the saved DXF carries no LIFT parameters");
+      if (process.env.SMOKE_SAVE_LIFT_DXF) fs.writeFileSync(process.env.SMOKE_SAVE_LIFT_DXF, dxf);
+      // Pose it again without saving, so only the reopened file can bring the saved angle back.
+      const unsaved = target === 35 ? 50 : 20;
+      await x("lift.set", { handle, params: { boom: { angleDeg: unsaved } } });
+      await ev(`__open('lift.dxf', ${JSON.stringify(dxf)}); true`, false);
+      let reopened = null;
+      for (let i = 0; i < 200 && !reopened; i++) {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle } })})`);
+        if (r.ok === true && Number((boomAngle(r.result.params) || [])[1]) === target) reopened = r.result;
+        else await sleep(150);
+      }
+      assert(reopened, `after reopening the saved DXF, lift.inspect does not report the saved ${target}° crane`);
+      return `handle ${handle}: boom ${a0[1]}° → ${target}°, kept through DXF`;
+    });
+
+    // A drawing an earlier build saved must still open: SMOKE_OPEN_DXF names one (made with SMOKE_SAVE_DXF).
+    if (process.env.SMOKE_OPEN_DXF) {
+      await check("a drawing saved by an earlier build opens with the same entities and saves again", async () => {
+        const old = fs.readFileSync(process.env.SMOKE_OPEN_DXF, "utf8");
+        const section = old.split(/\n\s*ENTITIES\s*\r?\n/)[1] || "";
+        const body = section.split(/\n\s*ENDSEC\s*\r?\n/)[0];
+        const kinds = (("\n" + body).match(/\n\s*0\s*\r?\n([A-Z_]+)\s*\r?\n/g) || []).map((s) => s.trim().split(/\s+/).pop()).sort();
+        assert(kinds.length > 0, "the saved drawing has no entities to compare");
+        await ev(`__open('old.dxf', ${JSON.stringify(old)}); true`, false);
+        let got = [];
+        for (let i = 0; i < 200; i++) {
+          const r = await ev(`__cmd('drawing.inspect', {entities: true, limit: 500})`);
+          got = ((r.ok && r.result.entities) || []).map((e) => e.type.toUpperCase().replace("BLOCK REFERENCE", "INSERT")).sort();
+          if (got.length === kinds.length) break;
+          await sleep(150);
+        }
+        assert(JSON.stringify(got) === JSON.stringify(kinds), `file has ${kinds.join(",")}; editor shows ${got.join(",")}`);
+        const r = await ev(`__cmd('engine.execute', {command: 'document.bytes', params: {format: 'dxf'}}, 60000)`);
+        assert(r.ok === true && b64ToText(r.result.data).includes("ENTITIES"), JSON.stringify(r).slice(0, 300));
+        // A crane an earlier build saved must still be a crane: lift.inspect answers for its reference.
+        if (old.includes("LIFT")) {
+          const ins = await ev(`__cmd('drawing.inspect', {entities: true, limit: 500})`);
+          const refs = ((ins.ok && ins.result.entities) || []).filter((e) => /insert|reference/i.test(e.type));
+          let lifts = 0;
+          for (const e of refs) {
+            const q = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle: e.handle } })})`);
+            if (q.ok === true) lifts++;
+          }
+          assert(lifts > 0, `the file carries LIFT data but none of its ${refs.length} block references answers lift.inspect`);
+        }
+        return `${kinds.length} entities: ${[...new Set(kinds)].join(", ")}`;
+      });
+    }
   }
 
   // ---- the control WebSocket through the relay ----

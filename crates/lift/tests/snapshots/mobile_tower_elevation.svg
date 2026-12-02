@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1048.80" height="610.00" viewBox="0 0 1048.80 610.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="590.00" x2="1048.80" y2="590.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="128.80" y1="0.00" x2="128.80" y2="610.00" stroke="#999" stroke-dasharray="4 4"/>
+<g data-part="chassis">
+<polygon data-piece="CarrierBody" points="20.00,574.00 338.80,574.00 338.80,568.00 20.00,568.00"/>
+<circle data-piece="Wheel" cx="306.80" cy="576.00" r="11.00"/>
+<circle data-piece="Hub" cx="306.80" cy="576.00" r="4.95"/>
+<circle data-piece="Wheel" cx="270.80" cy="576.00" r="11.00"/>
+<circle data-piece="Hub" cx="270.80" cy="576.00" r="4.95"/>
+<circle data-piece="Wheel" cx="176.80" cy="576.00" r="11.00"/>
+<circle data-piece="Hub" cx="176.80" cy="576.00" r="4.95"/>
+<circle data-piece="Wheel" cx="146.80" cy="576.00" r="11.00"/>
+<circle data-piece="Hub" cx="146.80" cy="576.00" r="4.95"/>
+<polygon data-piece="DriverCab" points="338.80,568.00 338.80,533.00 335.80,530.00 290.80,530.00 290.80,568.00"/>
+<polygon data-piece="SubFrame" points="20.00,568.00 284.80,568.00 284.80,552.00 20.00,552.00"/>
+</g>
+<g data-part="outrigger">
+<polygon data-piece="OutriggerPad" points="194.80,590.00 208.80,590.00 208.80,587.60 194.80,587.60"/>
+<polygon data-piece="OutriggerJack" points="198.20,587.60 205.40,587.60 205.40,556.00 198.20,556.00"/>
+<polygon data-piece="OutriggerPad" points="48.80,590.00 62.80,590.00 62.80,587.60 48.80,587.60"/>
+<polygon data-piece="OutriggerJack" points="52.20,587.60 59.40,587.60 59.40,556.00 52.20,556.00"/>
+</g>
+<g data-part="superstructure">
+<polygon data-piece="House" points="68.80,552.00 158.80,552.00 158.80,534.00 68.80,534.00"/>
+<line data-piece="Mast" x1="116.80" y1="534.00" x2="116.80" y2="40.00"/>
+<line data-piece="Mast" x1="140.80" y1="534.00" x2="140.80" y2="40.00"/>
+<polyline data-piece="MastLacing" points="116.80,534.00 140.80,510.48 116.80,486.95 140.80,463.43 116.80,439.90 140.80,416.38 116.80,392.86 140.80,369.33 116.80,345.81 140.80,322.29 116.80,298.76 140.80,275.24 116.80,251.71 140.80,228.19 116.80,204.67 140.80,181.14 116.80,157.62 140.80,134.10 116.80,110.57 140.80,87.05 116.80,63.52 140.80,40.00"/>
+<line data-piece="Mast" x1="116.80" y1="40.00" x2="140.80" y2="40.00"/>
+<circle data-piece="MastHinge" cx="140.80" cy="287.00" r="6.00"/>
+</g>
+<g data-part="counterweight">
+<polygon data-piece="Slab" points="68.80,534.00 96.80,534.00 96.80,522.00 68.80,522.00"/>
+<polygon data-piece="Slab" points="68.80,522.00 96.80,522.00 96.80,510.00 68.80,510.00"/>
+</g>
+<g data-part="boom">
+<line data-piece="Chord" x1="128.80" y1="20.00" x2="1028.80" y2="20.00"/>
+<line data-piece="Chord" x1="128.80" y1="40.00" x2="1028.80" y2="40.00"/>
+<polyline data-piece="Lacing" points="128.80,20.00 148.80,40.00 168.80,20.00 188.80,40.00 208.80,20.00 228.80,40.00 248.80,20.00 268.80,40.00 288.80,20.00 308.80,40.00 328.80,20.00 348.80,40.00 368.80,20.00 388.80,40.00 408.80,20.00 428.80,40.00 448.80,20.00 468.80,40.00 488.80,20.00 508.80,40.00 528.80,20.00 548.80,40.00 568.80,20.00 588.80,40.00 608.80,20.00 628.80,40.00 648.80,20.00 668.80,40.00 688.80,20.00 708.80,40.00 728.80,20.00 748.80,40.00 768.80,20.00 788.80,40.00 808.80,20.00 828.80,40.00 848.80,20.00 868.80,40.00 888.80,20.00 908.80,40.00 928.80,20.00 948.80,40.00 968.80,20.00 988.80,40.00 1008.80,20.00 1028.80,40.00"/>
+<line data-piece="Lacing" x1="128.80" y1="20.00" x2="128.80" y2="40.00"/>
+<line data-piece="Lacing" x1="1028.80" y1="20.00" x2="1028.80" y2="40.00"/>
+<polygon data-piece="Trolley" points="416.80,56.00 440.80,56.00 440.80,40.00 416.80,40.00"/>
+</g>
+<g data-part="hook">
+<line data-piece="HoistLine" x1="427.00" y1="42.80" x2="426.28" y2="179.00"/>
+<line data-piece="HoistLine" x1="428.20" y1="42.80" x2="427.96" y2="179.00"/>
+<line data-piece="HoistLine" x1="429.40" y1="42.80" x2="429.64" y2="179.00"/>
+<line data-piece="HoistLine" x1="430.60" y1="42.80" x2="431.32" y2="179.00"/>
+<polygon data-piece="HookBlock" points="423.90,193.00 433.70,193.00 433.70,179.00 423.90,179.00"/>
+<line data-piece="Hook" x1="431.60" y1="193.00" x2="431.60" y2="197.20"/>
+<path data-piece="Hook" d="M 426.00,197.20 A 2.80 2.80 0 0 0 431.60,197.20"/>
+<line data-piece="Hook" x1="426.00" y1="197.20" x2="426.00" y2="195.52"/>
+</g>
+</svg>

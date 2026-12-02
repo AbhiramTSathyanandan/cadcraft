@@ -302,7 +302,8 @@ fn list_page(
                     // style (one already called that).
                     let usable = !bad_name(&name) && d.dim_style(&name).is_none_or(|s| s.name.eq_ignore_ascii_case(&from));
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.add_enabled(usable, egui::Button::new(crate::tl!("OK"))).clicked() || enter && usable {
+                    if ui.add_enabled(usable, crate::skin::primary(crate::tl!("OK"))).clicked() || enter && usable {
+                        // craneye: OK is the green primary button
                         if name != from {
                             actions.push(("dimstyle.rename", json!({ "from": from, "to": name })));
                             if st.selected == from {
@@ -490,7 +491,8 @@ fn edit_page(ui: &mut egui::Ui, d: &Drawing, st: &mut State, actions: &mut Vec<(
         ui.label(RichText::new(e.as_str()).color(Tokens::get().warn));
     }
     ui.horizontal(|ui| {
-        if ui.button(crate::tl!("OK")).clicked() {
+        if ui.add(crate::skin::primary(crate::tl!("OK"))).clicked() {
+            // craneye: OK is the green primary button
             let changed: Map<String, Value> = st
                 .values
                 .iter()

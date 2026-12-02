@@ -176,6 +176,7 @@ pub struct CanvasState {
     /// Dynamic block grips of the selection (cached), the one being dragged, and the list grip
     /// whose choices are open (and whether it opened this frame).
     pub(crate) dyn_grips: crate::dyngrips::Cache,
+    pub(crate) lift_grips: crate::lift_ui::grips::Cache, // craneye: lift grips of the selection (cached)
     pub(crate) dyn_hot: Option<(Handle, i32, cadcraft_engine::doc::dynblock::GripPart)>,
     pub(crate) dyn_menu: Option<(Handle, cadcraft_engine::doc::dynblock::DynGrip)>,
     pub(crate) dyn_menu_fresh: bool,
@@ -625,7 +626,7 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     }
     // Command line overlay.
     if app.ui.show_command_line {
-        crate::cmdline::show(app, ui, full);
+        crate::skin::on_bar(|| crate::cmdline::show(app, ui, full)); // craneye: the command line is a chrome control
     }
     // Crosshair cursor.
     if inside && !on_menu {
@@ -847,6 +848,8 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                     if grip_clicks && let Some((at, m)) = p.grip_click(pos) {
                         if let Some(g) = crate::dyngrips::at(app, &xf, Some(at)) {
                             crate::dyngrips::click(app, g);
+                        } else if let Some(g) = crate::lift_ui::grips::at(app, &xf, Some(at)) {
+                            crate::lift_ui::grips::click(app, g); // craneye: a lift grip
                         } else if let Some(g) = grip_at(app, &xf, Some(at)) {
                             click_grip(app, g, m.shift);
                         }
@@ -1058,6 +1061,8 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         } else if let Some(g) = crate::dyngrips::at(app, &xf, hover_pos) {
             crate::dyngrips::click(app, g);
+        } else if let Some(g) = crate::lift_ui::grips::at(app, &xf, hover_pos) {
+            crate::lift_ui::grips::click(app, g); // craneye: a lift grip
         } else if let Some(g) = grip_at(app, &xf, hover_pos) {
             click_grip(app, g, mods.shift);
         } else if let Err(e) = app.session.idle_click(raw_world.unwrap_or(p), mods.shift) {
@@ -1170,7 +1175,9 @@ fn press_takes(app: &mut CadApp, xf: &Xf, pos: Pos2) -> bool {
     if app.session.prompting() {
         return true;
     }
-    crate::dyngrips::at(app, xf, Some(pos)).is_none() && grip_at(app, xf, Some(pos)).is_none()
+    crate::dyngrips::at(app, xf, Some(pos)).is_none()
+        && crate::lift_ui::grips::at(app, xf, Some(pos)).is_none() // craneye: a lift grip owns its press
+        && grip_at(app, xf, Some(pos)).is_none()
 }
 
 /// Act on a press at `pos`: at a prompt the point goes in (snapped as the cursor would be there);

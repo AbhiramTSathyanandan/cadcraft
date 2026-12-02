@@ -55,6 +55,7 @@ mod layout_plot_flags;
 mod layout_plot_settings;
 mod layout_plot_window;
 mod leader_vertex_elevation;
+mod lift_roundtrip; // craneye: lift objects keep their parameters through DXF
 #[cfg(not(target_arch = "wasm32"))]
 mod low_handseed;
 #[cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))]
