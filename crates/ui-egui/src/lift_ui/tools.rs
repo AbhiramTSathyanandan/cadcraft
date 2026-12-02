@@ -95,3 +95,17 @@ pub fn group_icon(name: &str) -> Option<Icon> {
         _ => None,
     }
 }
+
+/// Size of a large tool button in a tool-set group, the gap between two, and the indent before
+/// the first, as `palettes::toolsets` lays them out.
+pub const LARGE_SIZE: f32 = 40.0;
+pub const LARGE_GAP: f32 = 8.0;
+pub const LARGE_INDENT: f32 = 8.0;
+
+/// How many large tool buttons fit on one row of a group `width` wide (the width available where
+/// the row starts): at least one. n buttons take the indent, n sizes and n − 1 gaps, so n fit
+/// while `n × (size + gap) <= width − indent + gap`; a hair of slack keeps an exact fit on one row.
+pub fn large_per_row(width: f32) -> usize {
+    let n = ((width - LARGE_INDENT + LARGE_GAP + 1e-3) / (LARGE_SIZE + LARGE_GAP)).floor();
+    if n.is_finite() && n >= 1.0 { n as usize } else { 1 }
+}

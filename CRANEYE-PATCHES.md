@@ -106,6 +106,8 @@ Phase 3 (posing and the tool sections).
 - `crates/ui-egui/src/icons.rs`: the variant `Icon::Lift(lift_icons::LiftIcon)`, the child module `#[path = "lift_ui/icons.rs"] pub mod lift_icons;` and one `lift_icons::paint` call in `paint` (Task 3.1c; the lift icons are drawn in their own file with the private `Pen`, so upstream gains three lines instead of 26 variants and arms).
 - `crates/ui-egui/src/palettes.rs` (Task 3.1c): the Drafting tool set lists `lift_ui::tools::LIFT`'s groups ahead of `DRAFTING`'s (Phase 3 ruling 1: Cranes, Rigging, Loads and Site above Draw, no new tab); a group with a `group_icon` draws it after the chevron and moves its name right; a group's large tools are laid out in rows of as many as fit the panel (the ten cranes take three rows; every upstream group still fits one row, so it looks as before).
 - `crates/ui-egui/tests/it/main.rs`: `mod lift_ui;` (Task 3.1c; the tests of the lift tool groups, new file).
+- `ATTRIBUTION.md`: one row per SVG snapshot in `crates/lift/tests/snapshots/` (Task 3.1c fix round 1; Phase 2's generated test snapshots had no rows, so `cargo xtask assets` failed).
+- `crates/ui-egui/src/palettes.rs` (Task 3.1c fix round 1): the large-tool row count comes from `lift_ui::tools::large_per_row`, which counts n buttons with n − 1 gaps, so a group that fit one row upstream still does at exactly its width.
 
 ## Build facts
 

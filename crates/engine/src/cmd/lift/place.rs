@@ -123,9 +123,13 @@ fn run_tool(s: &mut Session, p: &Value, t: &Tool) -> Result<Value> {
     Ok(out)
 }
 
-/// An error `lift.place` raised, named as the tool's own.
+/// An error `lift.place` raised, named as the tool's own: the command a parameter error names
+/// (`BadParams`, which is what `lift.place` raises for a request) and any mention of `lift.place`
+/// in a plain message.
 fn retag(e: EngineError, id: &str) -> EngineError {
     match e {
+        EngineError::BadParams { cmd, msg } if cmd == PLACE => EngineError::BadParams { cmd: id.to_string(), msg },
+        EngineError::Disabled(cmd, why) if cmd == PLACE => EngineError::Disabled(id.to_string(), why),
         EngineError::Other(m) => EngineError::Other(m.replacen(PLACE, id, 1)),
         e => e,
     }
@@ -192,17 +196,21 @@ impl Interactive for PlaceLiftM {
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         match self.step {
             Ask::View => {
-                match &i {
-                    Input::Enter => self.view = View::Elevation,
-                    Input::Keyword(k) | Input::Text(k) => match k.trim().chars().next().map(|c| c.to_ascii_lowercase()) {
-                        Some('e') => self.view = View::Elevation,
-                        Some('p') => self.view = View::Plan,
-                        _ => {
-                            s.echo("Enter Elevation or Plan.");
-                            return Ok(Step::Continue);
-                        }
-                    },
-                    _ => return Ok(Step::Continue),
+                // A keyword whole or by its shortcut, as every prompt matches them; anything else,
+                // a point included, is not an answer.
+                let chosen = match &i {
+                    Input::Enter => Some("Elevation".to_string()),
+                    Input::Keyword(k) | Input::Text(k) => self.prompt(s).match_keyword(k),
+                    Input::Cancel => return Ok(Step::Cancel),
+                    _ => None,
+                };
+                match chosen.as_deref() {
+                    Some("Elevation") => self.view = View::Elevation,
+                    Some("Plan") => self.view = View::Plan,
+                    _ => {
+                        s.echo("Invalid option keyword.");
+                        return Ok(Step::Continue);
+                    }
                 }
                 self.step = Ask::Point;
             }

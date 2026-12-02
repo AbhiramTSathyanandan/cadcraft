@@ -8,7 +8,7 @@ use cadcraft_engine::doc::{Drawing, Handle};
 use cadcraft_engine::geom::Vec2;
 use cadcraft_engine::prompt::Input;
 use cadcraft_ui_egui::icons::{self, Icon};
-use cadcraft_ui_egui::lift_ui::tools::{LIFT, group_icon};
+use cadcraft_ui_egui::lift_ui::tools::{LARGE_GAP, LARGE_INDENT, LARGE_SIZE, LIFT, group_icon, large_per_row};
 use cadcraft_ui_egui::{CadApp, Services};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
@@ -193,4 +193,22 @@ fn lift_tools_are_named_and_reachable_by_keyboard() {
     tap(&mut h, Key::Enter);
     steps(&mut h, 2);
     assert_eq!(running(&h).as_deref(), Some("lift.place.all_terrain"));
+}
+
+/// Wrapping the large tools must not change an upstream group that fit one row: at exactly the
+/// width n buttons need (the indent, n buttons, n − 1 gaps) they stay on one row, and a pixel less
+/// wraps the last one.
+#[test]
+fn a_group_of_large_tools_stays_on_one_row_at_the_width_it_needs() {
+    let groups = cadcraft_ui_egui::palettes::DRAFTING.iter().chain(cadcraft_ui_egui::palettes::MODELING);
+    let widest = groups.map(|(_, large, _)| large.len()).max().unwrap_or(0);
+    assert!(widest >= 4, "Draw and Block have four large tools");
+    for n in 1..=widest {
+        let needed = LARGE_INDENT + n as f32 * LARGE_SIZE + (n as f32 - 1.0) * LARGE_GAP;
+        assert!(large_per_row(needed) >= n, "{n} large tools wrap at the {needed} px they need");
+        // (One button is always shown, however narrow the panel.)
+        assert!(n == 1 || large_per_row(needed - 1.0) < n, "{n} large tools fit in {} px", needed - 1.0);
+    }
+    assert_eq!(large_per_row(f32::NAN), 1);
+    assert_eq!(large_per_row(0.0), 1);
 }

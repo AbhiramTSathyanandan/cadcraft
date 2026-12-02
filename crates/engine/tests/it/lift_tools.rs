@@ -288,3 +288,41 @@ fn hostile_place_tool_params_never_panic() {
         }
     }
 }
+
+#[test]
+fn errors_name_the_tool_not_lift_place() {
+    let mut s = Session::new();
+    for id in ["lift.place.all_terrain", "lift.place.site.tank"] {
+        for p in [json!({}), json!({"at": ["x", null]})] {
+            let e = s.execute(id, &p).unwrap_err();
+            let shown = e.to_string();
+            assert!(shown.contains(&format!("`{id}`")), "{id} {p}: {shown}");
+            assert!(!shown.contains("`lift.place`"), "{id} {p}: {shown}");
+        }
+    }
+}
+
+#[test]
+fn the_view_prompt_takes_a_keyword_or_says_it_is_invalid() {
+    let mut s = Session::new();
+    // Neither a word that only starts like a keyword nor a point chooses a view.
+    for wrong in [Input::Text("pxyz".into()), Input::Text("elephant".into()), Input::Point(Vec2::new(3.0, 4.0))] {
+        s.start("lift.place.all_terrain").unwrap();
+        let before = s.log.len();
+        s.input(wrong.clone()).unwrap();
+        let said = s.log[before..].join("\n");
+        assert!(said.contains("Invalid option keyword."), "{wrong:?}: {said}");
+        let prompt = s.running.as_ref().map(|r| r.machine.prompt(&s).message);
+        assert_eq!(prompt.as_deref(), Some("Specify view"), "{wrong:?} left the view prompt");
+        s.cancel();
+    }
+    // The whole word or its shortcut, in any case.
+    for (typed, view) in [("p", View::Plan), ("PLAN", View::Plan), ("Elevation", View::Elevation), ("e", View::Elevation)] {
+        s.start("lift.place.all_terrain").unwrap();
+        s.input(Input::Text(typed.into())).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let h = *lift_objects(&s).last().unwrap();
+        assert_eq!(s.doc().unwrap().lift_of(h).map(|p| p.view), Some(view), "{typed}");
+    }
+}

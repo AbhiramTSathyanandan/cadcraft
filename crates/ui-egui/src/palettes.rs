@@ -238,7 +238,7 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                         // Large icons.
                         if !large.is_empty() {
                             // craneye: large tools in rows of as many as fit (the ten cranes take three rows)
-                            let per_row = (((ui.available_width() - 8.0) / 48.0).floor() as usize).max(1);
+                            let per_row = crate::lift_ui::tools::large_per_row(ui.available_width());
                             let shown: Vec<Tool> = large.iter().copied().filter(|(_, cmd, _)| !hidden(cmd)).collect();
                             for (k, row) in shown.chunks(per_row).enumerate() {
                                 if k > 0 {
