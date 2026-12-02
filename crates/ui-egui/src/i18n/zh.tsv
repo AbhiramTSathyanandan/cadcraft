@@ -1576,3 +1576,7 @@ menu	View	视图
 	Superlift with tray (not drawn yet)	带托盘的超起装置（尚未绘制）
 	Superlift with wagon (not drawn yet)	带拖车的超起装置（尚未绘制）
 	Remove superlift	移除超起装置
+
+# craneye: Craneye CAD lift grip commands (crates/engine/src/cmd/lift/grip.rs)
+	Move Lift Grip	移动吊装夹点
+	List Lift Grips	列出吊装夹点

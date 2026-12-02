@@ -12,8 +12,11 @@
 //! Each tool button has a command of its own (`lift.place.<kind>`, [`place`]): `lift.place` with
 //! its type filled in, and an interactive machine that asks for the view, point and rotation.
 
+mod grip;
 mod parts;
 mod place;
+
+pub use grip::lift_grips;
 
 use cadcraft_doc::lift::{
     CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, RiggingParams, SiteParams, SuperliftKind,
@@ -54,6 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ];
     v.extend(place::specs());
     v.extend(parts::specs());
+    v.extend(grip::specs());
     v
 }
 
@@ -298,6 +302,20 @@ impl WorldFrame {
         let (cos, sin) = (self.rotation.cos(), self.rotation.sin());
         let (x, y) = ((local_m.x * self.k - self.base.x) * self.scale.x, (local_m.y * self.k - self.base.y) * self.scale.y);
         Vec2::new(self.origin.x + x * cos - y * sin, self.origin.y + x * sin + y * cos)
+    }
+
+    /// A drawing point in the object's own metres: [`WorldFrame::to_world`] undone. `None` when
+    /// a scale factor is 0 or not finite, or the answer is not a finite point.
+    pub(crate) fn to_local(&self, world: Vec2) -> Option<Vec2> {
+        let ok = |v: f64| v.is_finite() && v != 0.0;
+        if !(ok(self.scale.x) && ok(self.scale.y) && ok(self.k)) {
+            return None;
+        }
+        let (cos, sin) = (self.rotation.cos(), self.rotation.sin());
+        let (dx, dy) = (world.x - self.origin.x, world.y - self.origin.y);
+        let (x, y) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+        let local = Vec2::new((x / self.scale.x + self.base.x) / self.k, (y / self.scale.y + self.base.y) / self.k);
+        local.is_finite().then_some(local)
     }
 }
 

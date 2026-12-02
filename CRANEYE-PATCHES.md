@@ -113,6 +113,10 @@ Phase 3 (posing and the tool sections).
 - `crates/engine/src/cmd.rs`: `pub(crate) use lift::edit_refusal as lift_edit_refusal;` (Task 3.1b; the two guards above share one message from the private `lift` module).
 - `crates/engine/src/file_access/commands.rs`: the 12 part commands (`lift.jib.*`, `lift.boom.*`, `lift.counterweight.*`, `lift.superlift.*`) in `NO_FILES` (Task 3.1b).
 - `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for the 12 part commands, under a `# craneye:` line (Task 3.1b).
+- `crates/engine/tests/it/main.rs`: `mod lift_grips;` (Task 3.2b; the grip edit tests, new file).
+- `crates/engine/src/cmd.rs` and `crates/engine/src/lib.rs`: `pub use lift::lift_grips;` / `pub use cmd::lift_grips;` (Task 3.2b; the UI reads a lift object's grips from `cadcraft_engine::lift_grips`).
+- `crates/engine/src/file_access/commands.rs`: `lift.grip` and `lift.grips` in `NO_FILES` (Task 3.2b).
+- `crates/ui-egui/src/i18n/zh.tsv`: Chinese labels for `lift.grip` and `lift.grips` (Task 3.2b).
 
 ## Build facts
 

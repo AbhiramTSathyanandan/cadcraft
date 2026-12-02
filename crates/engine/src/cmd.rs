@@ -27,6 +27,7 @@ mod layer;
 mod layout;
 mod lift; // craneye: lift.place, lift.set, lift.inspect (crates/engine/src/cmd/lift.rs)
 pub(crate) use lift::edit_refusal as lift_edit_refusal; // craneye: BEDIT and REFEDIT refuse lift objects with this
+pub use lift::lift_grips; // craneye: where a lift object's grips are, for the UI
 mod lisp;
 mod merge;
 mod mleader_content;
