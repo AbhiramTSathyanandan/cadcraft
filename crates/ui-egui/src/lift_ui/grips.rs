@@ -89,7 +89,16 @@ pub fn describe(app: &CadApp, h: Handle, id: GripId) -> Option<String> {
     let LiftKind::Crane(c) = &p.kind else { return None };
     let text = match id {
         GripId::Slew => crate::tf!("Slew: {deg}°", deg = format!("{:.0}", c.slew_deg)),
-        GripId::BoomAngle => crate::tf!("Boom angle: {deg}°", deg = format!("{:.1}", c.boom.angle_deg)),
+        GripId::BoomAngle => {
+            // A mobile tower's boom is its jib.
+            let l = cadcraft_engine::doc::lift::limits(c.crane_type);
+            let deg = format!("{:.1}", c.boom.angle_deg);
+            if l.mast_height.min < l.mast_height.max {
+                crate::tf!("Jib angle: {deg}°", deg = deg)
+            } else {
+                crate::tf!("Boom angle: {deg}°", deg = deg)
+            }
+        }
         GripId::BoomLength => {
             let l = cadcraft_engine::doc::lift::limits(c.crane_type);
             let (len, r) = (format!("{:.1}", c.boom.length_m), format!("{:.1}", anchors(p).radius_m));

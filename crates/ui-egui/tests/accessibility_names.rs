@@ -144,13 +144,49 @@ fn lift_section_fields_are_labelled_and_reachable_by_keyboard() {
     h.run_steps(4);
     let unnamed = unnamed_text_inputs(&h);
     assert!(unnamed.is_empty(), "tower: unnamed text inputs: {unnamed:?}");
-    let order = ["Jib length (m)", "Trolley (m)", "Slew (°)", "Hook drop (m)", "Radius (m)"];
+    let order =
+        ["Jib length (m)", "Trolley (m)", "Slew (°)", "Hook drop (m)", "Radius (m)", "Base width (m)", "Mast height (m)", "Counter-jib (m)", "Slabs"];
     h.get_by_role_and_label(Role::TextInput, order[0]).focus();
     h.run_steps(2);
     for pair in order.windows(2) {
         h.key_press(egui::Key::Tab);
         h.run_steps(2);
         assert!(h.get_by_role_and_label(Role::TextInput, pair[1]).is_focused(), "tower: Tab from {} did not reach {}", pair[0], pair[1]);
+    }
+    // A lattice crawler with a jib and a superlift: text fields, the Jib kind drop-down and the
+    // two check boxes, in the order they are shown.
+    let mut app = CadApp::new(Session::new(), Services::default());
+    let r = app
+        .run(
+            "lift.place",
+            json!({"type": "crawler_lattice", "view": "elevation", "at": [0, 0], "params": {"jib": {"kind": "luffing", "lengthM": 20, "offsetDeg": 20}, "superlift": {"kind": "tray", "mastM": 20, "radiusM": 15}}}),
+        )
+        .unwrap();
+    let c = r["handle"].as_str().and_then(cadcraft_engine::doc::Handle::parse_hex).unwrap();
+    app.session.set_selection(vec![c]);
+    let mut h = harness(app);
+    h.run_steps(4);
+    let order = [
+        (Role::TextInput, "Jib offset (°)"),
+        (Role::ComboBox, "Jib kind"),
+        (Role::TextInput, "Slew (°)"),
+        (Role::TextInput, "Hook drop (m)"),
+        (Role::TextInput, "Radius (m)"),
+        (Role::TextInput, "Track length (m)"),
+        (Role::TextInput, "Track gauge (m)"),
+        (Role::TextInput, "Track shoe (m)"),
+        (Role::CheckBox, "Mats"),
+        (Role::TextInput, "Slabs"),
+        (Role::TextInput, "Superlift mast (m)"),
+        (Role::TextInput, "Superlift radius (m)"),
+        (Role::CheckBox, "Carbody ballast"),
+    ];
+    h.get_by_role_and_label(order[0].0, order[0].1).focus();
+    h.run_steps(2);
+    for pair in order.windows(2) {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(h.get_by_role_and_label(pair[1].0, pair[1].1).is_focused(), "crawler: Tab from {} did not reach {}", pair[0].1, pair[1].1);
     }
     let mut app = CadApp::new(Session::new(), Services::default());
     let r = app.run("lift.place", json!({"type": "crawler_lattice", "view": "elevation", "at": [0, 0]})).unwrap();

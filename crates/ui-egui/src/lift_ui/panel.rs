@@ -306,6 +306,22 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
     let all: Vec<&Field> = fields.iter().chain(size.iter()).chain(weight.iter()).collect();
     // The Mats box closes the size rows, before the counterweight's.
     let mats_at = fields.len() + size.len();
+    // The outrigger position, with the pad and mats it goes with.
+    let outriggers_row = |ui: &mut egui::Ui| -> Option<Act> {
+        let (now, choices) = outriggers?;
+        let mut out = None;
+        prop_row(ui, "Outriggers", |ui| {
+            egui::ComboBox::from_id_salt(("lift-outriggers", h)).selected_text(crate::i18n::t(outrigger_name(now))).show_ui(ui, |ui| {
+                for o in choices {
+                    if ui.selectable_label(*o == now, crate::i18n::t(outrigger_name(*o))).clicked() && *o != now {
+                        let v = serde_json::to_value(o).unwrap_or(Value::Null);
+                        out = Some(Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "outriggers": { "position": v } } })));
+                    }
+                }
+            });
+        });
+        out
+    };
     let mats_row = |ui: &mut egui::Ui| -> Option<Act> {
         let c = crane.as_ref()?;
         let l = limits(c.crane_type);
@@ -319,6 +335,9 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
             band(ui, "Size");
         }
         if i == mats_at {
+            if let Some(a) = outriggers_row(ui) {
+                act = Some(a);
+            }
             if let Some(a) = mats_row(ui) {
                 act = Some(a);
             }
@@ -350,28 +369,19 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
             });
         }
     }
-    if all.len() == mats_at
-        && let Some(a) = mats_row(ui)
-    {
-        act = Some(a);
+    if all.len() == mats_at {
+        if let Some(a) = outriggers_row(ui) {
+            act = Some(a);
+        }
+        if let Some(a) = mats_row(ui) {
+            act = Some(a);
+        }
     }
     if let Some(c) = &crane
         && limits(c.crane_type).carbody
         && check_row(ui, "Carbody ballast", c.counterweight.carbody)
     {
         act = Some(Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "counterweight": { "carbody": !c.counterweight.carbody } } })));
-    }
-    if let Some((now, choices)) = outriggers {
-        prop_row(ui, "Outriggers", |ui| {
-            egui::ComboBox::from_id_salt(("lift-outriggers", h)).selected_text(crate::i18n::t(outrigger_name(now))).show_ui(ui, |ui| {
-                for o in choices {
-                    if ui.selectable_label(*o == now, crate::i18n::t(outrigger_name(*o))).clicked() && *o != now {
-                        let v = serde_json::to_value(o).unwrap_or(Value::Null);
-                        act = Some(Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "outriggers": { "position": v } } })));
-                    }
-                }
-            });
-        });
     }
     if let LiftKind::Load(l) = &p.kind {
         prop_row(ui, "Label", |ui| {
@@ -397,7 +407,10 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
             let ok = if f.path.is_empty() {
                 app.run("lift.radius", json!({ "handle": h.hex(), "radiusM": v })).is_ok()
             } else {
-                app.run("lift.set", json!({ "handle": h.hex(), "params": nested(f.path, json!(v)) })).is_ok()
+                // A count goes as a whole number (`parse` refused negatives and fractions); one past
+                // what a count holds is still "as many as the type takes", and is clamped.
+                let value = if f.unit == Unit::Count { json!(v.min(f64::from(u32::MAX)) as u64) } else { json!(v) };
+                app.run("lift.set", json!({ "handle": h.hex(), "params": nested(f.path, value) })).is_ok()
             };
             // A value the engine clamped: say what it became.
             if ok

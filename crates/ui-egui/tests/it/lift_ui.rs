@@ -552,7 +552,7 @@ fn rows_follow_each_new_type() {
     for label in ["Jib length (m)", "Trolley (m)", "Mast height (m)", "Base width (m)", "Counter-jib (m)", "Slabs"] {
         assert!(field_shown(&h, label), "tower: {label}");
     }
-    for label in ["Axles", "Boom angle (°)", "Boom length (m)", "Width (m)"] {
+    for label in ["Axles", "Boom angle (°)", "Boom length (m)", "Width (m)", "Articulation (°)", "Pad (m)"] {
         assert!(!field_shown(&h, label), "tower: no {label}");
     }
     place_selected(&mut h, json!({"type": "mobile_tower", "view": "elevation", "at": CRANE_AT}));
@@ -577,11 +577,17 @@ fn rows_follow_each_new_type() {
         assert!(field_shown(&h, label), "crawler lattice with superlift and jib: {label}");
     }
     assert!(h.query_by_label("Jib kind").is_some(), "the jib kind choice");
+    for label in ["Trolley (m)", "Articulation (°)", "Counter-jib (m)", "Mast height (m)"] {
+        assert!(!field_shown(&h, label), "crawler lattice: no {label}");
+    }
     place_selected(
         &mut h,
         json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"superlift": {"kind": "tray", "mastM": 8}}}),
     );
     assert!(field_shown(&h, "Superlift mast (m)") && !field_shown(&h, "Superlift radius (m)"), "an all-terrain's guying has no radius");
+    for label in ["Trolley (m)", "Articulation (°)", "Counter-jib (m)", "Mast height (m)", "Jib length (m)"] {
+        assert!(!field_shown(&h, label), "all-terrain without a jib: no {label}");
+    }
 }
 
 #[test]
@@ -638,4 +644,53 @@ fn a_jib_tip_grip_is_named_jib_tip() {
         // A jib that does not luff has no angle to keep.
         assert_eq!(text.contains("Shift: angle only"), angle, "{ty}: {text}");
     }
+}
+
+// ---------- Task 4.11 fix round 1 ----------
+
+#[test]
+fn typing_a_count_commits_it_and_says_when_it_is_limited() {
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let d0 = undo_depth(&h);
+    type_into(&mut h, "Axles", "3");
+    assert_eq!(crane_params(&h, c).chassis.axles, 3);
+    assert_eq!(undo_depth(&h), d0 + 1);
+    type_into(&mut h, "Axles", "99");
+    let max = cadcraft_engine::doc::lift::limits(CraneType::AllTerrain).axles.max;
+    assert_eq!(crane_params(&h, c).chassis.axles, max);
+    assert!(last_lines(&h, 3).contains(&format!("Axles limited to {max}")), "{}", last_lines(&h, 3));
+    let c = place_selected(&mut h, json!({"type": "crawler_lattice", "view": "elevation", "at": CRANE_AT}));
+    let d0 = undo_depth(&h);
+    type_into(&mut h, "Slabs", "10");
+    assert_eq!(crane_params(&h, c).counterweight.slabs, 10);
+    assert_eq!(undo_depth(&h), d0 + 1);
+    type_into(&mut h, "Slabs", "99");
+    let max = cadcraft_engine::doc::lift::limits(CraneType::CrawlerLattice).slabs.max;
+    assert_eq!(crane_params(&h, c).counterweight.slabs, max);
+    assert!(last_lines(&h, 3).contains(&format!("Slabs limited to {max}")), "{}", last_lines(&h, 3));
+}
+
+#[test]
+fn the_outriggers_choice_sits_with_the_size_rows() {
+    let mut h = harness();
+    place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    let y = |h: &Harness<'_, CadApp>, role: Role, label: &str| h.get_by_role_and_label(role, label).rect().min.y;
+    let outriggers = y(&h, Role::ComboBox, "Outriggers");
+    assert!(
+        outriggers > y(&h, Role::TextInput, "Pad (m)") && outriggers < y(&h, Role::Label, "Counterweight"),
+        "Outriggers is not among the size rows"
+    );
+}
+
+#[test]
+fn a_mobile_tower_angle_grip_is_named_jib_angle() {
+    use cadcraft_engine::doc::lift::GripId;
+    use cadcraft_ui_egui::lift_ui::grips::describe;
+    let mut h = harness();
+    let c = place_selected(&mut h, json!({"type": "mobile_tower", "view": "elevation", "at": CRANE_AT}));
+    let text = describe(h.state(), c, GripId::BoomAngle).unwrap_or_default();
+    assert!(text.starts_with("Jib angle"), "{text}");
+    let a = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    assert!(describe(h.state(), a, GripId::BoomAngle).unwrap_or_default().starts_with("Boom angle"));
 }
