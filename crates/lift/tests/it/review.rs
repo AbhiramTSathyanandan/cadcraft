@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use cadcraft_lift::{CraneType, LiftKind, LiftParams, OutriggerPosition, View, build, proportion_source};
+use cadcraft_lift::{CraneType, JibKind, LiftKind, LiftParams, OutriggerPosition, Piece, Prim, View, build, limits, proportion_source, source_text};
 
 use crate::{poses, svg};
 
@@ -25,10 +25,11 @@ pub const MUST_SHOW: [(CraneType, &str, &str); 10] = [
 ];
 
 /// Questions the drawings cannot settle by themselves, for the lift engineer to answer.
-pub const OPEN_QUESTIONS: [&str; 8] = [
+pub const OPEN_QUESTIONS: [&str; 9] = [
     "Pick-and-carry: the boom is drawn on the rear body, so the articulation turns only the front body and cab. Should the boom turn with the \
      articulation instead (the research note mentions an 80° slew arc on one model)?",
-    "Class maxima that are not sourced and are kept as provisional upper bounds: spider boom 20 m (the cited model publishes 8.65 m), \
+    "Class maxima that are not sourced and are kept as provisional upper bounds: spider boom 20 m (the spider page's source is the Maeda MC285C-3; \
+     a second model, the Unic URW-295, publishes 8.65 m), \
      pick-and-carry boom 25 m (13.85 m published), tower counter-jib 40 m (17.6 m on a 60 m jib, third-party). Are these bounds sensible, \
      or should they come down to the published figures?",
     "Sources not read: the luffing jib's mast and pendants (suggested source: an LTM 1500-8.1 luffing jib page), the all-terrain boom guying \
@@ -42,13 +43,19 @@ pub const OPEN_QUESTIONS: [&str; 8] = [
     "Five types have no brochure dimension page yet (rough-terrain, tower, mobile tower, spider, pick-and-carry); their proportions come \
      from published web figures and estimates, marked on each page. Which brochure pages should replace them?",
     "Truck-mounted: the outrigger beams are drawn diagonally from roots read off the page, not dimensioned. Do they read right?",
+    "Rough-terrain: with the outriggers full the jacks stand only about 0.12 m outside the tyres in plan (the 6.147 m published \
+     outrigger base against a 2.48-2.61 m wide carrier with estimated stations). Is that right for the class, or should the beams \
+     reach further?",
 ];
 
 /// One line describing a pose: what differs from a plain drawing.
 fn caption(p: &LiftParams) -> String {
     let p = p.clone().clamped();
     let LiftKind::Crane(c) = &p.kind else { return String::new() };
-    let mut parts = vec![format!("boom {:.0}° at {:.1} m", c.boom.angle_deg, c.boom.length_m)];
+    // A tower type's boom is its jib.
+    let m = limits(c.crane_type).mast_height;
+    let boom = if m.min < m.max { "jib" } else { "boom" };
+    let mut parts = vec![format!("{boom} {:.0}° at {:.1} m", c.boom.angle_deg, c.boom.length_m)];
     if c.slew_deg != 0.0 {
         parts.push(format!("slew {:.0}°", c.slew_deg));
     }
@@ -102,12 +109,46 @@ fn sized(s: &str, w: f64, h: f64) -> String {
     )
 }
 
-/// A drawing cell's room on the A3 landscape page, millimetres: each view a column of three poses,
-/// so three cells, the mark and the notes fit the page's 277 mm under the heading.
+/// A view column's room for drawings on the A3 landscape page, millimetres: the width of a
+/// column, and the height its three poses share in proportion to their own heights, leaving the
+/// page's 277 mm room for the heading, the sources, the captions, the mark and the notes.
 const CELL_W: f64 = 186.0;
-const CELL_H: f64 = 60.0;
+const DRAW_H: f64 = 175.0;
 /// The SVG writer's pixels per metre.
 const PX_PER_M: f64 = 20.0;
+
+/// The PROVENANCE keys of the part families drawn in `prims` (a drawing of crane `p`), in the
+/// order PROVENANCE lists them.
+fn parts_drawn(p: &LiftParams, prims: &[Prim]) -> Vec<&'static str> {
+    let LiftKind::Crane(c) = &p.kind else { return Vec::new() };
+    let has = |piece: Piece| prims.iter().any(|x| x.piece() == piece);
+    let mut keys = Vec::new();
+    if let Some(j) = c.jib.filter(|_| has(Piece::JibChord)) {
+        keys.push(match j.kind {
+            JibKind::FixedFly => "jib.fixed_fly",
+            JibKind::Luffing => "jib.luffing",
+            JibKind::SwingAway => "jib.swing_away",
+        });
+    }
+    for (piece, key) in [
+        (Piece::SuperliftTray, "superlift.tray"),
+        (Piece::SuperliftWagon, "superlift.wagon"),
+        (Piece::GuyingFrame, "superlift.guying"),
+        (Piece::CarbodyWeight, "counterweight.carbody"),
+        (Piece::OutriggerBeam, "outriggers.box"),
+        (Piece::FrontJack, "outriggers.front_jack"),
+        (Piece::Leg, "outriggers.legs"),
+        (Piece::HookBlock, "hook.block_scale"),
+    ] {
+        if has(piece) {
+            keys.push(key);
+        }
+    }
+    if limits(c.crane_type).track_mats && has(Piece::Mat) {
+        keys.push("outriggers.track_mats");
+    }
+    keys
+}
 
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -130,6 +171,7 @@ pub fn sheet_for(commit: &str, date: &str) -> String {
          figure { margin: 0 0 1mm; } figcaption { font-size: 8pt; color: #333; max-width: 186mm; }\n\
          .mark { margin-top: 2mm; font-size: 11pt; } .box { display: inline-block; width: 5mm; height: 5mm; border: 0.4mm solid #111; vertical-align: middle; margin: 0 1mm 0 3mm; }\n\
          .notes { margin-top: 1mm; height: 14mm; border: 0.3mm dashed #999; font-size: 8pt; color: #777; padding: 1mm; }\n\
+         .parts { font-size: 7.5pt; color: #333; margin: 2mm 0 0; padding-left: 4mm; } .parts li { margin: 0; }\n\
          .bar { margin-top: 2mm; font-size: 8pt; } .bar span { display: inline-block; height: 1.5mm; background: #111; vertical-align: middle; margin-right: 2mm; }\n\
          ol li { margin-bottom: 2mm; }\n\
          </style>\n</head>\n<body>\n",
@@ -157,23 +199,31 @@ pub fn sheet_for(commit: &str, date: &str) -> String {
     out.push_str("</ol>\n</section>\n");
 
     for (t, name, must) in MUST_SHOW {
-        // Every drawing on the page at one scale: the one that fits the largest in its cell.
+        // Each view's three poses at one scale: the column's height shared among them in
+        // proportion to their own heights, unless the widest pose fills the column's width first.
         let views = [View::Elevation, View::Plan];
+        let mut keys: Vec<&'static str> = Vec::new();
         let drawn: Vec<Vec<(String, String)>> = views
             .iter()
             .map(|v| {
                 [poses::default_pose(t, *v), poses::second_pose(t, *v), poses::third_pose(t, *v)]
                     .iter()
-                    .map(|p| (svg::render(&build(p)), caption(p)))
+                    .map(|p| {
+                        let prims = build(p);
+                        keys.extend(parts_drawn(p, &prims));
+                        (svg::render(&prims), caption(p))
+                    })
                     .collect()
             })
             .collect();
-        let (mw, mh) = drawn.iter().flatten().map(|(s, _)| svg_size(s)).fold((1.0_f64, 1.0_f64), |(a, b), (w, h)| (a.max(w), b.max(h)));
-        let mm_per_px = (CELL_W / mw).min(CELL_H / mh);
         let _ = writeln!(out, "<section class=\"page\">\n<h2>{}</h2>", escape(name));
         let _ = writeln!(out, "<p class=\"source\">Must show: {}.<br>Proportions: {}</p>", escape(must), escape(&proportion_source(t)));
+        // The sources of every part family drawn on the page, beyond the type's own.
+        let parts: Vec<&str> = cadcraft_lift::PROVENANCE.iter().map(|(k, _)| *k).filter(|k| keys.contains(k)).collect();
         out.push_str("<div class=\"views\">\n");
         for (v, poses) in views.iter().zip(&drawn) {
+            let (mw, sh) = poses.iter().map(|(s, _)| svg_size(s)).fold((1.0_f64, 0.0_f64), |(a, b), (w, h)| (a.max(w), b + h));
+            let mm_per_px = (CELL_W / mw).min(DRAW_H / sh.max(1.0));
             let vname = if *v == View::Elevation { "Elevation" } else { "Plan" };
             let _ = writeln!(out, "<div class=\"view\">\n<h3>{vname}</h3>\n<div class=\"poses\">");
             for (i, (s, cap)) in poses.iter().enumerate() {
@@ -195,7 +245,15 @@ pub fn sheet_for(commit: &str, date: &str) -> String {
                  <div class=\"notes\">Notes</div>\n</div>"
             );
         }
-        out.push_str("</div>\n</section>\n");
+        out.push_str("</div>\n");
+        if !parts.is_empty() {
+            out.push_str("<ul class=\"parts\">\n");
+            for k in parts {
+                let _ = writeln!(out, "<li>Part {}: {}</li>", escape(k), escape(&source_text(k)));
+            }
+            out.push_str("</ul>\n");
+        }
+        out.push_str("</section>\n");
     }
     out.push_str("</body>\n</html>\n");
     out

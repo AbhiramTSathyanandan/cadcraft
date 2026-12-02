@@ -675,7 +675,14 @@ pub const PROVENANCE: &[(&str, Source)] = &[
              the AT-15 publishes 13.85 m). No brochure page read; replace when a pick-and-carry brochure arrives",
         ),
     ),
-    ("jib.fixed_fly", Source::Erp("LiftPlanSheet.tsx BoomMembers: lattice jib, strut and stay (ported in Phase 4)")),
+    (
+        "jib.fixed_fly",
+        Source::Erp(
+            "LiftPlanSheet.tsx BoomMembers: lattice jib, strut and stay (ported in Phase 4). On the spider, rough-terrain and \
+             truck-mounted it is drawn at the class's scale (the jib's 0.6 m depth floor, strut and stay times the hook-block factor), which the ERP \
+             sheet never drew: that scaling is Craneye's estimate",
+        ),
+    ),
     (
         "jib.luffing",
         Source::Provisional(
@@ -704,7 +711,8 @@ pub const PROVENANCE: &[(&str, Source)] = &[
         Source::Provisional(
             "Craneye: the hook block, its falls and the boom-head sheave at the ERP sheet's size for the four ported types, \
              smaller by class for the others (rough-terrain 0.85, tower 0.8, truck 0.75, mobile tower 0.7, pick-and-carry \
-             0.6, spider 0.35)",
+             0.6, spider 0.35). The same factor scales a jib's 0.6 m depth floor, its strut and stay, and the hook-height rule \
+             (the lowest a jib tip may come: the hook block's height, 1.7 m on the four ported types)",
         ),
     ),
 ];
@@ -723,7 +731,11 @@ fn type_key(t: crate::params::CraneType) -> String {
 
 /// Where the proportions of crane type `t` come from, in words, for the review sheet.
 pub fn proportion_source(t: crate::params::CraneType) -> String {
-    let key = type_key(t);
+    source_text(&type_key(t))
+}
+
+/// Where the proportions under PROVENANCE key `key` (a type or a part family) come from, in words.
+pub fn source_text(key: &str) -> String {
     match PROVENANCE.iter().find(|(k, _)| *k == key).map(|(_, s)| *s) {
         Some(Source::Erp(at)) => format!("ERP drawing code: {at}"),
         Some(Source::Brochure { document, page }) => format!("Brochure: {document}, page {page}"),

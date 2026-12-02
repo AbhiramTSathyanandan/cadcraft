@@ -104,3 +104,32 @@ fn review_sheet_has_twenty_boxes_and_three_poses_each() {
     assert!(html.contains("lift engineer"), "titled for the lift engineer");
     assert!(html.contains("size: A3 landscape"), "printed on A3 landscape");
 }
+
+/// Each page names the sources of the part families drawn on it, not only its type's; and a tower
+/// type's captions call its boom the jib.
+#[test]
+fn review_sheet_names_each_drawn_parts_sources() {
+    let html = review::sheet();
+    let pages: Vec<&str> = html.split("<section class=\"page\">").skip(1).collect();
+    assert_eq!(pages.len(), 10);
+    let page = |name: &str| pages.iter().find(|p| p.contains(&format!("<h2>{name}</h2>"))).copied().unwrap_or_default();
+    for (name, keys) in [
+        ("All-terrain", &["superlift.guying", "outriggers.box", "hook.block_scale"][..]),
+        ("Wheeled lattice boom", &["superlift.wagon", "jib.luffing", "outriggers.box"][..]),
+        ("Crawler, telescopic boom", &["jib.swing_away", "outriggers.track_mats"][..]),
+        ("Crawler, lattice boom", &["superlift.tray", "jib.luffing", "counterweight.carbody", "outriggers.track_mats", "hook.block_scale"][..]),
+        ("Truck-mounted", &["outriggers.front_jack", "outriggers.box"][..]),
+        ("Mini crawler (spider)", &["outriggers.legs", "hook.block_scale"][..]),
+        ("Pick-and-carry", &["hook.block_scale"][..]),
+    ] {
+        for k in keys {
+            let text = cadcraft_lift::source_text(k).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            assert!(page(name).contains(&format!("<li>Part {k}: {text}</li>")), "{name}: the source of {k} is missing");
+        }
+    }
+    assert!(!page("Pick-and-carry").contains("Part outriggers."), "a pick-and-carry has no outriggers");
+    for name in ["Tower crane", "Mobile tower crane"] {
+        assert!(page(name).contains(": jib ") && !page(name).contains(": boom "), "{name}: its captions call the boom the jib");
+    }
+    assert!(page("All-terrain").contains(": boom "), "an all-terrain keeps its boom");
+}
