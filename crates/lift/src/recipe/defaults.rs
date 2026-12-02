@@ -239,6 +239,12 @@ pub const FALL_DROP: f64 = 0.2;
 /// ground): the jib ground rule (Task 4.7).
 pub const MIN_HANG_Y: f64 = BLOCK_TOP + FALL_DROP;
 
+/// The lowest a jib tip may come on type `t`: the hook block's height at the type's hook scale
+/// (the ERP sheet's 1.7 m on the four ported types).
+pub(crate) fn min_hang_y(t: crate::params::CraneType) -> f64 {
+    MIN_HANG_Y * hook_scale(t)
+}
+
 // ── jibs (Task 4.7) ──
 //
 // The fixed fly's construction is the ERP sheet's (`LiftPlanSheet.tsx` `BoomMembers`, the

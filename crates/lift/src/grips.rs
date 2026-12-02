@@ -634,6 +634,18 @@ mod tests {
         assert!(reach.max_m >= hi - 1e-6 && reach.max_m <= hi + 1e-3, "greatest radius {} vs the scan's {hi}", reach.max_m);
         assert!(reach.min_m <= lo + 1e-6 && reach.min_m >= lo - 1e-3, "least radius {} vs the scan's {lo}", reach.min_m);
         assert!(reach.max_m >= ends);
+        // An interior extreme, so the refinement between the 1° samples is exercised: a mobile
+        // tower's hook hangs below the trolley, half the jib's depth below its axis, so with the
+        // trolley near the mast the radius peaks at about 13.5° of luff, between whole degrees.
+        let mt = with(CraneType::MobileTower, View::Elevation, |c| c.boom.trolley_m = 2.083);
+        let m = crane(&mt);
+        let r = limits(m.crane_type).boom_angle;
+        let m_ends = radius_at(m, r.min).max(radius_at(m, r.max));
+        let n = ((r.max - r.min) / 0.01).round() as u32;
+        let peak = (0..=n).map(|i| radius_at(m, r.min + (r.max - r.min) * f64::from(i) / f64::from(n))).fold(f64::MIN, f64::max);
+        assert!(peak > m_ends + 0.05, "the peak {peak} lies inside the range, above the ends' {m_ends}");
+        let found = reach_of(m).max_m;
+        assert!(found >= peak - 1e-6, "the reach {found} misses the interior peak {peak}");
         let asked = (reach.min_m + reach.max_m) / 2.0;
         let angle = angle_for_radius(c, asked).unwrap_or_else(|e| panic!("{asked} m refused: {e:?}"));
         assert!((radius_at(c, angle) - asked).abs() < MM, "asked {asked}, got {}", radius_at(c, angle));

@@ -21,9 +21,10 @@ use crate::limits::limits;
 use crate::params::{CraneParams, JibKind};
 use crate::prim::{Part, Piece, Sink};
 
-/// The jib's depth for a boom `boom_depth` deep (the ERP sheet's rule).
-pub(crate) fn depth(boom_depth: f64) -> f64 {
-    d::JIB_MIN_DEPTH.max(boom_depth * d::JIB_DEPTH_SHARE)
+/// The jib's depth for a boom `boom_depth` deep: the ERP sheet's rule, its 0.6 m floor at the
+/// type's class scale (`hook_scale`: 1.0 on the four ported types, so they draw as the sheet does).
+pub(crate) fn depth(boom_depth: f64, scale: f64) -> f64 {
+    (d::JIB_MIN_DEPTH * scale).max(boom_depth * d::JIB_DEPTH_SHARE)
 }
 
 /// The offset range of `c`'s jib kind: a luffing jib luffs further.
@@ -38,7 +39,7 @@ pub(crate) fn offset_range(c: &CraneParams, kind: JibKind) -> crate::limits::Ran
 pub(crate) fn ground_offset(c: &CraneParams) -> Option<f64> {
     let j = c.jib?;
     let pose = Pose::of(c);
-    let floor = pose.tip.y.min(d::MIN_HANG_Y);
+    let floor = pose.tip.y.min(d::min_hang_y(c.crane_type));
     // Only a tip below the floor, on a jib with a length (a NaN compares as neither).
     let below = pose.jib_tip.y.partial_cmp(&(floor - 1e-9)) == Some(Ordering::Less);
     if !below || j.length_m.partial_cmp(&0.0) != Some(Ordering::Greater) {
@@ -69,9 +70,11 @@ fn lattice(m: &Member, s: &mut Sink) {
     }
 }
 
-/// The fly jib's strut at the boom head and the stay from its top to the jib tip (the ERP sheet's).
+/// The fly jib's strut at the boom head and the stay from its top to the jib tip (the ERP sheet's,
+/// at the type's class scale).
 fn strut_and_stay(c: &CraneParams, head: Vec2, tip: Vec2, s: &mut Sink) {
-    let top = Vec2::new(head.x - d::JIB_STRUT_BACK * c.boom.angle_deg.to_radians().cos(), head.y + d::JIB_STRUT_UP);
+    let k = d::hook_scale(c.crane_type);
+    let top = Vec2::new(head.x - d::JIB_STRUT_BACK * k * c.boom.angle_deg.to_radians().cos(), head.y + d::JIB_STRUT_UP * k);
     s.line(Piece::JibStrut, head, top).line(Piece::JibStay, top, tip);
 }
 
@@ -79,12 +82,13 @@ pub(crate) fn elevation(c: &CraneParams, pose: &Pose, s: &mut Sink) {
     let Some(j) = c.jib else { return };
     let (head, tip) = (pose.tip, pose.jib_tip);
     let axis = (tip - head).normalized();
+    let k = d::hook_scale(c.crane_type);
     s.part(Part::Jib);
-    lattice(&Member { foot: head, axis, length: j.length_m, depth: depth(pose.frame.boom_depth) }, s);
+    lattice(&Member { foot: head, axis, length: j.length_m, depth: depth(pose.frame.boom_depth, k) }, s);
     match j.kind {
         JibKind::FixedFly => strut_and_stay(c, head, tip, s),
         JibKind::SwingAway => {
-            s.circle(Piece::JibHinge, head, d::JIB_HINGE_R);
+            s.circle(Piece::JibHinge, head, d::JIB_HINGE_R * k);
             if j.length_m >= d::JIB_SHORT_M {
                 strut_and_stay(c, head, tip, s);
             }
@@ -92,8 +96,8 @@ pub(crate) fn elevation(c: &CraneParams, pose: &Pose, s: &mut Sink) {
         JibKind::Luffing => {
             // The jib mast: two struts standing off the boom head, square to the boom.
             let (b, n) = (pose.dir, pose.dir.perp());
-            let front = head + n * d::JIB_MAST_H + b * d::JIB_MAST_SPREAD;
-            let back = head + n * d::JIB_MAST_H - b * d::JIB_MAST_SPREAD;
+            let front = head + n * (d::JIB_MAST_H * k) + b * (d::JIB_MAST_SPREAD * k);
+            let back = head + n * (d::JIB_MAST_H * k) - b * (d::JIB_MAST_SPREAD * k);
             let anchor = pose.frame.pivot + b * (c.boom.length_m * d::JIB_BACKSTAY_AT);
             s.line(Piece::JibStrut, head, front).line(Piece::JibStrut, head, back);
             s.line(Piece::JibPendant, front, tip).line(Piece::JibPendant, back, anchor);
@@ -109,7 +113,7 @@ pub(crate) fn plan(c: &CraneParams, pose: &Pose, s: &mut Sink) {
         foot: Vec2::new(pose.tip.x, 0.0),
         axis: Vec2::new(along / j.length_m.max(1e-9), 0.0),
         length: j.length_m,
-        depth: depth(pose.frame.boom_depth) * d::PLAN_BOOM_W,
+        depth: depth(pose.frame.boom_depth, d::hook_scale(c.crane_type)) * d::PLAN_BOOM_W,
     };
     lattice(&m, s);
 }

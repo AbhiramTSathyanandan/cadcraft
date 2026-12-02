@@ -104,9 +104,14 @@ pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
     let top = turntable_top();
     s.part(Part::Superstructure).rect(Piece::House, d::MT_HOUSE_REAR, base, d::MT_HOUSE_FRONT, top);
     // The mast from the turntable to the jib pivot, folding at a hinge half way up.
-    // To the jib's underside at its root, so no chord stands above the jib.
-    let h = c.chassis.mast_height_m - d::MT_JIB_DEPTH / 2.0 - top;
+    // The mast up to the jib root's underside (half the jib's depth below the pivot, square to the
+    // luffed jib), capped across: the jib's root corner sits on the cap, at any luff.
+    let half = d::MT_JIB_DEPTH / 2.0;
+    let head = c.chassis.mast_height_m - half * c.boom.angle_deg.to_radians().cos();
+    let m = d::MT_MAST_W / 2.0;
+    let h = head - top;
     lattice_mast(Vec2::new(0.0, top), h, d::MT_MAST_W, s);
+    s.line(Piece::Mast, Vec2::new(-m, head), Vec2::new(m, head));
     s.circle(Piece::MastHinge, Vec2::new(d::MT_MAST_W / 2.0, top + h / 2.0), d::MT_HINGE_R);
     slabs_elevation(s, c.counterweight.slabs, d::MT_CW_PER_BLOCK, d::MT_HOUSE_REAR, d::MT_CW_DEPTH, top, d::MT_CW_H);
 }

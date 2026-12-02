@@ -31,11 +31,11 @@
 <polygon data-piece="BoomSection" points="83.23,56.20 95.03,56.20 95.03,59.27 83.23,59.27"/>
 </g>
 <g data-part="jib">
-<line data-piece="JibChord" x1="95.03" y1="52.93" x2="105.39" y2="52.93"/>
-<line data-piece="JibChord" x1="95.03" y1="62.53" x2="105.39" y2="62.53"/>
-<polyline data-piece="JibLacing" points="95.03,52.93 98.76,62.53 102.49,52.93"/>
-<line data-piece="JibLacing" x1="95.03" y1="52.93" x2="95.03" y2="62.53"/>
-<line data-piece="JibLacing" x1="105.39" y1="52.93" x2="105.39" y2="62.53"/>
+<line data-piece="JibChord" x1="95.03" y1="56.05" x2="105.39" y2="56.05"/>
+<line data-piece="JibChord" x1="95.03" y1="59.41" x2="105.39" y2="59.41"/>
+<polyline data-piece="JibLacing" points="95.03,56.05 97.62,59.41 100.21,56.05 102.80,59.41 105.39,56.05"/>
+<line data-piece="JibLacing" x1="95.03" y1="56.05" x2="95.03" y2="59.41"/>
+<line data-piece="JibLacing" x1="105.39" y1="56.05" x2="105.39" y2="59.41"/>
 </g>
 <g data-part="hook">
 <circle data-piece="HookBlock" cx="105.39" cy="57.73" r="2.45"/>

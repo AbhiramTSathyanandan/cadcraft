@@ -1630,7 +1630,7 @@ fn jib_tip_matches_trig() {
                 assert!(near(a.jib_tip, want, MM), "{t:?} {kind:?} {offset} {angle}: tip {:?} want {want:?}", a.jib_tip);
                 if (j.offset_deg - offset).abs() > 1e-9 {
                     // The ground rule moved it: the tip is held at the lowest it may come.
-                    let floor = a.boom_tip.y.min(defaults::MIN_HANG_Y);
+                    let floor = a.boom_tip.y.min(defaults::min_hang_y(t));
                     assert!((a.jib_tip.y - floor).abs() < MM || j.offset_deg == r.min, "{t:?} {kind:?} {offset} {angle}: tip at {}", a.jib_tip.y);
                 }
             }
@@ -1860,5 +1860,33 @@ fn tail_swing_ignores_the_superlift() {
         let bare = anchors(&LiftParams::default_for(t, View::Plan));
         let with = anchors(&with_superlift(t, View::Plan, SuperliftKind::Wagon, crate::limits(t).superlift_radius.max, |_| {}));
         assert!((with.tail_swing_m - bare.tail_swing_m).abs() < MM, "{t:?}: tail swing moved");
+    }
+}
+
+// ---------- Task 4.7 fix round 1: the jib rig in proportion to the machine ----------
+
+#[test]
+fn jib_rig_is_in_proportion_to_the_machine() {
+    // The spider's 2 m fly jib: no deeper than its 0.3 m boom, and its strut no taller than the
+    // 1.47 m machine (at the ERP sheet's size it was a 0.6 m box under a 2.4 m strut).
+    let p = with_kind(CraneType::MiniSpider, View::Elevation, JibKind::FixedFly, 10.0, 45.0);
+    let e = build(&p);
+    let a = anchors(&p);
+    let chords: Vec<Prim> = pieces(&e, Piece::JibChord);
+    let depth = chords
+        .iter()
+        .map(|q| {
+            let pts = q.points();
+            pts.first().copied().unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    let jib_depth = depth.first().zip(depth.get(1)).map_or(0.0, |(u, v)| u.dist(*v));
+    assert!(jib_depth <= defaults::SPIDER_BOOM_DEPTH + MM, "the spider's jib is {jib_depth} m deep");
+    let strut_top = pieces(&e, Piece::JibStrut).iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+    assert!(strut_top - a.boom_tip.y <= defaults::SPIDER_H, "the strut stands {} m above the boom head", strut_top - a.boom_tip.y);
+    // The hook block's height the ground rule holds a jib tip at follows the class too.
+    assert!(defaults::min_hang_y(CraneType::MiniSpider) < defaults::SPIDER_H);
+    for t in [CraneType::AllTerrain, CraneType::WheeledLattice, CraneType::CrawlerLattice, CraneType::CrawlerTelescopic] {
+        assert_eq!(defaults::min_hang_y(t), defaults::MIN_HANG_Y, "{t:?} keeps the ERP sheet's size");
     }
 }
