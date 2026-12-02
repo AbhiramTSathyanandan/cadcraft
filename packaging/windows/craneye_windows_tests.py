@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Static checks of the Craneye CAD Windows packaging and its workflow (stdlib only, text checks).
+
+    python3 -I packaging/windows/craneye_windows_tests.py
+"""
+
+import os
+import re
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "craneye-windows-msi.yml")
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class CraneyeWindowsPackaging(unittest.TestCase):
+    def test_workflow_builds_an_unsigned_dev_msi(self):
+        text = read(WORKFLOW)
+        self.assertIn("CRANEYE_STAGE: dev", text)
+        self.assertIn("package.ps1 -Arch x64", text)
+        self.assertIn("test-install-policy.ps1", text)
+        self.assertIn("wix --version 5.0.2", text)
+        self.assertRegex(text, r"actions/upload-artifact@[0-9a-f]{40}")
+        self.assertRegex(text, r"actions/checkout@[0-9a-f]{40}")
+        self.assertNotIn("secrets.", text)
+        self.assertRegex(text, r"(?m)^permissions:\s*\n\s+contents: read\s*$")
+
+    def test_workflow_only_builds_never_publishes(self):
+        text = read(WORKFLOW)
+        for word in ("release", "publish", "gh-pages", "wrangler", "softprops", "id-token"):
+            for line in text.splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                self.assertNotIn(word, line.lower(), f"{word!r} in: {line}")
+
+    def test_workflow_runs_on_the_craneye_desktop_branch(self):
+        text = read(WORKFLOW)
+        push = re.search(r"(?ms)^  push:\n(.*?)^  [a-z_]+:", text)
+        self.assertIsNotNone(push, "a push trigger")
+        self.assertRegex(push.group(1), r"branches:\s*\[\s*craneye/desktop\s*\]")
+        self.assertRegex(text, r"(?m)^  workflow_dispatch:")
+
+    def test_package_script_requires_a_stage_and_names_craneye(self):
+        text = read(os.path.join(HERE, "package.ps1"))
+        self.assertIn("if (-not $env:CRANEYE_STAGE) { throw 'CRANEYE_STAGE is required: dev or prod (test builds use dev)' }", text)
+        self.assertIn('"craneye-cad-$Version-windows-$Arch.msi"', text)
+        self.assertIn('"craneye-cad-$Version-windows-$Arch-portable.zip"', text)
+        self.assertNotIn('"cadcraft-$Version-windows-$Arch.msi"', text)
+        # The stage check comes before anything is built.
+        self.assertLess(text.index("CRANEYE_STAGE is required"), text.index("cargo build"))
+
+
+if __name__ == "__main__":
+    unittest.main()

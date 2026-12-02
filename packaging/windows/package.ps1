@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Build, sign and package CADCraft for Windows.
+  Build, sign and package Craneye CAD for Windows. (craneye: names, stage and version are Craneye CAD's.)
 
 .DESCRIPTION
   Produces, in $env:DIST (default: dist/release):
-    cadcraft-<version>-windows-<arch>.msi            per-machine installer (WiX v5)
-    cadcraft-<version>-windows-<arch>-portable.zip   cadcraft.exe + cadcraft-cli.exe
+    craneye-cad-<version>-windows-<arch>.msi            per-machine installer (WiX v5)
+    craneye-cad-<version>-windows-<arch>-portable.zip   cadcraft.exe + cadcraft-cli.exe
+  <version> is Craneye CAD's own (brand::VERSION). CRANEYE_STAGE (dev or prod) is required.
 
   The binaries link the C runtime statically (+crt-static), so neither the MSI nor the portable
   zip needs the Visual C++ redistributable. Signing is delegated to sign.ps1 (skipped with a
@@ -28,6 +29,9 @@ param(
   [switch] $BuildOnly
 )
 $ErrorActionPreference = 'Stop'
+# craneye: a package must name its stage (the server it signs in to); nothing is chosen by default.
+if (-not $env:CRANEYE_STAGE) { throw 'CRANEYE_STAGE is required: dev or prod (test builds use dev)' }
+if ($env:CRANEYE_STAGE -cnotin @('dev', 'prod')) { throw "CRANEYE_STAGE must be dev or prod, not $($env:CRANEYE_STAGE)" }
 if ($BuildOnly -and -not $Nightly) { throw '-BuildOnly is only for secret-free nightly compilation' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
@@ -48,6 +52,12 @@ if (-not $Version) {
   }
 }
 if (-not $Version) { throw 'could not read [workspace.package] version from Cargo.toml' }
+# craneye: packages carry Craneye CAD's own version (brand::VERSION), not the CADCraft workspace version.
+if (-not $Nightly) {
+  $brand = Select-String -LiteralPath (Join-Path $Root 'crates\ui-egui\src\brand.rs') -Pattern '^pub const VERSION: &str = "([^"]+)";' | Select-Object -First 1
+  if (-not $brand) { throw 'no VERSION in crates/ui-egui/src/brand.rs' }
+  $Version = $brand.Matches[0].Groups[1].Value
+}
 # MSI ProductVersion is numeric (major.minor.build); pre-release tags are dropped there.
 $MsiVersion = ($Version -split '-')[0]
 
@@ -60,7 +70,7 @@ New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 if (-not $env:CADCRAFT_BUILD_SHA) { $env:CADCRAFT_BUILD_SHA = (git -C $Root rev-parse HEAD 2>$null) }
 if (-not $env:CADCRAFT_BUILD_DATE) { $env:CADCRAFT_BUILD_DATE = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd') }
 
-Write-Output "CADCraft $Version for Windows $Arch ($Target)"
+Write-Output "Craneye CAD $Version ($($env:CRANEYE_STAGE)) for Windows $Arch ($Target)" # craneye: was CADCraft
 
 # A nightly build is a separate channel: it delegates to nightly.ps1 before any stable packaging.
 if ($Nightly) {
@@ -123,7 +133,7 @@ if ($env:CRAFT_FONTS_DIR) {
 # ---- end font notices for the MSI --------------------------------------------------------------
 
 # ---- MSI ---------------------------------------------------------------------------------------
-$Msi = Join-Path $Dist "cadcraft-$Version-windows-$Arch.msi"
+$Msi = Join-Path $Dist "craneye-cad-$Version-windows-$Arch.msi" # craneye: was cadcraft-
 Invoke-Native 'wix build' {
   wix build (Join-Path $PSScriptRoot 'cadcraft.wxs') -arch $Arch -ext WixToolset.UI.wixext `
     -d "Version=$MsiVersion" -d "BinDir=$Stage" -d "IconPath=$(Join-Path $Root 'assets\app-icon\cadcraft.ico')" `
@@ -137,7 +147,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue ([IO.Path]::ChangeExtension($Ms
 & (Join-Path $PSScriptRoot 'sign.ps1') $Msi
 
 # ---- portable zip ------------------------------------------------------------------------------
-$Portable = Join-Path $TargetDir "windows-package\cadcraft-$Version-windows-$Arch-portable"
+$Portable = Join-Path $TargetDir "windows-package\craneye-cad-$Version-windows-$Arch-portable" # craneye: was cadcraft-
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item (Join-Path $Stage '*.exe') $Portable
@@ -153,7 +163,7 @@ if ($env:CRAFT_FONTS_DIR) {
     Copy-Item $ofl.FullName (Join-Path $Portable "OFL-$($ofl.Directory.Name).txt")
   }
 }
-$Zip = Join-Path $Dist "cadcraft-$Version-windows-$Arch-portable.zip"
+$Zip = Join-Path $Dist "craneye-cad-$Version-windows-$Arch-portable.zip" # craneye: was cadcraft-
 Remove-Item -Force $Zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $Portable -DestinationPath $Zip
 
