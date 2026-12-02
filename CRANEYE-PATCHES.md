@@ -44,6 +44,12 @@ Task 1.2 (theme and typeface). New files: `crates/ui-egui/src/typeface.rs`, `ass
 | `crates/ui-egui/src/save_loss.rs`, `crates/ui-egui/src/closing.rs` | Text colour of the accent-filled Save buttons is `accent_fg` | Readable on the accent fill in both themes. |
 | `ATTRIBUTION.md` | Rows for the Zalando Sans files and for `tools/web-smoke/fixtures/sheet.dxf` | `cargo xtask assets`. |
 
+Memory fix (system fonts shared between egui contexts).
+
+| File | What | Why |
+|---|---|---|
+| `crates/ui-egui/src/theme.rs` | `install_fonts` takes system font files through a new `shared_font` (one `Arc` of each file's bytes per process, via `FontData::from_blob`) instead of `read_capped` + `from_owned` per call; Korean face shared instead of cloned; test `contexts_share_the_bytes_of_the_system_fonts` | Upstream bug: every context held its own copy of every system font (~70 MB on macOS with STHeiti), and craft-ui keeps an installed context alive, so `i18n::tests::dialogs_render_in_every_language_and_keep_their_source_ids` (207 contexts) grew to 10+ GB and panicked the Mac twice. |
+
 ## Build facts
 
 - rustc 1.99.0 (b940084d7 2026-09-28) was used for the baseline checks.

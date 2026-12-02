@@ -340,8 +340,9 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
             if language == "vi" && vietnamese_font() != Some(path.as_path()) {
                 continue;
             }
-            if let Some(bytes) = read_capped(&path, MAX_UI_FONT_BYTES) {
-                fonts.font_data.insert("system-ui".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            // craneye: the file's bytes are shared between contexts (`shared_font`), not read again for each.
+            if let Some(bytes) = shared_font(&path) {
+                fonts.font_data.insert("system-ui".into(), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0)));
                 if let Some(f) = fonts.families.get_mut(&FontFamily::Proportional) {
                     f.insert(0, "system-ui".into());
                 }
@@ -362,22 +363,22 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
         added.extend(
             paths
                 .into_iter()
-                .filter_map(|p| read_capped(p, MAX_UI_FONT_BYTES))
+                .filter_map(shared_font) // craneye: shared, not read again for each context
                 .enumerate()
-                .map(|(i, bytes)| (format!("system-cjk-{i}"), std::sync::Arc::new(egui::FontData::from_owned(bytes)))),
+                .map(|(i, bytes)| (format!("system-cjk-{i}"), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0)))),
         );
         // العربية: an installed Arabic face after the Latin ones (egui's bundled faces carry no
         // Arabic glyphs), for the Arabic interface.
         if language == "ar"
-            && let Some(bytes) = arabic_font().and_then(|p| read_capped(p, MAX_UI_FONT_BYTES))
+            && let Some(bytes) = arabic_font().and_then(shared_font) // craneye: shared
         {
-            added.push(("system-arabic".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes))));
+            added.push(("system-arabic".into(), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0))));
         }
         // தமிழ்: likewise an installed Tamil face, for the Tamil interface.
         if language == "ta"
-            && let Some(bytes) = tamil_font().and_then(|p| read_capped(p, MAX_UI_FONT_BYTES))
+            && let Some(bytes) = tamil_font().and_then(shared_font) // craneye: shared
         {
-            added.push(("system-tamil".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes))));
+            added.push(("system-tamil".into(), std::sync::Arc::new(egui::FontData::from_blob(bytes, 0))));
         }
     }
     let embedded: Vec<_> = cadcraft_fonts::CRAFT_FONTS.iter().collect();
@@ -391,8 +392,8 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) {
         && !cjk_covers_hangul()
         && let Some(face) = korean_font()
     {
-        let mut data = egui::FontData::from_owned(face.bytes.as_ref().clone());
-        data.index = face.index;
+        // craneye: the face's own bytes, shared instead of copied for each context.
+        let data = egui::FontData::from_blob(face.bytes.clone(), face.index);
         added.push(("korean-ui".into(), std::sync::Arc::new(data)));
     }
     for (name, data) in added {
@@ -556,6 +557,25 @@ fn read_capped(path: &std::path::Path, max: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(max.saturating_add(1)).read_to_end(&mut bytes).ok()?;
     (!bytes.is_empty() && bytes.len() as u64 <= max).then_some(bytes)
+}
+
+/// craneye: the bytes of the system font file at `path` ([`read_capped`]), one copy for every
+/// egui context that shows it. Upstream read the file again for each `install_fonts` call, so every
+/// context held its own copy of every system font (about 70 MB with the macOS CJK faces), and the
+/// tests that make a context per case ran the machine out of memory: craft-ui's runtime keeps an
+/// installed context alive after its first pass. The copy is dropped with the last context using it.
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_font(path: &std::path::Path) -> Option<std::sync::Arc<Vec<u8>>> {
+    type Read = Vec<(std::path::PathBuf, std::sync::Weak<Vec<u8>>)>;
+    static READ: std::sync::Mutex<Read> = std::sync::Mutex::new(Vec::new());
+    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    read.retain(|(_, bytes)| bytes.strong_count() > 0);
+    if let Some(bytes) = read.iter().find(|(p, _)| p == path).and_then(|(_, bytes)| bytes.upgrade()) {
+        return Some(bytes);
+    }
+    let bytes = std::sync::Arc::new(read_capped(path, MAX_UI_FONT_BYTES)?);
+    read.push((path.to_path_buf(), std::sync::Arc::downgrade(&bytes)));
+    Some(bytes)
 }
 
 /// The files among `candidates` this system has: those at their absolute paths (where the OS or
@@ -1145,6 +1165,32 @@ mod tests {
                     }
                 }
             });
+        }
+    }
+
+    /// craneye: every context shows the system fonts from one copy of each file. Upstream read the
+    /// files again for each context, and a test that makes a context per case then held one copy of
+    /// every system font per case (tens of gigabytes on macOS, enough to take the machine down).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn contexts_share_the_bytes_of_the_system_fonts() {
+        let system_fonts = || {
+            let ctx = egui::Context::default();
+            super::install_fonts(&ctx, "ja");
+            let mut output = ctx.run_ui(Default::default(), |_| {});
+            output.textures_delta.clear();
+            let fonts: Vec<(String, *const u8, usize)> = ctx.fonts(|fonts| {
+                let data = &fonts.definitions().font_data;
+                data.iter().filter(|(name, _)| name.starts_with("system-")).map(|(name, d)| (name.clone(), d.bytes().as_ptr(), d.bytes().len())).collect()
+            });
+            (ctx, fonts)
+        };
+        // Both contexts are alive while they are compared.
+        let (first, second) = (system_fonts(), system_fonts());
+        assert_eq!(first.1, second.1, "each system font file is read once, not once per context");
+        // A machine without any system font has nothing to share (and nothing to run out of).
+        if super::cjk_font().is_some() {
+            assert!(first.1.iter().any(|(name, ..)| name.starts_with("system-cjk-")), "{:?}", first.1);
         }
     }
 }
