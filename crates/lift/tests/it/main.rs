@@ -62,3 +62,14 @@ fn snapshots() {
     }
     assert!(failed.is_empty(), "snapshots out of date (run with UPDATE_SNAPSHOTS=1 and review): {failed:#?}");
 }
+
+/// The second pose shows something the default does not, for every type and view (a pose that
+/// clamps back to the default teaches the review sheet nothing).
+#[test]
+fn second_pose_differs_from_the_default() {
+    for t in CraneType::ALL {
+        for v in [View::Elevation, View::Plan] {
+            assert_ne!(build(&second_pose(t, v)), build(&default_pose(t, v)), "{t:?} {v:?}: pose 2 draws the default");
+        }
+    }
+}

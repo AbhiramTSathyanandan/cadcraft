@@ -248,13 +248,14 @@ pub const TRUCK_DOC: &str = "Liebherr LTF 1060-4.1 brochure";
 pub const TRUCK_LEN: f64 = 9.255;
 /// Truck width (2550).
 pub const TRUCK_W: f64 = 2.55;
-/// Slew centre from the front bumper: 1460 + 4700 to axle 3, plus the 675 the elevation shows from
-/// axle 3 to the slew line (half the 1350 tandem pitch), so midway between axles 3 and 4. (The
-/// page's 3095 runs from axle 3 to the rear end, not from the slew centre.) Rear overhang behind
-/// the slew centre: 9255 - 6835 = 2420.
-pub const TRUCK_SLEW_FROM_FRONT: f64 = 6.835;
+/// Slew centre from the front bumper: 1460 + 4700 to axle 3, plus 675 to the tandem bogie centre
+/// (the elevation's dash-dot line), less the 500 from the bogie centre forward to the slew axis
+/// (the elevation's solid line; the plan's arcs and the 4205 / 2750 run from it): 6335, so 175
+/// behind axle 3. Rear overhang behind the slew centre: 9255 - 6335 = 2920. (Review round 2
+/// re-read page 2 at 300 dpi; round 1's 6835 took the bogie centre for the slew axis.)
+pub const TRUCK_SLEW_FROM_FRONT: f64 = 6.335;
 /// Axles from the front bumper: the front pair at 1460 and 1460 + 1940; the rear group starting
-/// at 1460 + 1940 + 2760 = 6160 (axle 3, 675 ahead of the slew centre), pitched 1350.
+/// at 1460 + 1940 + 2760 = 6160 (axle 3, 175 ahead of the slew centre), pitched 1350.
 pub const TRUCK_AXLE_1: f64 = 1.460;
 pub const TRUCK_AXLE_FRONT_PITCH: f64 = 1.940;
 pub const TRUCK_AXLE_REAR_1: f64 = 6.160;
@@ -274,22 +275,19 @@ pub const TRUCK_CAB_L: f64 = 2.2;
 pub const TRUCK_CAB_SHARE: f64 = 0.24;
 pub const TRUCK_BUMPER_L: f64 = 0.25;
 pub const TRUCK_BUMPER_Y0: f64 = 0.45;
-/// Boom foot pin behind the slew centre: the page gives the house front 500 ahead of the slew
-/// line and 2500 from the house front to the boom foot pin, so 2500 - 500 = 2000 behind.
-pub const TRUCK_PIVOT_X: f64 = -2.0;
+/// Boom foot pin behind the slew centre: the 2500 runs from the slew axis to the pin.
+pub const TRUCK_PIVOT_X: f64 = -2.5;
 /// Boom foot height: the overall height (3965) less half the boom depth.
 pub const TRUCK_PIVOT_H: f64 = 3.515;
 /// Retracted boom, foot to head (10160).
 pub const TRUCK_BOOM_BASE: f64 = 10.16;
 /// Craneye: boom depth as the all-terrain's.
 pub const TRUCK_BOOM_DEPTH: f64 = 0.9;
-/// Tail swing radius (R = 3500, the plan's corner radius: a clearance, not the counterweight's
-/// back in elevation), counterweight depth (550), house front ahead of the slew centre (500);
-/// the counterweight's back 3000 behind the slew centre (the elevation's 3500 runs from the house
-/// front to the counterweight back: 3500 - 500); Craneye: counterweight and house heights (under
-/// the 3727 top).
+/// Counterweight back behind the slew centre and tail swing radius (3500 from the slew axis in
+/// elevation, the plan's R = 3500 arc: the same figure), counterweight depth (550); Craneye: the
+/// house front ahead of the slew centre (0.5; the page's 500 is the slew axis to the bogie
+/// centre, not the house), counterweight and house heights (under the 3727 top).
 pub const TRUCK_TAIL: f64 = 3.5;
-pub const TRUCK_CW_BACK: f64 = 3.0;
 pub const TRUCK_CW_DEPTH: f64 = 0.55;
 pub const TRUCK_CW_H: f64 = 1.2;
 pub const TRUCK_CW_SLABS: u32 = 2;
@@ -307,6 +305,10 @@ pub const TRUCK_CRANE_CAB_H: f64 = 1.6;
 pub const TRUCK_OR_FRONT: f64 = 4.205;
 pub const TRUCK_OR_REAR: f64 = 2.75;
 pub const TRUCK_OR_TRANS: f64 = 6.81;
+/// The beams swing out diagonally (page 2's plan): their roots on the chassis sides about 3.3 m
+/// ahead of and 1.0 m behind the slew centre (read off the drawing, not dimensioned).
+pub const TRUCK_OR_ROOT_FRONT: f64 = 3.3;
+pub const TRUCK_OR_ROOT_REAR: f64 = 1.0;
 /// Craneye: the front support jack under the bumper, this far behind the front.
 pub const TRUCK_FRONT_JACK: f64 = 0.35;
 
@@ -580,8 +582,9 @@ pub const PROVENANCE: &[(&str, Source)] = &[
         Source::Provisional(
             "Maeda MC285C-3 from published web figures (maeda-minicranes.com): body 2.80 x 0.75 x 1.47 stowed, leg \
              span 4.78 across - published; track size from a 975 x 200 mm figure (ambiguous), track height, body, \
-             turret, boom foot, retracted boom 2.4, leg hinges and the 60 deg splay - estimated. No brochure page \
-             read; replace when a spider brochure arrives",
+             turret, boom foot, retracted boom 2.4, leg hinges and the 60 deg splay - estimated; the boom's 20 m upper \
+             bound - provisional (class upper bound not sourced; the cited Unic URW-295 publishes 8.65 m). No brochure \
+             page read; replace when a spider brochure arrives",
         ),
     ),
     (
@@ -590,7 +593,8 @@ pub const PROVENANCE: &[(&str, Source)] = &[
             "Terex Franna AT-15 from published web figures (olympuscranes.com rating manual excerpt, universalcranes.com): \
              carrier length 5.925, width 2.46-2.50, wheelbase 3.80, travel height 2.95, retracted boom 5.65, articulation \
              +/-40 deg - published; joint at mid-wheelbase, front overhang, tyre size, body heights, cab, counterweight \
-             block, boom foot position - estimated. No brochure page read; replace when a pick-and-carry brochure arrives",
+             block, boom foot position - estimated; the boom's 25 m upper bound - provisional (class upper bound not sourced; \
+             the AT-15 publishes 13.85 m). No brochure page read; replace when a pick-and-carry brochure arrives",
         ),
     ),
     ("jib.fixed_fly", Source::Provisional("not drawn yet")),

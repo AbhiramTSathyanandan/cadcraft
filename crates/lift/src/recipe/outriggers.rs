@@ -19,10 +19,11 @@ pub(crate) enum Style {
     /// Box beams out of the carrier sides at two stations along x (front, rear), jacks and pads
     /// at the beam ends; `full_span` is the pad-to-pad base fully extended.
     Box { stations: [f64; 2], full_span: f64 },
-    /// As `Box`, plus a single front support jack on the centreline at `front_jack_x`, mounted
+    /// Box beams that swing out diagonally from roots on the carrier sides at `roots` to pads at
+    /// `stations`, plus a single front support jack on the centreline at `front_jack_x`, mounted
     /// under the bumper whose underside is `front_jack_top` above the ground (truck-mounted: the
     /// jack stays below the driver cab).
-    BoxWithFrontJack { stations: [f64; 2], full_span: f64, front_jack_x: f64, front_jack_top: f64 },
+    BoxWithFrontJack { stations: [f64; 2], roots: [f64; 2], full_span: f64, front_jack_x: f64, front_jack_top: f64 },
     /// Four legs hinged at the body corners, splayed `splay_deg` off the body axis in plan, the
     /// pads `reach_full` from the slew centre fully out.
     SpiderLegs { corners: [Vec2; 4], splay_deg: f64, reach_full: f64 },
@@ -154,10 +155,19 @@ pub(crate) fn plan(c: &CraneParams, style: &Style, half_w: f64, s: &mut Sink) {
         Style::Box { stations, .. } | Style::BoxWithFrontJack { stations, .. } => {
             let reach = span(c, style) / 2.0;
             let b = d::PLAN_BEAM_HALF_W;
-            for &x in stations {
+            // Straight beams have their roots at their stations; diagonal ones their own.
+            let roots = if let Style::BoxWithFrontJack { roots, .. } = *style { roots } else { *stations };
+            for (&x, &root_x) in stations.iter().zip(roots.iter()) {
                 for side in [1.0, -1.0] {
                     let y = side * reach;
-                    s.rect(Piece::OutriggerBeam, x - b, side * (half_w - 0.3), x + b, side * (reach - pad).max(half_w));
+                    let root = Vec2::new(root_x, side * (half_w - 0.3));
+                    let tip = Vec2::new(x, side * (reach - pad).max(half_w));
+                    if (root.x - tip.x).abs() < 1e-9 {
+                        s.rect(Piece::OutriggerBeam, x - b, root.y, x + b, tip.y);
+                    } else {
+                        let n = (tip - root).normalized().perp() * b;
+                        s.poly(Piece::OutriggerBeam, vec![root + n, tip + n, tip - n, root - n], true);
+                    }
                     mat_plan(c, Vec2::new(x, y), s);
                     s.rect(Piece::OutriggerPad, x - pad, y - pad, x + pad, y + pad);
                 }

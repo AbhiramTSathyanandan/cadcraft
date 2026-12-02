@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="191.14" height="115.46" viewBox="0 0 191.14 115.46" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="57.73" x2="191.14" y2="57.73" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="132.52" height="115.46" viewBox="0 0 132.52 115.46" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="57.73" x2="132.52" y2="57.73" stroke="#999" stroke-dasharray="4 4"/>
 <line x1="66.26" y1="0.00" x2="66.26" y2="115.46" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="chassis">
 <polygon data-piece="Carbody" points="38.26,65.23 94.26,65.23 94.26,50.23 38.26,50.23"/>
@@ -25,12 +25,12 @@
 </g>
 <g data-part="boom">
 <polygon data-piece="BoomSection" points="47.15,55.33 62.68,55.33 62.68,60.13 47.15,60.13"/>
-<polygon data-piece="BoomSection" points="61.13,55.55 85.46,55.55 85.46,59.92 61.13,59.92"/>
-<polygon data-piece="BoomSection" points="83.90,55.76 108.23,55.76 108.23,59.70 83.90,59.70"/>
-<polygon data-piece="BoomSection" points="106.68,55.98 131.01,55.98 131.01,59.48 106.68,59.48"/>
-<polygon data-piece="BoomSection" points="129.46,56.20 153.79,56.20 153.79,59.27 129.46,59.27"/>
+<polygon data-piece="BoomSection" points="58.97,55.55 70.77,55.55 70.77,59.92 58.97,59.92"/>
+<polygon data-piece="BoomSection" points="67.06,55.76 78.86,55.76 78.86,59.70 67.06,59.70"/>
+<polygon data-piece="BoomSection" points="75.14,55.98 86.95,55.98 86.95,59.48 75.14,59.48"/>
+<polygon data-piece="BoomSection" points="83.23,56.20 95.03,56.20 95.03,59.27 83.23,59.27"/>
 </g>
 <g data-part="hook">
-<circle data-piece="HookBlock" cx="164.14" cy="57.73" r="7.00"/>
+<circle data-piece="HookBlock" cx="105.39" cy="57.73" r="7.00"/>
 </g>
 </svg>

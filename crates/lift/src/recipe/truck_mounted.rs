@@ -51,10 +51,10 @@ fn tyre_r(c: &CraneParams) -> f64 {
     d::TRUCK_TYRE_R.min(pitch * 0.48)
 }
 
-/// The house's rear edge: the front of the counterweight, whose back is `TRUCK_CW_BACK` behind
-/// the slew centre.
+/// The house's rear edge: the front of the counterweight, whose back is `TRUCK_TAIL` behind the
+/// slew centre.
 fn cw_front() -> f64 {
-    -d::TRUCK_CW_BACK + d::TRUCK_CW_DEPTH
+    -d::TRUCK_TAIL + d::TRUCK_CW_DEPTH
 }
 
 /// Box beams behind the cab and behind the rear axles, plus the front jack under the bumper.
@@ -63,6 +63,7 @@ pub(crate) fn style(c: &CraneParams) -> Style {
     let (front, _) = ends(c);
     Style::BoxWithFrontJack {
         stations: [d::TRUCK_OR_FRONT * k, -d::TRUCK_OR_REAR * k],
+        roots: [d::TRUCK_OR_ROOT_FRONT * k, -d::TRUCK_OR_ROOT_REAR * k],
         full_span: d::TRUCK_OR_TRANS,
         front_jack_x: front - d::TRUCK_FRONT_JACK,
         front_jack_top: d::TRUCK_BUMPER_Y0,
@@ -123,7 +124,7 @@ pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
         d::TRUCK_CRANE_CAB_X1,
         base + d::TRUCK_CRANE_CAB_H,
     );
-    slabs_elevation(s, c.counterweight.slabs, d::TRUCK_CW_SLABS, -d::TRUCK_CW_BACK, d::TRUCK_CW_DEPTH, base, d::TRUCK_CW_H);
+    slabs_elevation(s, c.counterweight.slabs, d::TRUCK_CW_SLABS, -d::TRUCK_TAIL, d::TRUCK_CW_DEPTH, base, d::TRUCK_CW_H);
 }
 
 pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {

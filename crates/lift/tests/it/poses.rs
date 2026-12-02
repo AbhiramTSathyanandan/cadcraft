@@ -14,6 +14,12 @@ pub fn second_pose(t: CraneType, v: View) -> LiftParams {
     if let LiftKind::Crane(c) = &mut p.kind {
         c.boom.angle_deg = 30.0;
         c.slew_deg = 180.0;
+        // A pick-and-carry does not slew and its default boom is already at 30°: it shows its
+        // articulation instead, with the boom low.
+        if t == CraneType::PickAndCarry {
+            c.chassis.articulation_deg = 30.0;
+            c.boom.angle_deg = 15.0;
+        }
         if cadcraft_lift::limits(t).outriggers.contains(&OutriggerPosition::Half) {
             c.outriggers.position = OutriggerPosition::Half;
         }
@@ -51,12 +57,15 @@ pub fn third_pose(t: CraneType, v: View) -> LiftParams {
             c.outriggers.position = OutriggerPosition::Half;
             c.outriggers.mats = true;
             c.boom.angle_deg = 75.0;
-            c.boom.length_m = l.boom_length.max;
+            // The cited model's published maximum (Unic URW-295, 8.65 m), not the type's
+            // provisional upper bound.
+            c.boom.length_m = 8.65;
             c.jib = Some(JibParams { kind: JibKind::FixedFly, length_m: l.jib_length.def, offset_deg: l.jib_offset.def });
         }
         // Articulated in plan with the boom high and long; in elevation travelling, boom down.
         CraneType::PickAndCarry => {
-            c.boom.length_m = l.boom_length.max;
+            // The cited model's published maximum (Franna AT-15, 13.85 m).
+            c.boom.length_m = 13.85;
             if v == View::Plan {
                 c.chassis.articulation_deg = -30.0;
                 c.boom.angle_deg = 50.0;
