@@ -3,10 +3,10 @@
 //! editor reach them: placing, partial edits, inspection in drawing units, one undo step per
 //! command, DXF round trips, and what a DWG save keeps.
 
-use cadcraft_engine::Session;
 use cadcraft_engine::cmd::file::{IoHooks, base64_decode, set_io, set_write_as};
 use cadcraft_engine::doc::lift::{CraneType, LiftKind, LiftParams, View, anchors, metres_scale};
 use cadcraft_engine::doc::{Entity, EntityKind, Handle, Insert};
+use cadcraft_engine::{EngineError, Session};
 use serde_json::{Value, json};
 
 fn handle_of(r: &Value) -> Handle {
@@ -321,6 +321,98 @@ fn dwg_round_trip_keeps_the_crane_adjustable() {
     }
 }
 
+#[test]
+fn place_refuses_a_view_in_params_that_contradicts_view() {
+    let mut s = Session::new();
+    let doc = s.doc().unwrap().clone();
+    let e = s.execute("lift.place", &json!({"type": "all_terrain", "view": "elevation", "at": [0, 0], "params": {"view": "plan"}}));
+    let e = e.unwrap_err().to_string();
+    assert!(e.contains("params.view"), "{e}");
+    assert_eq!(*s.doc().unwrap(), doc, "a refused placement changed the drawing");
+    // Saying the same view twice is no conflict.
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "plan", "at": [0, 0], "params": {"view": "plan"}}));
+    assert_eq!(params(&s, h).view, View::Plan);
+}
+
+#[test]
+fn crane_types_are_named_exactly() {
+    let mut s = Session::new();
+    for name in ["all_terrain", "allTerrain"] {
+        let h = place(&mut s, json!({"type": name, "view": "plan", "at": [0, 0]}));
+        assert_eq!(crane(&params(&s, h)).crane_type, CraneType::AllTerrain, "{name}");
+        s.execute("lift.set", &json!({"handle": h.hex(), "params": {"craneType": name}})).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "plan", "at": [0, 0]}));
+    let doc = s.doc().unwrap().clone();
+    for name in ["All_Terrain", "ALLTERRAIN", "allterrain", "all-terrain", "all terrain", "all_terrain ", "a.l.l_terrain", "Load"] {
+        let e = s.execute("lift.place", &json!({"type": name, "view": "plan", "at": [0, 0]})).unwrap_err().to_string();
+        assert!(e.contains("unknown type"), "{name}: {e}");
+        let e = s.execute("lift.set", &json!({"handle": h.hex(), "params": {"craneType": name}})).unwrap_err().to_string();
+        assert!(e.contains("unknown crane type"), "{name}: {e}");
+    }
+    assert_eq!(*s.doc().unwrap(), doc, "a refused name changed the drawing");
+}
+
+#[test]
+fn inspect_measures_from_the_block_base_point() {
+    let mut s = Session::new();
+    let (x0, y0, rot) = (30.0, -12.0, 90.0f64);
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [x0, y0], "rotation": rot}));
+    let keys = ["slewCentre", "boomPivot", "boomTip", "jibTip", "hook"];
+    let before = s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap();
+    // A block as a file may give it: the same geometry with a base point that is not the origin.
+    let (bx, by) = (4.0, 1.5);
+    let name = insert(&s, h).block;
+    let d = s.doc_mut().unwrap();
+    let mut blk = (**d.block(&name).unwrap()).clone();
+    blk.base = cadcraft_engine::geom::Vec3::new(bx, by, 0.0);
+    d.blocks.insert(name, std::sync::Arc::new(blk));
+    let after = s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap();
+    // The reference draws every block point moved by minus the base, turned with the reference
+    // (90°: block +x is drawing +y, block +y is drawing −x), and the anchors go with it.
+    for key in keys {
+        let (b, a) = (point(&before["anchors"][key]), point(&after["anchors"][key]));
+        assert!(near(a, (b.0 + by, b.1 - bx), 1e-9), "{key}: {b:?} → {a:?}");
+    }
+    assert_eq!(after["anchors"]["radiusM"], before["anchors"]["radiusM"]);
+}
+
+#[test]
+fn coordinates_out_of_range_are_refused_not_reported_as_null() {
+    let mut s = Session::new();
+    let doc = s.doc().unwrap().clone();
+    for at in [json!([1e308, 0]), json!([0, -1e308]), json!([1e13, 1e13])] {
+        let e = s.execute("lift.place", &json!({"type": "all_terrain", "view": "plan", "at": at})).unwrap_err().to_string();
+        assert!(e.contains("`at`") && e.contains("range"), "{at}: {e}");
+    }
+    assert_eq!(*s.doc().unwrap(), doc, "a refused placement changed the drawing");
+    // A reference another command has since pushed beyond what a number holds: inspect says so.
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    let ok = s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap();
+    assert!(!ok["anchors"].to_string().contains("null"), "{ok}");
+    let mut far = insert(&s, h);
+    far.scale = cadcraft_engine::geom::Vec3::new(1e308, 1e308, 1.0);
+    s.doc_mut().unwrap().modify_entity(h, |e| e.kind = EntityKind::Insert(far)).unwrap();
+    match s.execute("lift.inspect", &json!({"handle": h.hex()})) {
+        Ok(v) => panic!("anchors that are not numbers were reported: {v}"),
+        Err(e) => assert!(!matches!(e, EngineError::Internal(..)) && e.to_string().contains(&h.hex()), "{e}"),
+    }
+}
+
+/// Runs `id` and fails when the command panicked. `Session::execute` contains a panic and
+/// returns `EngineError::Internal` with the drawing restored, so ignoring the result would let a
+/// panic through unseen; an ordinary error is the answer hostile input should get.
+fn no_panic(s: &mut Session, id: &str, p: &Value) -> Option<Value> {
+    match s.execute(id, p) {
+        Ok(v) => Some(v),
+        Err(e @ EngineError::Internal(..)) => {
+            let shown: String = p.to_string().chars().take(200).collect();
+            panic!("{id} panicked: {e}\n  on {shown}")
+        }
+        Err(_) => None,
+    }
+}
+
 /// Hostile JSON aimed at the lift commands' own fields, on a drawing that holds a lift object:
 /// every one is an ordinary error or a clamped result, never a panic or a non-finite crane.
 #[test]
@@ -352,10 +444,18 @@ fn hostile_lift_params_never_panic() {
         deep.clone(),
     ];
     for b in &bodies {
-        let _ = s.execute("lift.set", &json!({"handle": hx, "params": b}));
-        let _ = s.execute("lift.place", &json!({"type": "all_terrain", "view": "plan", "at": [0, 0], "params": b}));
+        no_panic(&mut s, "lift.set", &json!({"handle": hx, "params": b}));
+        no_panic(&mut s, "lift.place", &json!({"type": "all_terrain", "view": "plan", "at": [0, 0], "params": b}));
+        // The same body where each command does not expect it.
+        no_panic(&mut s, "lift.inspect", &json!({"handle": hx, "params": b}));
+        no_panic(&mut s, "lift.set", &json!({"handle": b, "params": b}));
+        no_panic(&mut s, "lift.inspect", &json!({"handle": b}));
+        no_panic(&mut s, "lift.place", &json!({"type": b, "view": b, "at": b, "rotation": b, "params": b}));
         let p = params(&s, h);
         assert_eq!(p.clone().clamped(), p, "{b}: the crane holds values out of range");
+        // Whatever the edit left, the crane still inspects, with numbers throughout.
+        let seen = no_panic(&mut s, "lift.inspect", &json!({"handle": hx})).unwrap_or_else(|| panic!("{b}: the crane no longer inspects"));
+        assert!(!seen["anchors"].to_string().contains("null"), "{b}: {}", seen["anchors"]);
     }
     for p in [
         json!({"type": long.clone(), "view": "plan", "at": [0, 0]}),
@@ -366,20 +466,30 @@ fn hostile_lift_params_never_panic() {
         json!({"type": "load", "view": "plan", "at": [0, 0], "params": {"label": long.clone(), "widthM": 1e308}}),
         json!({"type": "site", "view": "elevation", "at": [0, 0], "params": {"kind": "volcano"}}),
     ] {
-        let _ = s.execute("lift.place", &p);
+        no_panic(&mut s, "lift.place", &p);
     }
     for p in [json!({"handle": hx}), json!({"handle": long.clone()}), json!({"handle": 1e308}), json!({"handle": -1}), json!(null)] {
-        let _ = s.execute("lift.inspect", &p);
-        let _ = s.execute("lift.set", &p);
+        no_panic(&mut s, "lift.inspect", &p);
+        no_panic(&mut s, "lift.set", &p);
     }
-    // Every lift object in the drawing is finite and in range.
+    // Every lift object in the drawing is finite and in range, and inspects to numbers.
     let d = s.doc().unwrap();
+    let mut lifts = Vec::new();
     for e in d.model.iter() {
         if let Some(p) = d.lift_of(e.handle) {
             assert_eq!(p.clone().clamped(), *p);
+            lifts.push(e.handle);
         }
         if let EntityKind::Insert(i) = &e.kind {
             assert!(i.insert.x.is_finite() && i.insert.y.is_finite() && i.rotation.is_finite());
+        }
+    }
+    assert!(lifts.len() > 1, "no hostile body placed anything, so placement was not swept");
+    for l in lifts {
+        let seen = no_panic(&mut s, "lift.inspect", &json!({"handle": l.hex()})).unwrap_or_else(|| panic!("{} does not inspect", l.hex()));
+        for key in ["slewCentre", "boomPivot", "boomTip", "jibTip", "hook"] {
+            let (x, y) = point(&seen["anchors"][key]);
+            assert!(x.is_finite() && y.is_finite(), "{}: {key} is {}", l.hex(), seen["anchors"][key]);
         }
     }
 }

@@ -32,7 +32,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(PLACE, "Place Lift Object", run_place).params(
             "{type: a crane type (all_terrain, rough_terrain, truck_mounted, crawler_lattice, crawler_telescopic, wheeled_lattice, tower, mobile_tower, \
              mini_spider, pick_and_carry) or load|rigging|site, view: elevation|plan, at: [x, y] (drawing units), rotation?: degrees (default 0), \
-             params?: the fields to change from the type's defaults, as lift.inspect returns them (lengths in metres, angles in degrees)} → {handle}",
+             params?: the fields to change from the type's defaults, as lift.inspect returns them (lengths in metres, angles in degrees)} → {handle}. \
+             A crane type is spelled exactly as listed, or in the camelCase form lift.inspect returns (allTerrain)",
         ),
         CommandSpec::new(SET, "Change Lift Object", run_set).params(
             "{handle, params: only the fields to change, as lift.inspect returns them (lengths in metres, angles in degrees; view and craneType may \
@@ -40,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         CommandSpec::new(INSPECT, "Inspect Lift Object", run_inspect)
             .params(
-                "{handle} → {handle, params (lengths in metres, angles in degrees), anchors: {slewCentre, boomPivot, boomTip, jibTip, hook: [x, y] \
+                "{handle} → {handle, params (lengths in metres, angles in degrees; craneType in its camelCase form, such as allTerrain), anchors: {slewCentre, boomPivot, boomTip, jibTip, hook: [x, y] \
                  in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM: metres}}",
             )
             .noundo(),
@@ -60,7 +61,7 @@ fn shown(s: &str) -> String {
 
 /// The snake_case name of a crane type (`all_terrain`), from its saved camelCase name.
 fn snake_name(t: CraneType) -> String {
-    let camel = serde_json::to_value(t).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let camel = camel_name(t);
     let mut out = String::with_capacity(camel.len() + 4);
     for c in camel.chars() {
         if c.is_ascii_uppercase() {
@@ -71,11 +72,15 @@ fn snake_name(t: CraneType) -> String {
     out
 }
 
-/// A crane type from its snake_case (`all_terrain`) or saved camelCase (`allTerrain`) name.
+/// The saved camelCase name of a crane type (`allTerrain`), as `lift.inspect` returns it.
+fn camel_name(t: CraneType) -> String {
+    serde_json::to_value(t).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// A crane type from its snake_case (`all_terrain`) or saved camelCase (`allTerrain`) name,
+/// spelled exactly: no other spelling is a name.
 fn crane_type(name: &str) -> Option<CraneType> {
-    let key = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-    let k = key(name);
-    CraneType::ALL.into_iter().find(|t| key(&snake_name(*t)) == k)
+    CraneType::ALL.into_iter().find(|t| snake_name(*t) == name || camel_name(*t) == name)
 }
 
 fn type_list() -> String {
@@ -100,7 +105,7 @@ fn default_of(t: &str, view: View) -> Result<LiftParams> {
     if let Some(ct) = crane_type(t) {
         return Ok(LiftParams::default_for(ct, view));
     }
-    let kind = match t.to_ascii_lowercase().as_str() {
+    let kind = match t {
         "load" => LiftKind::Load(LoadParams::default()),
         "rigging" => LiftKind::Rigging(RiggingParams::default()),
         "site" => LiftKind::Site(SiteParams::default()),
@@ -159,10 +164,11 @@ fn merged(cmd: &str, current: &LiftParams, patch: &Value) -> Result<LiftParams> 
         Some(v) => view_value(cmd, Some(&v))?,
     };
     let mut kind = current.kind.clone();
-    if let (LiftKind::Crane(c), Some(t)) = (&current.kind, patch.remove("craneType"))
-        && crane_type_value(cmd, &t)? != c.crane_type
-    {
-        kind = LiftKind::Crane(CraneParams::default_for(crane_type_value(cmd, &t)?));
+    if let (LiftKind::Crane(c), Some(t)) = (&current.kind, patch.remove("craneType")) {
+        let asked = crane_type_value(cmd, &t)?;
+        if asked != c.crane_type {
+            kind = LiftKind::Crane(CraneParams::default_for(asked));
+        }
     }
     let Ok(Value::Object(mut body)) = serde_json::to_value(&kind) else {
         return Err(EngineError::Other("the lift object's parameters could not be read".into()));
@@ -198,10 +204,18 @@ fn lift_handle(cmd: &str, s: &Session, p: &Value) -> Result<Handle> {
     Err(EngineError::Other(format!("{} is not a lift object ({what})", h.hex())))
 }
 
+/// The farthest from the origin a lift object may be placed, in drawing units on either axis.
+/// Beyond it the anchor points stop being exact and, far enough out, stop being numbers. The
+/// same size the engine holds a thickness and a view height to.
+const MAX_COORD: f64 = 1e12;
+
 fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     let t = p.get("type").and_then(Value::as_str).ok_or_else(|| bad(PLACE, format!("`type` is required: one of {}", type_list())))?;
     let view = view_value(PLACE, p.get("view"))?;
     let at = point_req(PLACE, p, "at")?;
+    if at.x.abs() > MAX_COORD || at.y.abs() > MAX_COORD {
+        return Err(bad(PLACE, "`at` is out of range (each coordinate from -1e12 to 1e12)"));
+    }
     let rotation = match p.get("rotation") {
         None | Some(Value::Null) => 0.0,
         Some(v) => v.as_f64().filter(|r| r.is_finite()).ok_or_else(|| bad(PLACE, "`rotation` must be a number of degrees"))?.rem_euclid(360.0),
@@ -214,6 +228,11 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
                 && crane_type_value(PLACE, ct)? != c.crane_type
             {
                 return Err(bad(PLACE, "`params.craneType` names another type than `type`"));
+            }
+            if let Some(v) = patch.get("view")
+                && view_value(PLACE, Some(v))? != view
+            {
+                return Err(bad(PLACE, "`params.view` names another view than `view`"));
             }
             merged(PLACE, &base, patch)?
         }
@@ -255,23 +274,32 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(EntityKind::Insert(i)) = d.entity(h).map(|e| &e.kind) else {
         return Err(EngineError::Other(format!("{} is not a lift object", h.hex())));
     };
-    // Metres to drawing units, then the reference's scale, rotation and position.
+    // Metres to drawing units, measured from the block's base point (zero as placed, but a file
+    // may give the block another), then the reference's scale, rotation and position.
     let k = metres_scale(d.header.i64("INSUNITS", 0));
+    let base = d.block(&i.block).map_or(Vec3::ZERO, |b| b.base);
     let (cos, sin) = (i.rotation.cos(), i.rotation.sin());
-    let world = |v: Vec2| -> Value {
-        let (x, y) = (v.x * k * i.scale.x, v.y * k * i.scale.y);
-        json!([i.insert.x + x * cos - y * sin, i.insert.y + x * sin + y * cos])
+    // A reference moved or scaled beyond what a number holds has no anchor points to report:
+    // say so instead of answering with values that are not numbers.
+    let world = |v: Vec2| -> Result<Value> {
+        let (x, y) = ((v.x * k - base.x) * i.scale.x, (v.y * k - base.y) * i.scale.y);
+        let (wx, wy) = (i.insert.x + x * cos - y * sin, i.insert.y + x * sin + y * cos);
+        if wx.is_finite() && wy.is_finite() {
+            Ok(json!([wx, wy]))
+        } else {
+            Err(EngineError::Other(format!("{} is too far from the origin or too large for its anchor points to be worked out", h.hex())))
+        }
     };
     let a = anchors(lp);
     Ok(json!({
         "handle": h.hex(),
         "params": params_value(lp),
         "anchors": {
-            "slewCentre": world(a.slew_centre),
-            "boomPivot": world(a.boom_pivot),
-            "boomTip": world(a.boom_tip),
-            "jibTip": world(a.jib_tip),
-            "hook": world(a.hook),
+            "slewCentre": world(a.slew_centre)?,
+            "boomPivot": world(a.boom_pivot)?,
+            "boomTip": world(a.boom_tip)?,
+            "jibTip": world(a.jib_tip)?,
+            "hook": world(a.hook)?,
             "radiusM": a.radius_m,
             "tailSwingM": a.tail_swing_m,
         },
