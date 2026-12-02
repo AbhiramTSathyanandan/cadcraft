@@ -2,7 +2,10 @@
 <line x1="0.00" y1="40.00" x2="120.00" y2="40.00" stroke="#999" stroke-dasharray="4 4"/>
 <line x1="60.00" y1="0.00" x2="60.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="load">
-<polygon data-piece="Outline" points="20.00,60.00 100.00,60.00 100.00,20.00 20.00,20.00"/>
-<text data-piece="Label" x="60.00" y="40.00" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+<polygon data-piece="Flange" points="20.00,60.00 100.00,60.00 100.00,20.00 20.00,20.00"/>
+<line data-piece="Web" x1="20.00" y1="40.00" x2="100.00" y2="40.00"/>
+<circle data-piece="Lug" cx="36.00" cy="40.00" r="2.00"/>
+<circle data-piece="Lug" cx="84.00" cy="40.00" r="2.00"/>
+<text data-piece="Label" x="60.00" y="30.00" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
 </g>
 </svg>

@@ -616,6 +616,32 @@ pub(crate) const LABEL_FIT_CHARS: usize = 24;
 /// Share of the face's width and height a label may take.
 pub(crate) const LABEL_FILL: f64 = 0.8;
 
+// ── loads (Craneye's own proportions, as fractions of the load's own sizes) ──
+
+/// Lugs of a box sit this share of the length (and, in plan, of the width) in from its ends.
+pub(crate) const LOAD_LUG_INSET: f64 = 0.1;
+/// A lug's radius, as a share of the load's smallest size, and its largest radius (metres).
+pub(crate) const LOAD_LUG_R: f64 = 0.05;
+pub(crate) const LOAD_LUG_R_MAX: f64 = 0.15;
+/// A horizontal vessel's saddles stand this share of the length in from each end.
+pub(crate) const LOAD_SADDLE_AT: f64 = 0.2;
+/// How much of a horizontal vessel's overall height its saddles lift the shell off the ground.
+pub(crate) const LOAD_SADDLE_H: f64 = 0.15;
+/// A saddle's width at its foot, as a share of the length.
+pub(crate) const LOAD_SADDLE_W: f64 = 0.1;
+/// A 2:1 elliptical head is a quarter of the diameter deep.
+pub(crate) const LOAD_HEAD_DEPTH: f64 = 0.25;
+/// A vertical vessel's skirt, as a share of its overall height.
+pub(crate) const LOAD_SKIRT_H: f64 = 0.15;
+/// The circle drawn for a vertical vessel's top head in plan, as a share of its radius.
+pub(crate) const LOAD_HEAD_PLAN: f64 = 0.8;
+/// A beam's flange thickness, as a share of its height.
+pub(crate) const LOAD_FLANGE_T: f64 = 0.1;
+/// A beam's lugs stand at this share of the length from each end.
+pub(crate) const LOAD_BEAM_PICK: f64 = 0.2;
+/// A module's frame has this many bays along its length.
+pub(crate) const LOAD_MODULE_BAYS: u32 = 4;
+
 // ── where each type's and each part's proportions come from ──
 
 /// Where a set of proportions comes from, printed on the lift engineer's review sheet so the
@@ -719,6 +745,20 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
     ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
     ("label", Source::Provisional("Craneye: legible at 1:200 on A3")),
+    ("load.box", Source::Provisional("Craneye: the outline with a lug a tenth of the length in from each end (each corner in plan)")),
+    (
+        "load.vessel_horizontal",
+        Source::Provisional("Craneye: a shell with round heads on two saddles a fifth of the length in from each end, lifting it 15 % of its height"),
+    ),
+    (
+        "load.vessel_vertical",
+        Source::Provisional("Craneye: 2:1 elliptical heads (a quarter of the diameter deep) on a shell, a skirt 15 % of the height to the ground"),
+    ),
+    (
+        "load.beam",
+        Source::Provisional("Craneye: an I-beam from the side, flanges a tenth of its height, lugs at a fifth and four fifths of its length"),
+    ),
+    ("load.module", Source::Provisional("Craneye: a frame of four bays, a column at each end and quarter point, one brace per bay")),
     (
         "hook.block_scale",
         Source::Provisional(

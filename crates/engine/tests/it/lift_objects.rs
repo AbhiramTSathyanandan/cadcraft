@@ -339,3 +339,34 @@ fn hostile_object_params_never_panic() {
     }
     assert!(seen > every_object_body().len(), "the sweep placed nothing");
 }
+
+fn pt(v: &Value) -> Vec2 {
+    Vec2::new(v[0].as_f64().unwrap_or(f64::NAN), v[1].as_f64().unwrap_or(f64::NAN))
+}
+
+/// Every load shape, now drawn with lugs above its body, still hangs from the hook by the top
+/// centre of its body, before and after it is resized.
+#[test]
+fn a_load_hangs_by_its_top_centre_still() {
+    for shape in ["box", "vesselHorizontal", "vesselVertical", "beam", "module"] {
+        let mut s = Session::new();
+        let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+        let crane = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+        let load = place(&mut s, json!({"type": "load", "view": "elevation", "at": [40_000, 0], "params": {"shape": shape, "label": "12.5 t"}}));
+        s.execute("lift.attach", &json!({"handle": load.hex(), "to": crane.hex()})).unwrap();
+        for height in [None, Some(5.0)] {
+            if let Some(h) = height {
+                s.execute("lift.set", &json!({"handle": load.hex(), "params": {"heightM": h}})).unwrap();
+            }
+            let d = s.doc().unwrap();
+            let LiftKind::Load(l) = &d.lift_of(load).unwrap().kind else { panic!("not a load") };
+            let at = match &d.entity(load).unwrap().kind {
+                EntityKind::Insert(i) => Vec2::new(i.insert.x, i.insert.y),
+                k => panic!("{k:?}"),
+            };
+            let top = at + Vec2::new(0.0, l.height_m * k);
+            let hook = pt(&s.execute("lift.inspect", &json!({"handle": crane.hex()})).unwrap()["anchors"]["hook"]);
+            assert!((top - hook).len() < 1e-6, "{shape} {height:?}: the top {top:?} is not on the hook {hook:?}");
+        }
+    }
+}

@@ -1,11 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="120.00" height="80.00" viewBox="0 0 120.00 80.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="60.00" x2="120.00" y2="60.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="60.00" y1="0.00" x2="60.00" y2="80.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="120.00" height="81.97" viewBox="0 0 120.00 81.97" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="61.97" x2="120.00" y2="61.97" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="60.00" y1="0.00" x2="60.00" y2="81.97" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="load">
-<line data-piece="Outline" x1="40.00" y1="20.00" x2="80.00" y2="20.00"/>
-<line data-piece="Outline" x1="40.00" y1="60.00" x2="80.00" y2="60.00"/>
-<path data-piece="Outline" d="M 80.00,60.00 A 20.00 20.00 0 0 0 80.00,20.00"/>
-<path data-piece="Outline" d="M 40.00,20.00 A 20.00 20.00 0 0 0 40.00,60.00"/>
-<text data-piece="Label" x="60.00" y="40.00" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
+<line data-piece="Shell" x1="37.00" y1="21.97" x2="83.00" y2="21.97"/>
+<line data-piece="Shell" x1="37.00" y1="55.97" x2="83.00" y2="55.97"/>
+<path data-piece="Head" d="M 83.00,55.97 A 17.00 17.00 0 0 0 83.00,21.97"/>
+<path data-piece="Head" d="M 37.00,21.97 A 17.00 17.00 0 0 0 37.00,55.97"/>
+<polygon data-piece="Saddle" points="32.00,61.97 40.00,61.97 38.80,55.94 33.20,55.94"/>
+<polygon data-piece="Saddle" points="80.00,61.97 88.00,61.97 86.80,55.94 81.20,55.94"/>
+<path data-piece="Lug" d="M 38.00,22.00 A 2.00 2.00 0 0 0 34.00,22.00"/>
+<path data-piece="Lug" d="M 86.00,22.00 A 2.00 2.00 0 0 0 82.00,22.00"/>
+<text data-piece="Label" x="60.00" y="38.97" font-size="10.00" text-anchor="middle" dominant-baseline="central" fill="black" stroke="none">12.5 t</text>
 </g>
 </svg>

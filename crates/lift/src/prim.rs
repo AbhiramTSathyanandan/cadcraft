@@ -135,6 +135,24 @@ pub enum Piece {
     Beam,
     /// A load's typed label (its weight as written), drawn verbatim.
     Label,
+    /// A vessel's cylindrical shell.
+    Shell,
+    /// A vessel's dished head.
+    Head,
+    /// A horizontal vessel's saddle, standing on the ground.
+    Saddle,
+    /// A vertical vessel's skirt, down to the ground.
+    Skirt,
+    /// A beam's flange.
+    Flange,
+    /// A beam's web.
+    Web,
+    /// A module's column or chord.
+    FrameMember,
+    /// A module's diagonal brace.
+    Brace,
+    /// A lifting lug on a load, at a pick point.
+    Lug,
 }
 
 /// One drawn primitive. Coordinates are metres; arcs run counter-clockwise from `start` to

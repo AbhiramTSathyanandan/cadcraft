@@ -19,6 +19,7 @@ mod crawler;
 pub(crate) mod defaults;
 mod hook;
 pub(crate) mod jib;
+mod loads;
 mod mini_spider;
 mod mobile_tower;
 mod objects;
@@ -123,8 +124,10 @@ pub struct ObjectPoints {
 pub fn object_points(p: &LiftParams) -> Option<ObjectPoints> {
     let p = p.clone().clamped();
     match (&p.kind, p.view) {
-        (LiftKind::Load(l), View::Elevation) => Some(ObjectPoints { top: Vec2::new(0.0, l.height_m), bottom: Vec2::ZERO, picks: Vec::new() }),
-        (LiftKind::Load(_), View::Plan) => Some(ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: Vec::new() }),
+        (LiftKind::Load(l), View::Elevation) => {
+            Some(ObjectPoints { top: Vec2::new(0.0, l.height_m), bottom: Vec2::ZERO, picks: loads::picks(l, p.view) })
+        }
+        (LiftKind::Load(l), View::Plan) => Some(ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: loads::picks(l, p.view) }),
         (LiftKind::Rigging(r), v) => {
             let half = r.spread_m / 2.0;
             let drop = objects::sling_drop(r);
