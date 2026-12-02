@@ -1393,6 +1393,13 @@ pub(super) fn tags_kept_for(
                 w.s(1001, dxf_ext::APP);
                 w.xdata(dxf_ext::array_xdata(a));
             }
+            // craneye: lift object parameters, in the same CADCRAFT xdata as an array's.
+            if let Some(l) = &b.lift {
+                if b.array.is_none() {
+                    w.s(1001, dxf_ext::APP);
+                }
+                w.xdata(dxf_ext::lift_xdata(l));
+            }
         }
     };
     br_rec(&mut w, &ms_br, "*Model_Space", Some(&model_layout), None);

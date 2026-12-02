@@ -862,6 +862,10 @@ pub(crate) fn read_array(tags: &[Tag]) -> Option<ArrayParams> {
     p.is_valid().then_some(p)
 }
 
+// craneye: lift object parameters, kept like the array's (dxf_ext/lift.rs).
+mod lift;
+pub(crate) use lift::{lift_xdata, read_lift};
+
 /// The saved layer states stored in the `CADCRAFT_LAYERSTATES` XRECORD.
 #[derive(Serialize, Deserialize)]
 struct LayerStatesPayload {

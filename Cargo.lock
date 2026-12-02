@@ -800,6 +800,7 @@ version = "0.21.0"
 dependencies = [
  "cadcraft-color",
  "cadcraft-geom",
+ "cadcraft-lift",
  "craft-dxf",
  "serde",
  "serde_json",

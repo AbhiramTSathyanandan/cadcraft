@@ -108,6 +108,10 @@ fn edit_entities(s: &mut Session, hs: &[Handle], copy: bool, edit: impl Fn(&mut 
     }
     if copy && !copies.is_empty() {
         crate::cmd::groups::replicate_groups_for_copies(d, &copies);
+        // craneye: a copied lift object gets a block of its own, so it is an independent object.
+        for (_, nh) in &copies {
+            d.unshare_lift(*nh);
+        }
     }
     Ok(out)
 }

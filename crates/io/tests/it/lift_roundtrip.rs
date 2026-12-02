@@ -1,0 +1,136 @@
+//! A Craneye CAD lift object (a block reference to an anonymous lift block whose parameters are
+//! kept on the block) keeps its parameters through a DXF save and reopen, so a crane stays
+//! adjustable. Other readers see an ordinary block; when one strips or damages the parameters,
+//! the drawing still opens and the object is a plain block that draws as before.
+
+use cadcraft_doc::lift::{CraneType, LiftKind, LiftParams, View};
+use cadcraft_doc::{Drawing, EntityKind, Handle};
+use cadcraft_geom::Vec3;
+use cadcraft_io::{read_dxf, write_dxf};
+
+const LIST: &str = "\n1000\nLIFT\n1002\n{\n";
+
+fn crane() -> LiftParams {
+    let mut p = LiftParams::default_for(CraneType::CrawlerLattice, View::Elevation);
+    if let LiftKind::Crane(c) = &mut p.kind {
+        c.boom.angle_deg = 55.0;
+        c.slew_deg = 180.0;
+    }
+    p.clamped()
+}
+
+/// A metric drawing with a crane, and the crane's reference.
+fn drawing() -> (Drawing, Handle) {
+    let mut d = Drawing::new_metric();
+    let h = d.place_lift(crane(), Vec3::new(12_000.0, 3_000.0, 0.0), 0.3);
+    (d, h)
+}
+
+/// The only block reference in model space.
+fn reference(d: &Drawing) -> Handle {
+    let mut it = d.model.iter().filter(|e| matches!(e.kind, EntityKind::Insert(_)));
+    let h = it.next().unwrap().handle;
+    assert!(it.next().is_none());
+    h
+}
+
+/// The number of entities in the block a reference refers to.
+fn drawn(d: &Drawing, h: Handle) -> usize {
+    let EntityKind::Insert(i) = &d.entity(h).unwrap().kind else { panic!("not a block reference") };
+    d.block(&i.block).unwrap().entities.len()
+}
+
+/// `text` with the body of the LIFT list replaced by `body`.
+fn with_body(text: &str, body: &str) -> String {
+    let start = text.find(LIST).unwrap() + LIST.len();
+    let end = start + text[start..].find("1002\n}\n").unwrap();
+    format!("{}{}{}", &text[..start], body, &text[end..])
+}
+
+/// JSON as `1000` strings of at most 200 characters.
+fn body_of(json: &str) -> String {
+    json.chars().collect::<Vec<_>>().chunks(200).map(|c| format!("1000\n{}\n", c.iter().collect::<String>())).collect()
+}
+
+fn lift_notes(d: &Drawing) -> Vec<&String> {
+    d.read_notes.iter().filter(|n| n.to_ascii_lowercase().contains("lift")).collect()
+}
+
+#[test]
+fn dxf_round_trip_keeps_params() {
+    let (d, h) = drawing();
+    let n = drawn(&d, h);
+    let text = write_dxf(&d).replace("\r\n", "\n");
+    // Kept as CADCraft xdata on the block record, beside where an array keeps its own.
+    assert!(text.contains(&format!("\n1001\nCADCRAFT{LIST}")), "lift xdata missing");
+    let back = read_dxf(text.as_bytes()).unwrap();
+    let r = reference(&back);
+    assert_eq!(back.lift_of(r), Some(&crane()));
+    assert_eq!(drawn(&back, r), n);
+    assert!(lift_notes(&back).is_empty(), "{:?}", back.read_notes);
+    // Still adjustable after reopening, and a second round trip keeps the edit.
+    let mut back = back;
+    let mut longer = crane();
+    if let LiftKind::Crane(c) = &mut longer.kind {
+        c.boom.length_m += 6.0;
+    }
+    back.set_lift(r, longer.clone()).unwrap();
+    let again = read_dxf(write_dxf(&back).as_bytes()).unwrap();
+    assert_eq!(again.lift_of(reference(&again)), Some(&longer.clamped()));
+
+    // Parameters a file holds out of range are read clamped.
+    let mut wild = crane();
+    if let LiftKind::Crane(c) = &mut wild.kind {
+        c.boom.angle_deg = 400.0;
+    }
+    let edited = with_body(&text, &body_of(&serde_json::to_string(&wild).unwrap()));
+    let back = read_dxf(edited.as_bytes()).unwrap();
+    assert_eq!(back.lift_of(reference(&back)), Some(&wild.clamped()));
+}
+
+#[test]
+fn dxf_with_params_stripped_opens_as_plain_block() {
+    let (d, h) = drawing();
+    let n = drawn(&d, h);
+    let text = write_dxf(&d).replace("\r\n", "\n");
+    // Another program dropped CADCraft's xdata from the block record.
+    let at = text.find(&format!("\n1001\nCADCRAFT{LIST}")).expect("lift xdata missing");
+    let end = at + text[at..].find("1002\n}\n").unwrap() + "1002\n}\n".len();
+    let stripped = format!("{}\n{}", &text[..at], &text[end..]);
+    assert!(!stripped.contains(LIST));
+    let back = read_dxf(stripped.as_bytes()).unwrap();
+    let r = reference(&back);
+    assert!(back.lift_of(r).is_none());
+    // It still draws: the block's geometry is all there.
+    assert_eq!(drawn(&back, r), n);
+    // Nothing was damaged, so nothing to tell.
+    assert!(lift_notes(&back).is_empty(), "{:?}", back.read_notes);
+    let mut back = back;
+    assert!(back.set_lift(r, crane()).is_err());
+}
+
+#[test]
+fn dxf_with_corrupt_params_opens_as_plain_block_with_warning() {
+    let (d, h) = drawing();
+    let n = drawn(&d, h);
+    let text = write_dxf(&d).replace("\r\n", "\n");
+    let good = serde_json::to_string(&crane()).unwrap();
+    let cut = &good[..good.len() / 2];
+    for bad in [
+        body_of(cut),
+        "1000\nnot json at all\n".to_string(),
+        body_of(&good.replacen("\"version\":1", "\"version\":2", 1)),
+        body_of(&good.replacen("\"version\":1,", "", 1)),
+        body_of("{\"version\":1,\"view\":\"elevation\"}"),
+        body_of(&good.replacen("\"version\":1", "\"version\":1e999", 1)),
+        body_of("[]"),
+        String::new(),
+    ] {
+        let hostile = with_body(&text, &bad);
+        let back = read_dxf(hostile.as_bytes()).unwrap_or_else(|e| panic!("{bad}: {e}"));
+        let r = reference(&back);
+        assert!(back.lift_of(r).is_none(), "{bad}");
+        assert_eq!(drawn(&back, r), n, "{bad}");
+        assert_eq!(lift_notes(&back).len(), 1, "{bad}: {:?}", back.read_notes);
+    }
+}

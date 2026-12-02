@@ -731,6 +731,10 @@ pub struct Block {
     /// The parameters of an associative array when this is an array block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array: Option<crate::ArrayParams>,
+    // craneye: lift object parameters (Craneye CAD).
+    /// The parameters of a lift object when this is a lift block ([`crate::lift`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lift: Option<crate::lift::LiftParams>,
     /// An xref's file as its loaded objects were read from it: size and modification time (as the
     /// system gives it, so a time before 1970 is kept too). Kept per drawing, so an edit in place (REFEDIT) can tell whether
     /// the file changed since this drawing loaded it (session state; not saved).
@@ -783,6 +787,7 @@ impl Block {
             units: 0,
             scale_uniformly: false,
             array: None,
+            lift: None, // craneye: lift object parameters
             xref_stamp: None,
         }
     }

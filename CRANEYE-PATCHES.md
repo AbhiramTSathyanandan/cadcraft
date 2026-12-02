@@ -8,6 +8,18 @@ that Craneye adds are not listed here. Each patched line in source carries a
 ## Upstream-file edits
 
 - `Cargo.toml`: added `cadcraft-lift` to `[workspace.dependencies]` (Task 2.1; the new crate `crates/lift` needs a workspace entry).
+- `crates/doc/Cargo.toml`: depends on `cadcraft-lift` (Task 2.3; the document keeps lift parameters and draws their recipes).
+- `crates/doc/src/lib.rs`: `pub mod lift;` (Task 2.3; the lift object methods on `Drawing` and the re-exported parameter types live in the new `crates/doc/src/lift.rs`).
+- `crates/doc/src/tables.rs`: `Block::lift: Option<LiftParams>`, beside `Block::array`, and `lift: None` in `Block::new` (Task 2.3; a lift block keeps its parameters where an array block keeps its own).
+- `crates/io/src/dxf_ext.rs`: `mod lift;` and its re-export (Task 2.3; the lift xdata writer and reader live in the new `crates/io/src/dxf_ext/lift.rs`, beside `array_xdata`/`read_array`).
+- `crates/io/src/dxf_write/sections.rs`: writes the `LIFT` xdata list on a lift block's BLOCK_RECORD, after the array's (Task 2.3; parameters survive a DXF save).
+- `crates/io/src/dxf_read.rs`: `Rx::block_lifts` and `Rx::lifts_unread`, and one read note when lift parameters could not be read (Task 2.3; a damaged lift opens as a plain block with a warning).
+- `crates/io/src/dxf_read/tables.rs`: reads the `LIFT` list from BLOCK_RECORDs, beside `read_array` (Task 2.3).
+- `crates/io/src/dxf_read/document.rs`: puts the read parameters on the block, or counts them as unreadable, beside the array's (Task 2.3).
+- `crates/io/tests/it/main.rs`: `mod lift_roundtrip;` (Task 2.3; the DXF tests of lift objects, new file).
+- `crates/io/tests/it/roundtrip/compare.rs`, `crates/engine/src/spatial.rs` (test), `crates/engine/tests/it/pick_text.rs`: the new `Block::lift` field in exhaustive `Block` literals and patterns (Task 2.3; they list every field).
+- `crates/engine/src/cmd/modify/transform.rs`: `edit_entities` calls `Drawing::unshare_lift` on every copy it makes (Task 2.3; COPY, MIRROR, ROTATE, SCALE and grip copies give a copied lift object its own block; arrays share theirs).
+- `xtask/src/layers.rs`: registers `lift` at L0 after `geom` (Task 2.3; `cadcraft-doc` now depends on it and the layer check needs the crate placed).
 
 ## Build facts
 
