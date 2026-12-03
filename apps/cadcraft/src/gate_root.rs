@@ -32,6 +32,11 @@ pub(crate) struct Gatekeeper {
     phase: Phase,
     account: Option<Account>,
     last_check: Option<Instant>,
+    /// The same moment on the wall clock: `Instant` stops while a Mac sleeps, so a laptop asleep
+    /// every night would otherwise go days without a check.
+    last_check_wall: Option<std::time::SystemTime>,
+    /// When to try again after the account check could not start.
+    retry_at: Option<Instant>,
     /// The person chose Quit on the lock panel: the unsaved-changes question runs without the
     /// panel over it, input stays locked, and the panel (with this notice) comes back if the quit
     /// is cancelled.
@@ -40,7 +45,7 @@ pub(crate) struct Gatekeeper {
 
 impl Gatekeeper {
     pub(crate) fn new() -> Gatekeeper {
-        Gatekeeper { phase: Phase::Checking, account: None, last_check: None, quitting: None }
+        Gatekeeper { phase: Phase::Checking, account: None, last_check: None, last_check_wall: None, retry_at: None, quitting: None }
     }
 
     #[cfg(test)]
@@ -60,6 +65,7 @@ impl Gatekeeper {
     fn signed_in(&mut self, account: Account, has_editor: bool, now: Instant) -> Next {
         self.account = Some(account);
         self.last_check = Some(now);
+        self.last_check_wall = Some(std::time::SystemTime::now());
         self.phase = Phase::Editor;
         if has_editor { Next::Nothing } else { Next::BuildEditor }
     }
@@ -72,9 +78,28 @@ impl Gatekeeper {
         };
     }
 
-    /// The open window's daily check is due (never while locked or before the editor).
-    pub(crate) fn recheck_due(&self, now: Instant, every: std::time::Duration) -> bool {
-        self.phase == Phase::Editor && self.quitting.is_none() && self.last_check.is_some_and(|last| recheck_due_after(last, now, every))
+    /// The open window's daily check is due (never while locked or before the editor): `every`
+    /// has passed by the monotonic clock or by the wall clock, whichever says so first.
+    pub(crate) fn recheck_due(&self, now: Instant, wall: std::time::SystemTime, every: std::time::Duration) -> bool {
+        let by_instant = self.last_check.is_some_and(|last| recheck_due_after(last, now, every));
+        let by_wall = self.last_check_wall.is_some_and(|last| wall.duration_since(last).is_ok_and(|d| d >= every));
+        self.phase == Phase::Editor && self.quitting.is_none() && (by_instant || by_wall)
+    }
+
+    /// The account check could not start. With drawings open the window locks (a check that cannot
+    /// run must not leave it usable) and the check is tried again in half a minute.
+    pub(crate) fn start_failed(&mut self, has_editor: bool, now: Instant) {
+        if has_editor {
+            self.phase = Phase::Locked(Notice::CheckFailed);
+            self.retry_at = Some(now + std::time::Duration::from_secs(30));
+        } else {
+            self.phase = Phase::Failed(tl!("Could not start the sign-in check.").to_string());
+        }
+    }
+
+    /// Whether to try the account check again after it could not start.
+    pub(crate) fn retry_due(&self, now: Instant) -> bool {
+        self.phase == Phase::Locked(Notice::CheckFailed) && self.retry_at.is_some_and(|at| now >= at)
     }
 
     /// About's Sign out: lock the window at once and end the session in the background.
@@ -113,6 +138,7 @@ impl Gatekeeper {
             Outcome::Gate(cadcraft_account::Gate::Allow(account)) => self.signed_in(account, has_editor, now),
             Outcome::Gate(gate) => {
                 self.last_check = Some(now);
+                self.last_check_wall = Some(std::time::SystemTime::now());
                 self.account = None;
                 self.phase = if has_editor && self.quitting.is_some() { Phase::Editor } else { after_gate(has_editor, &gate) };
                 Next::Nothing
@@ -182,7 +208,7 @@ impl<'a> Root<'a> {
         }
         match gate_worker::start(ctx.clone(), Arc::clone(&self.deps), job) {
             Some(worker) => self.worker = Some(worker),
-            None => self.gk.phase = Phase::Failed(tl!("Could not start the sign-in check.").to_string()),
+            None => self.gk.start_failed(self.editor.is_some(), Instant::now()),
         }
     }
 
@@ -289,12 +315,16 @@ impl eframe::App for Root<'_> {
         if self.worker.is_none() {
             if let Some(job) = self.pending_sign_out.take() {
                 self.start(ctx, job);
-            } else if self.gk.recheck_due(Instant::now(), recheck_every()) {
+            } else if self.gk.recheck_due(Instant::now(), std::time::SystemTime::now(), recheck_every()) || self.gk.retry_due(Instant::now()) {
                 self.start(ctx, Job::Check);
             }
         }
+        if self.gk.retry_at.is_some() && matches!(self.gk.phase, Phase::Locked(Notice::CheckFailed)) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(30));
+        }
+        // At least hourly, so the wall-clock comparison also runs in an idle window after a sleep.
         if let Some(wait) = self.gk.last_check.map(|last| (last + recheck_every()).saturating_duration_since(Instant::now())) {
-            ctx.request_repaint_after(wait);
+            ctx.request_repaint_after(wait.min(std::time::Duration::from_secs(3600)));
         }
     }
 
@@ -418,6 +448,34 @@ mod tests {
         gk.quit_cancelled();
         assert_eq!(gk.phase(), &Phase::Locked(Notice::Need(NeedReason::Revoked)), "a cancelled quit brings the panel back");
         assert!(gk.input_locked());
+    }
+
+    fn signed_in_with_editor() -> Gatekeeper {
+        let mut gk = Gatekeeper::new();
+        let account = Account::new("a@b.test".into(), "Acme".into(), crate::stage::now(), true, None);
+        gk.on_outcome(Outcome::Gate(cadcraft_account::Gate::Allow(account)), true, Instant::now());
+        gk
+    }
+
+    #[test]
+    fn recheck_follows_the_wall_clock_across_sleep() {
+        let mut gk = signed_in_with_editor();
+        let (now, wall) = (Instant::now(), std::time::SystemTime::now());
+        assert!(!gk.recheck_due(now, wall, crate::gate_phase::RECHECK_EVERY));
+        // A laptop asleep overnight: the monotonic clock barely moved, the wall clock did.
+        gk.last_check_wall = wall.checked_sub(std::time::Duration::from_secs(25 * 3600));
+        assert!(gk.recheck_due(now, wall, crate::gate_phase::RECHECK_EVERY));
+    }
+
+    #[test]
+    fn a_check_that_cannot_start_locks_and_retries() {
+        let mut gk = signed_in_with_editor();
+        let now = Instant::now();
+        gk.start_failed(true, now);
+        assert_eq!(gk.phase(), &Phase::Locked(Notice::CheckFailed));
+        assert!(gk.input_locked());
+        assert!(!gk.retry_due(now));
+        assert!(gk.retry_due(now + std::time::Duration::from_secs(31)));
     }
 
     #[test]

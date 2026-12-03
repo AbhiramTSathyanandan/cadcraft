@@ -7,6 +7,8 @@ use cadcraft_ui_egui::{tf, tl};
 /// Why the sign-in screen or the lock panel is shown.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Notice {
+    /// The account check could not start (no thread); it is tried again shortly.
+    CheckFailed,
     Need(NeedReason),
     Blocked(BlockReason),
     SignInFailed(SignInError),
@@ -45,6 +47,7 @@ fn keychain(detail: &str) -> String {
 pub(crate) fn message(notice: &Notice) -> Option<String> {
     let text = match notice {
         Notice::Need(NeedReason::NotSignedIn) => return None,
+        Notice::CheckFailed => tl!("Craneye CAD could not check your account. It will try again in a moment.").to_string(),
         Notice::Need(NeedReason::Revoked) => tl!("You were signed out. Sign in again to continue.").to_string(),
         Notice::Need(NeedReason::OfflineTooLong) => {
             tl!("Craneye CAD has been offline for more than 30 days. Connect to the internet and sign in to continue.").to_string()
@@ -133,6 +136,7 @@ mod tests {
             Notice::SignInFailed(SignInError::NoNetwork),
             Notice::Blocked(BlockReason::FieldCrew),
             Notice::Blocked(BlockReason::NoWorkspace),
+            Notice::CheckFailed,
         ];
         let texts: Vec<String> = notices.iter().map(|n| message(n).unwrap_or_default()).collect();
         for (i, t) in texts.iter().enumerate() {
