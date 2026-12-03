@@ -123,12 +123,16 @@ pub(crate) struct Root<'a> {
     pending_sign_out: Option<Job>,
     screen: SignInScreen,
     fonts_installed: bool,
+    /// The interface theme the editor will show (`pre_editor_theme`).
+    theme: ThemePref,
 }
 
 impl<'a> Root<'a> {
     /// The window's root; the first account check starts at once.
-    pub(crate) fn new(seed: EditorSeed, build: BuildEditor<'a>, deps: Arc<Deps>) -> Root<'a> {
+    /// `workspace_theme`: the theme of the workspace the editor will restore.
+    pub(crate) fn new(seed: EditorSeed, build: BuildEditor<'a>, deps: Arc<Deps>, workspace_theme: Option<ThemePref>) -> Root<'a> {
         let ctx = seed.ctx.clone();
+        let theme = pre_editor_theme(seed.prefs.as_deref(), workspace_theme);
         let screen = SignInScreen::new(&deps.cfg.web_url);
         let mut root = Root {
             gk: Gatekeeper::new(),
@@ -140,6 +144,7 @@ impl<'a> Root<'a> {
             pending_sign_out: None,
             screen,
             fonts_installed: false,
+            theme,
         };
         root.start(&ctx, Job::Check);
         root
@@ -192,8 +197,7 @@ impl<'a> Root<'a> {
             theme::install_fonts(&ctx, "en");
             self.fonts_installed = true;
         }
-        let pref = ThemePref::default();
-        theme::apply(&ctx, pref.resolve(ctx.system_theme()), pref == ThemePref::System);
+        theme::apply(&ctx, self.theme.resolve(ctx.system_theme()), self.theme == ThemePref::System);
         let busy = self.worker.is_some();
         match self.gk.phase.clone() {
             Phase::Checking => SignInScreen::checking_ui(ui),
@@ -206,6 +210,16 @@ impl<'a> Root<'a> {
             Phase::Editor => SignInScreen::checking_ui(ui),
         }
     }
+}
+
+/// The interface theme the editor will choose, so the sign-in screen matches it: the saved
+/// preferences' choice, else the restored workspace's, else the default (the editor applies the
+/// workspace first and the preferences over it).
+pub(crate) fn pre_editor_theme(prefs: Option<&str>, workspace: Option<ThemePref>) -> ThemePref {
+    let saved = prefs
+        .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
+        .and_then(|v| v.get("theme").and_then(serde_json::Value::as_str).and_then(ThemePref::parse));
+    saved.or(workspace).unwrap_or_default()
 }
 
 /// The editor could not be built: say why, and offer Quit.
@@ -319,6 +333,30 @@ mod tests {
         gk.on_outcome(gate_worker::run(job, &deps), true, Instant::now());
         assert_eq!(store.load().unwrap(), None, "the stored session is gone");
         assert_eq!(gk.phase(), &locked);
+    }
+
+    #[test]
+    fn sign_in_screen_uses_the_editors_theme_choice() {
+        use cadcraft_ui_egui::theme::ThemePref;
+        let cases: [(Option<&str>, Option<ThemePref>); 5] = [
+            (None, None),
+            (Some(r#"{"theme":"dark"}"#), None),
+            (None, Some(ThemePref::Dark)),
+            (Some(r#"{"theme":"system"}"#), Some(ThemePref::Dark)),
+            (Some("not json"), Some(ThemePref::System)),
+        ];
+        for (prefs, workspace) in cases {
+            // The editor: workspace state first, then the saved preferences (main.rs's order).
+            let mut app = cadcraft_ui_egui::CadApp::new(cadcraft_engine::Session::empty(), cadcraft_ui_egui::Services::default());
+            if let Some(theme) = workspace {
+                app.ui.theme = theme;
+            }
+            if let Some(p) = prefs {
+                app.load_prefs(p);
+            }
+            assert_eq!(pre_editor_theme(prefs, workspace), app.ui.theme, "{prefs:?} {workspace:?}");
+        }
+        assert_eq!(pre_editor_theme(Some(r#"{"theme":"dark"}"#), None), ThemePref::Dark);
     }
 
     #[test]

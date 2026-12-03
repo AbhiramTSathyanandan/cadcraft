@@ -1122,6 +1122,7 @@ fn visuals(theme: Theme) -> Visuals {
     v.extreme_bg_color = t.field;
     v.faint_bg_color = t.chrome_dark;
     v.override_text_color = Some(t.text);
+    v.hyperlink_color = t.accent; // craneye: links are the brand green, never egui's default blue
     v.widgets.noninteractive.bg_fill = t.panel;
     v.widgets.noninteractive.fg_stroke.color = t.text;
     v.widgets.noninteractive.bg_stroke.color = t.border;
@@ -1224,6 +1225,17 @@ mod tests {
             }
         }
         out
+    }
+
+    // craneye: links are the brand green (the theme's accent), never egui's default blue, and read
+    // on the cards and the sign-in panel.
+    #[test]
+    fn links_are_the_green_accent() {
+        for theme in [super::Theme::Light, super::Theme::Dark] {
+            let (v, t) = (super::visuals(theme), super::Tokens::of(theme));
+            assert_eq!(v.hyperlink_color, t.accent, "{theme:?}");
+            assert!(contrast(v.hyperlink_color, t.panel) >= 4.5, "{theme:?}: {:.2}", contrast(v.hyperlink_color, t.panel));
+        }
     }
 
     #[test]

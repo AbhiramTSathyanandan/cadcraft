@@ -47,28 +47,31 @@ impl SignInScreen {
         let t = Tokens::get();
         ui.painter().rect_filled(ui.max_rect(), 0.0, t.chrome);
         let mut action = ScreenAction::None;
-        let top = (ui.available_height() * 0.12).clamp(16.0, 120.0);
-        ui.vertical_centered(|ui| {
-            ui.add_space(top);
+        // Centred in the window, and again after every resize: the area is placed by its middle,
+        // measured on the frame before.
+        let area = egui::Area::new(egui::Id::unique("craneye_sign_in_card")).pivot(egui::Align2::CENTER_CENTER).fixed_pos(ui.max_rect().center());
+        area.show(ui.ctx(), |ui| {
             card(ui, &t, |ui| {
-                if let Some(icon) = self.icon(ui.ctx()) {
-                    ui.add(egui::Image::new((icon, egui::vec2(64.0, 64.0))));
-                }
-                ui.label(RichText::new(brand::APP_NAME).font(egui::FontId::proportional(24.0)).color(t.text));
-                ui.label(RichText::new(tl!("Sign in with your Craneye account")).color(t.text_dim));
-                ui.add_space(12.0);
-                action = self.form(ui, &t, notice, busy);
-                ui.add_space(8.0);
-                if ui.add_enabled(!busy, egui::Link::new(tl!("Forgot password?"))).clicked() {
-                    action = ScreenAction::OpenUrl(format!("{}/forgot-password", self.web_url));
-                }
-                if ui.add_enabled(!busy, egui::Link::new(tl!("Create an account on the Craneye website"))).clicked() {
-                    action = ScreenAction::OpenUrl(self.web_url.clone());
-                }
-                ui.add_space(8.0);
-                if ui.button(tl!("Quit")).clicked() {
-                    action = ScreenAction::Quit;
-                }
+                ui.vertical_centered(|ui| {
+                    if let Some(icon) = self.icon(ui.ctx()) {
+                        ui.add(egui::Image::new((icon, egui::vec2(64.0, 64.0))));
+                    }
+                    ui.label(RichText::new(brand::APP_NAME).font(egui::FontId::proportional(24.0)).color(t.text));
+                    ui.label(RichText::new(tl!("Sign in with your Craneye account")).color(t.text_dim));
+                    ui.add_space(12.0);
+                    action = self.form(ui, &t, notice, busy);
+                    ui.add_space(8.0);
+                    if ui.add_enabled(!busy, egui::Link::new(tl!("Forgot password?"))).clicked() {
+                        action = ScreenAction::OpenUrl(format!("{}/forgot-password", self.web_url));
+                    }
+                    if ui.add_enabled(!busy, egui::Link::new(tl!("Create an account on the Craneye website"))).clicked() {
+                        action = ScreenAction::OpenUrl(self.web_url.clone());
+                    }
+                    ui.add_space(8.0);
+                    if ui.button(tl!("Quit")).clicked() {
+                        action = ScreenAction::Quit;
+                    }
+                });
             });
         });
         action
@@ -247,6 +250,24 @@ mod tests {
             }
             _ => panic!("Enter did not submit"),
         }
+    }
+
+    /// The vertical middle of the card's content: from the product name to the Quit button.
+    fn card_middle(h: &egui_kittest::Harness<'static, State>) -> f32 {
+        let top = h.get_by_label(brand::APP_NAME).rect().top();
+        let bottom = h.get_by_label("Quit").rect().bottom();
+        (top + bottom) / 2.0
+    }
+
+    #[test]
+    fn card_is_centred_and_stays_centred_on_resize() {
+        let mut h = harness(Notice::Need(NeedReason::NotSignedIn), false);
+        let middle = card_middle(&h);
+        assert!((middle - 350.0).abs() < 40.0, "card middle {middle} in a 700 pt window");
+        h.set_size(egui::vec2(900.0, 1100.0));
+        h.run_steps(3);
+        let middle = card_middle(&h);
+        assert!((middle - 550.0).abs() < 40.0, "card middle {middle} in a 1100 pt window");
     }
 
     #[test]

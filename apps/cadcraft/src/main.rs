@@ -636,6 +636,7 @@ fn main() -> eframe::Result {
             cadcraft_ui_egui::framework::install(&cc.egui_ctx, forced_x11, frame.clone())?;
             // craneye: built only after the sign-in gate allows (gate_root.rs); `cc` is captured in `seed`.
             let seed = editor_seed::EditorSeed::capture(cc, started);
+            let workspace_theme = workspace::Workspace::load(vars.config_dir.as_deref()).1.map(|ui| ui.theme); // craneye: the sign-in screen's theme
             let build: gate_root::BuildEditor<'_> = Box::new(move |seed: editor_seed::EditorSeed| {
                 let mut app = CadApp::new(Session::empty(), services());
                 // The exit hook runs in `on_exit`: macOS ends the process inside AppKit's terminate after
@@ -751,7 +752,7 @@ fn main() -> eframe::Result {
                     apple_events,
                 })
             }); // craneye: end of the editor build
-            Ok(Box::new(gate_root::Root::new(seed, build, stage::auth_deps())))
+            Ok(Box::new(gate_root::Root::new(seed, build, stage::auth_deps(), workspace_theme)))
         }),
     );
     // The controlled return path: a start that created no window still finishes its record. On macOS
