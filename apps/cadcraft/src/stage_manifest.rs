@@ -66,15 +66,20 @@ pub fn parse_manifest(stage: &str, text: &str) -> Result<Vec<(String, String)>, 
 
 /// For `build.rs` only: reads the environment and the manifest and prints the cargo lines that bake
 /// the stage and its public values into the build.
+/// The values `stage` bakes into a build: the stage's committed manifest, parsed and checked.
+pub fn stage_values(stage: &str, manifest_dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let path = manifest_dir.join("../../deploy/envs").join(format!("{stage}.env"));
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    parse_manifest(stage, &text)
+}
+
 pub fn emit(manifest_dir: &Path) -> Result<(), String> {
     println!("cargo:rerun-if-env-changed=CRANEYE_STAGE");
     println!("cargo:rerun-if-changed=../../deploy/envs/dev.env");
     println!("cargo:rerun-if-changed=../../deploy/envs/prod.env");
     let release = std::env::var("PROFILE").as_deref() == Ok("release");
     let stage = resolve_stage(std::env::var("CRANEYE_STAGE").ok().as_deref(), release)?;
-    let path = manifest_dir.join("../../deploy/envs").join(format!("{stage}.env"));
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let values = parse_manifest(stage, &text)?;
+    let values = stage_values(stage, manifest_dir)?;
     println!("cargo:rustc-env=CRANEYE_STAGE={stage}");
     for (key, value) in values {
         println!("cargo:rustc-env={key}={value}");
@@ -141,6 +146,28 @@ mod tests {
     fn manifest_urls_must_be_https() {
         assert!(parse_manifest("dev", &GOOD.replace("https://a.example", "http://a.example")).is_err());
         assert!(parse_manifest("dev", &GOOD.replace("https://w.example", "w.example")).is_err());
+    }
+
+    #[test]
+    fn prod_stage_bakes_only_prod_values() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let joined =
+            |stage: &str| stage_values(stage, dir).unwrap_or_default().iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n");
+        let (prod, dev) = (joined("prod"), joined("dev"));
+        for wanted in [
+            "CRANEYE_API_URL=https://ird6axvisl.execute-api.ap-south-1.amazonaws.com",
+            "CRANEYE_SUPABASE_URL=https://njpcscutqyibwiafnswr.supabase.co",
+            "CRANEYE_WEB_URL=https://app.craneye.com",
+            "0247f8a1-904f-4e93-aeb7-00cfe839a141",
+        ] {
+            assert!(prod.contains(wanted), "prod lacks {wanted}");
+            assert!(!dev.contains(wanted), "dev has the prod value {wanted}");
+        }
+        for dev_only in ["hs345272ei", "isumdtgrkacggmrumdxl", "devapp.craneye.com", "2966f25b-12f7-4497-97a5-cd4a3b2ed5d7"] {
+            assert!(dev.contains(dev_only), "dev lacks {dev_only}");
+            assert!(!prod.contains(dev_only), "prod has the dev value {dev_only}");
+        }
+        assert!(resolve_stage(None, true).is_err(), "a release build without a stage still fails");
     }
 
     #[test]

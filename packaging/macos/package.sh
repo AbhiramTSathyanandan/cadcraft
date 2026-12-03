@@ -50,7 +50,9 @@ SHORT_VERSION="${VERSION%%-*}"
 WORK="$CARGO_TARGET_DIR/macos-package"
 # craneye: the bundle, its executable and icon, and the DMG volume are named Craneye CAD.
 APP="$WORK/Craneye CAD.app"
-DMG="$DIST/craneye-cad-$VERSION-macos-$ARCH.dmg"
+# craneye: a prod package says so in its file name; dev keeps the plain name.
+STAGE_SUFFIX=""; [[ "$CRANEYE_STAGE" = prod ]] && STAGE_SUFFIX="-prod"
+DMG="$DIST/craneye-cad-$VERSION-macos-$ARCH$STAGE_SUFFIX.dmg"
 
 NOTARIZE=0
 if [[ "$IDENTITY" = "-" ]]; then

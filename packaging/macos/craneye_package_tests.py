@@ -33,6 +33,11 @@ class CraneyePackaging(unittest.TestCase):
             self.assertNotIn("CADCraft.app", line)
             self.assertNotIn('-hfs-volume-name "CADCraft"', line)
 
+    def test_a_prod_dmg_is_named_prod(self):
+        script = read("package.sh")
+        self.assertIn('STAGE_SUFFIX=""; [[ "$CRANEYE_STAGE" = prod ]] && STAGE_SUFFIX="-prod"', script)
+        self.assertIn('DMG="$DIST/craneye-cad-$VERSION-macos-$ARCH$STAGE_SUFFIX.dmg"', script)
+
     def test_the_cli_is_not_shipped(self):
         # A packaged CLI would be the same product without the sign-in, so it is not built or zipped.
         for line in code_lines(read("package.sh")):
