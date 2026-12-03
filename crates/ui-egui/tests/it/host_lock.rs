@@ -102,4 +102,9 @@ fn commands_are_refused_while_locked_except_about_and_the_quit_prompts_save() {
     // bsave, document.switch), so its commands still run while that question is open.
     assert!(a.request_quit(), "the quit waits for the question");
     assert!(a.run("document.switch", json!({ "index": 0 })).is_ok(), "the quit question's commands were refused");
+    // Only those: anything else is still refused while the question is open.
+    assert_eq!(a.run("line", json!({ "points": [[0, 0], [3, 3]] })).err().as_deref(), Some(LOCKED), "a drawing command ran during the quit");
+    a.start("circle");
+    assert!(a.session.running.is_none(), "start began a command during the quit");
+    assert_eq!(entities(&a), before);
 }

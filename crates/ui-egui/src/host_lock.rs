@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 use crate::CadApp;
 
+/// The commands the unsaved-changes question runs (its Save and Don't Save, and Save As when QSAVE
+/// warns that the format would lose data), which a quit from the lock panel needs: nothing else
+/// runs while it is open.
+const QUIT_QUESTION: [&str; 5] = ["document.switch", "bsave", "qsave", "close", "ui.saveas"];
+
 /// The answer a control request gets while the window is locked.
 pub const LOCKED: &str = "Craneye CAD is locked until someone signs in.";
 
@@ -34,7 +39,8 @@ impl CadApp {
     /// Whether `id` must not run now: the window is locked, unless it is About or a command of the
     /// unsaved-changes question a quit from the lock panel opened (its Save runs QSAVE).
     pub(crate) fn refuses(&self, id: &str) -> bool {
-        self.input_locked && self.closing.is_none() && id != "ui.dialog.about"
+        let quit_question = self.closing.is_some() && QUIT_QUESTION.contains(&id);
+        self.input_locked && !quit_question && id != "ui.dialog.about"
     }
 
     /// While locked, keeps `path` for the unlock; `true` when it was kept.
