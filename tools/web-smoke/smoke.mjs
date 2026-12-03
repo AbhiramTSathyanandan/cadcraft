@@ -645,6 +645,36 @@ async function main() {
       return `${n} objects placed`;
     });
 
+    // Zones and lift dimensions (Phase 5, Deploy C).
+    await check("lift.zone draws a swing zone on a plan crane and refuses an elevation one", async () => {
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const plan = await run("lift.place", { type: "all_terrain", view: "plan", at: [3000, 0] });
+      assert(plan.ok === true, JSON.stringify(plan).slice(0, 300));
+      const insp = await run("lift.inspect", { handle: plan.result.handle });
+      const rear = insp.result.anchors.rearReachM;
+      const z = await run("lift.zone", { crane: plan.result.handle, kind: "swing" });
+      assert(z.ok === true, JSON.stringify(z).slice(0, 300));
+      assert(Math.abs(z.result.radiusM - (rear + 1.0)) < 1e-6, `radiusM ${z.result.radiusM}, rear reach ${rear} + the 1 m margin`);
+      assert(/do not follow/.test(z.result.note || ""), `note ${JSON.stringify(z.result.note)}`);
+      const elev = await run("lift.place", { type: "all_terrain", view: "elevation", at: [3100, 0] });
+      const refused = await run("lift.zone", { crane: elev.result.handle, kind: "swing" });
+      assert(refused.ok === false && /plan/.test(refused.error || ""), `an elevation zone was not refused with its reason: ${JSON.stringify(refused).slice(0, 300)}`);
+      return `${z.result.label}; elevation refused`;
+    });
+
+    await check("lift.dim radius gives a dimension whose value equals radiusM", async () => {
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const c = await run("lift.place", { type: "all_terrain", view: "elevation", at: [3200, 0] });
+      assert(c.ok === true, JSON.stringify(c).slice(0, 300));
+      const radius = (await run("lift.inspect", { handle: c.result.handle })).result.anchors.radiusM;
+      const d = await run("lift.dim", { crane: c.result.handle, what: "radius" });
+      assert(d.ok === true && d.result.handle, JSON.stringify(d).slice(0, 300));
+      assert(d.result.unit === "m" && Math.abs(d.result.value - radius) < 1e-6, `value ${d.result.value} ${d.result.unit}, radiusM ${radius}`);
+      const ents = await run("entities", { layer: "LIFT-DIMS", limit: 1000 });
+      assert(ents.ok === true && (ents.result.entities || []).some((e) => e.handle === d.result.handle), `the dimension ${d.result.handle} is not in the drawing`);
+      return `radius ${d.result.value.toFixed(2)} m`;
+    });
+
     // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked
     // against it (SMOKE_OPEN_DXF). Uses only commands and fields that existed before Phase 5, so it
     // also runs against older builds; a form a build lacks is noted, not failed.
