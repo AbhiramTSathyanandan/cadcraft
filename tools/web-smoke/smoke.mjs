@@ -744,6 +744,7 @@ async function main() {
       const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
       const saved = await run("document.bytes", { format: "dxf" });
       assert(saved.ok === true, JSON.stringify(saved).slice(0, 300));
+      globalThis.__underlayDxf = saved.result.data;
       await ev(`__open('underlay.dxf', ${JSON.stringify(b64ToText(saved.result.data))}); true`, false);
       // Wait until the reopened drawing is the current one (the one saved has the same handles).
       let opened = false;
@@ -758,6 +759,17 @@ async function main() {
       const n = back.result.count;
       assert(n === handles.length, `${n} of ${handles.length} imported objects came back`);
       return `${n} imported objects kept`;
+    });
+
+    await check("import {data} of a DXF site plan into the current drawing and lift.underlay.scale scale it", async () => {
+      const dxf = globalThis.__underlayDxf;
+      assert(dxf, "no DXF from the check before");
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const imp = await run("import", { data: dxf, name: "site-plan.dxf", at: [200000, 0] });
+      assert(imp.ok === true && (imp.result.handles || []).length > 0, JSON.stringify(imp).slice(0, 300));
+      const sc = await run("lift.underlay.scale", { handles: imp.result.handles, p1: [200000, 0], p2: [200100, 0], distanceM: 40 });
+      assert(sc.ok === true && sc.result.factor > 0, JSON.stringify(sc).slice(0, 300));
+      return `${imp.result.handles.length} objects from the DXF, factor ${sc.result.factor}`;
     });
 
     // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked
