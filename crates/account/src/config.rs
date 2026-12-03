@@ -34,6 +34,9 @@ pub struct StageConfig {
     pub supabase_url: String,
     pub supabase_anon_key: String,
     pub web_url: String,
+    /// The Supabase project's public signing keys (JWKS JSON), baked into the build. Offline use
+    /// is allowed only on an access token one of these signed; keys are never fetched at run time.
+    pub supabase_jwks: String,
 }
 
 impl StageConfig {

@@ -5,7 +5,17 @@
 use std::path::Path;
 
 /// The keys every manifest must define, in the order they are emitted.
-pub const REQUIRED_KEYS: [&str; 4] = ["CRANEYE_API_URL", "CRANEYE_SUPABASE_URL", "CRANEYE_SUPABASE_ANON_KEY", "CRANEYE_WEB_URL"];
+/// `CRANEYE_SUPABASE_JWKS` is the project's public signing keys (one-line JSON), which offline use
+/// is checked against.
+pub const REQUIRED_KEYS: [&str; 5] =
+    ["CRANEYE_API_URL", "CRANEYE_SUPABASE_URL", "CRANEYE_SUPABASE_ANON_KEY", "CRANEYE_WEB_URL", "CRANEYE_SUPABASE_JWKS"];
+
+/// A plausible public JWKS: a key list with ids and an asymmetric algorithm, and no private part.
+/// (The account crate parses it fully; build scripts have no JSON parser.)
+fn jwks_ok(value: &str) -> bool {
+    let asymmetric = value.contains("\"alg\":\"ES256\"") || value.contains("\"alg\":\"RS256\"");
+    value.starts_with("{\"keys\":[{") && value.contains("\"kid\":\"") && asymmetric && !value.contains("\"alg\":\"HS") && !value.contains("\"d\":")
+}
 
 /// The exact refusal for a missing or empty `CRANEYE_STAGE`.
 const MISSING: &str = "CRANEYE_STAGE is required: set it to dev or prod (test builds use dev), e.g. CRANEYE_STAGE=dev cargo build -p cadcraft";
@@ -46,6 +56,9 @@ pub fn parse_manifest(stage: &str, text: &str) -> Result<Vec<(String, String)>, 
         if key.ends_with("_URL") && !value.starts_with("https://") {
             return Err(format!("{key} in deploy/envs/{stage}.env must be an https URL"));
         }
+        if key == "CRANEYE_SUPABASE_JWKS" && !jwks_ok(value) {
+            return Err(format!("{key} in deploy/envs/{stage}.env must be the project's public ES256 or RS256 JWKS on one line"));
+        }
         out.push((key.to_string(), value.to_string()));
     }
     Ok(out)
@@ -73,7 +86,19 @@ pub fn emit(manifest_dir: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const GOOD: &str = "# c\nCRANEYE_API_URL=https://a.example\nCRANEYE_SUPABASE_URL=https://s.example\nCRANEYE_SUPABASE_ANON_KEY=k\nCRANEYE_WEB_URL=https://w.example\n";
+    const GOOD: &str = "# c\nCRANEYE_API_URL=https://a.example\nCRANEYE_SUPABASE_URL=https://s.example\nCRANEYE_SUPABASE_ANON_KEY=k\nCRANEYE_WEB_URL=https://w.example\nCRANEYE_SUPABASE_JWKS={\"keys\":[{\"alg\":\"ES256\",\"kid\":\"k1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"a\",\"y\":\"b\"}]}\n";
+
+    #[test]
+    fn manifest_needs_the_projects_public_signing_keys() {
+        let without = GOOD.lines().filter(|l| !l.starts_with("CRANEYE_SUPABASE_JWKS")).collect::<Vec<_>>().join("\n");
+        let m = parse_manifest("dev", &without).expect_err("refused");
+        assert!(m.contains("CRANEYE_SUPABASE_JWKS"), "{m}");
+        for bad in ["[]", "{\"keys\":[]}", "{\"keys\":[{\"alg\":\"HS256\",\"kid\":\"k\"}]}"] {
+            let text = GOOD
+                .replace(GOOD.lines().find(|l| l.starts_with("CRANEYE_SUPABASE_JWKS")).unwrap_or_default(), &format!("CRANEYE_SUPABASE_JWKS={bad}"));
+            assert!(parse_manifest("dev", &text).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn build_without_stage_fails_with_a_clear_message() {
@@ -135,7 +160,7 @@ mod tests {
         let (dev, prod) = (read("dev"), read("prod"));
         assert_eq!(dev.len(), REQUIRED_KEYS.len());
         assert_eq!(prod.len(), REQUIRED_KEYS.len());
-        for key in ["CRANEYE_SUPABASE_URL", "CRANEYE_API_URL", "CRANEYE_SUPABASE_ANON_KEY", "CRANEYE_WEB_URL"] {
+        for key in ["CRANEYE_SUPABASE_URL", "CRANEYE_API_URL", "CRANEYE_SUPABASE_ANON_KEY", "CRANEYE_WEB_URL", "CRANEYE_SUPABASE_JWKS"] {
             let get = |m: &Vec<(String, String)>| m.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
             assert_ne!(get(&dev), get(&prod), "{key}");
         }

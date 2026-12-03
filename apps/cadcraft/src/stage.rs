@@ -19,6 +19,7 @@ pub(crate) fn config() -> StageConfig {
         supabase_url: env!("CRANEYE_SUPABASE_URL").to_string(),
         supabase_anon_key: env!("CRANEYE_SUPABASE_ANON_KEY").to_string(),
         web_url: env!("CRANEYE_WEB_URL").to_string(),
+        supabase_jwks: env!("CRANEYE_SUPABASE_JWKS").to_string(),
     }
 }
 

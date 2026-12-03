@@ -56,6 +56,7 @@ pub fn cfg() -> StageConfig {
         supabase_url: "https://supabase.test".into(),
         supabase_anon_key: "anon-key".into(),
         web_url: "https://web.test".into(),
+        supabase_jwks: String::new(),
     }
 }
 
