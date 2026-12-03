@@ -11,7 +11,7 @@
 use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 
 use crate::icons::Icon;
-use crate::icons::lift_icons::LiftIcon;
+use crate::icons::lift_icons::{DimWhat, LiftIcon, ZoneKind};
 
 type Tool = (Icon, &'static str, &'static str);
 
@@ -85,6 +85,7 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (rigging(RiggingKind::Shackle), "lift.place.rigging.shackle", "Shackle"),
             (rigging(RiggingKind::SpreaderBeam), "lift.place.rigging.spreader_beam", "Spreader beam"),
             (rigging(RiggingKind::LiftingBeam), "lift.place.rigging.lifting_beam", "Lifting beam"),
+            (part(LiftIcon::Rig), "lift.rig", "Rig a load"),
         ],
     ),
     (
@@ -108,6 +109,21 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (site(SiteKind::Fence), "lift.place.site.fence", "Fence"),
             (site(SiteKind::Road), "lift.place.site.road", "Road"),
             (site(SiteKind::GroundLine), "lift.place.site.ground_line", "Ground line"),
+            (part(LiftIcon::Zone(ZoneKind::Swing)), "lift.zone.swing", "Swing zone (does not follow later edits)"),
+            (part(LiftIcon::Zone(ZoneKind::Exclusion)), "lift.zone.exclusion", "Exclusion zone (does not follow later edits)"),
+        ],
+    ),
+    (
+        "Lift plan",
+        &[],
+        &[
+            (part(LiftIcon::Dim(DimWhat::Radius)), "lift.dim.radius", "Radius dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::BoomLength)), "lift.dim.boom_length", "Boom length dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::BoomAngle)), "lift.dim.boom_angle", "Boom angle dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::JibAngle)), "lift.dim.jib_angle", "Jib angle dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::HookHeight)), "lift.dim.hook_height", "Hook height dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::TailSwing)), "lift.dim.tail_swing", "Tail swing dimension (does not follow later edits)"),
+            (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
         ],
     ),
 ];
@@ -122,6 +138,7 @@ pub fn group_icon(name: &str) -> Option<Icon> {
         "Rigging" => Some(rigging(RiggingKind::Sling2Leg)),
         "Loads" => Some(load(LoadShape::Box)),
         "Site" => Some(site(SiteKind::Building)),
+        "Lift plan" => Some(part(LiftIcon::Dim(DimWhat::Radius))),
         _ => None,
     }
 }

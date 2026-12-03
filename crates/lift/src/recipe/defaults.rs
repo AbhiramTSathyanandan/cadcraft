@@ -641,6 +641,66 @@ pub(crate) const LOAD_FLANGE_T: f64 = 0.1;
 pub(crate) const LOAD_BEAM_PICK: f64 = 0.2;
 /// A module's frame has this many bays along its length.
 pub(crate) const LOAD_MODULE_BAYS: u32 = 4;
+/// The unbraced panel across a module's mid-height, between two girts, where its label goes:
+/// a share of its height.
+pub(crate) const LOAD_MODULE_PANEL: f64 = 0.4;
+/// A vertical vessel is placed this many diameters tall (its overall height).
+pub(crate) const LOAD_VERTICAL_H_PER_D: f64 = 3.0;
+
+// ── rigging (Craneye's own proportions, metres; shapes only, no capacities) ──
+
+/// The master link the hook holds: its width and height.
+pub(crate) const RIG_LINK_W: f64 = 0.12;
+pub(crate) const RIG_LINK_H: f64 = 0.2;
+/// A shackle at a sling's or drop sling's end: its height (pin to the top of the bow).
+pub(crate) const RIG_PICK_SHACKLE_H: f64 = 0.15;
+/// A shackle's width, as a share of its height.
+pub(crate) const RIG_SHACKLE_W: f64 = 0.6;
+/// A shackle placed on its own is sized by its length within these.
+pub(crate) const RIG_SHACKLE_MIN: f64 = 0.05;
+pub(crate) const RIG_SHACKLE_MAX: f64 = 0.5;
+/// A beam's depth in elevation and its width in plan.
+pub(crate) const RIG_BEAM_DEPTH: f64 = 0.3;
+pub(crate) const RIG_BEAM_W: f64 = 0.3;
+/// The lug a lifting beam hangs by, and the hooks under its ends: their radius.
+pub(crate) const RIG_TOP_LUG_R: f64 = 0.08;
+pub(crate) const RIG_BEAM_HOOK_R: f64 = 0.08;
+/// The angle between a sling leg and the horizontal that `lift.rig` gives a leg when no length
+/// is asked for (geometry only).
+pub const RIG_DEFAULT_LEG_ANGLE_DEG: f64 = 60.0;
+/// A lifting beam's link from the hook when `lift.rig` is not given one, and as the tool places it.
+pub(crate) const RIG_LINK_DEF: f64 = 1.0;
+
+// ── site objects (Craneye's own proportions, metres) ──
+
+/// A building's storey height: a floor line at each.
+pub(crate) const SITE_FLOOR_H: f64 = 3.5;
+/// A building's parapet: the roof is this far below the building's height (its top).
+pub(crate) const SITE_PARAPET_H: f64 = 0.6;
+/// A building's wall thickness, its inner wall line in plan.
+pub(crate) const SITE_WALL_T: f64 = 0.3;
+/// The longest a pipe rack's bay is: a portal bent at least this often along it.
+pub(crate) const SITE_BENT_SPACING: f64 = 6.0;
+/// A pipe rack's tier spacing.
+pub(crate) const SITE_TIER_H: f64 = 2.5;
+/// A tank's cone roof: its rise per metre of radius.
+pub(crate) const SITE_ROOF_SLOPE: f64 = 0.2;
+/// The size of a tank's roof centre mark in plan.
+pub(crate) const SITE_CENTRE_MARK: f64 = 0.5;
+/// The longest a fence's bay is.
+pub(crate) const SITE_POST_SPACING: f64 = 2.5;
+/// A fence's bottom rail, as a share of its height.
+pub(crate) const SITE_RAIL_LOW: f64 = 0.15;
+/// A fence post's tick across the fence line in plan.
+pub(crate) const SITE_POST_TICK: f64 = 0.3;
+/// A road's pavement in elevation.
+pub(crate) const SITE_ROAD_T: f64 = 0.3;
+/// A road centre line's dashes and the gaps between them.
+pub(crate) const SITE_DASH: f64 = 3.0;
+pub(crate) const SITE_DASH_GAP: f64 = 3.0;
+/// The hatch ticks under a ground line: how often, and how far down.
+pub(crate) const SITE_HATCH_SPACING: f64 = 0.5;
+pub(crate) const SITE_HATCH_LEN: f64 = 0.35;
 
 // ── where each type's and each part's proportions come from ──
 
@@ -745,6 +805,34 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
     ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
     ("label", Source::Provisional("Craneye: legible at 1:200 on A3")),
+    ("rigging.sling", Source::Provisional("Craneye: a master link at the hook, straight legs to the picks, a shackle (bow and pin) on each pick")),
+    ("rigging.shackle", Source::Provisional("Craneye: a bow and pin, its height its length between 0.05 m and 0.5 m, its width 0.6 of that")),
+    (
+        "rigging.spreader_beam",
+        Source::Provisional(
+            "Craneye: two top slings from the master link to the ends of a 0.3 m deep beam, a vertical drop sling with a shackle under each end",
+        ),
+    ),
+    (
+        "rigging.lifting_beam",
+        Source::Provisional(
+            "Craneye: one link from the master link to a lug at the beam's centre, a hook and a drop sling with a shackle under each end",
+        ),
+    ),
+    (
+        "site.building",
+        Source::Provisional(
+            "Craneye: the height is the top of a 0.6 m parapet, the roof under it; a floor line every 3.5 m; a 0.3 m wall line inside the plan outline",
+        ),
+    ),
+    ("site.pipe_rack", Source::Provisional("Craneye: portal bents at most 6 m apart, tier beams every 2.5 m up to the top")),
+    ("site.tank", Source::Provisional("Craneye: a shell under a cone roof rising 0.2 m per metre of radius; a centre mark in plan")),
+    ("site.fence", Source::Provisional("Craneye: posts at most 2.5 m apart, a top rail and a bottom rail at 15 % of the height")),
+    (
+        "site.road",
+        Source::Provisional("Craneye: a 0.3 m pavement in elevation; edges its depth apart and a dashed centre line (3 m dashes, 3 m gaps) in plan"),
+    ),
+    ("site.ground_line", Source::Provisional("Craneye: the line with 45° hatch ticks under it every 0.5 m")),
     ("load.box", Source::Provisional("Craneye: the outline with a lug a tenth of the length in from each end (each corner in plan)")),
     (
         "load.vessel_horizontal",
@@ -752,13 +840,22 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ),
     (
         "load.vessel_vertical",
-        Source::Provisional("Craneye: 2:1 elliptical heads (a quarter of the diameter deep) on a shell, a skirt 15 % of the height to the ground"),
+        Source::Provisional(
+            "Craneye: a 2:1 elliptical top head (a quarter of the diameter deep) on a shell, a skirt 15 % of the height to the ground \
+             (the bottom head is behind it and not drawn); placed three diameters tall",
+        ),
     ),
     (
         "load.beam",
         Source::Provisional("Craneye: an I-beam from the side, flanges a tenth of its height, lugs at a fifth and four fifths of its length"),
     ),
-    ("load.module", Source::Provisional("Craneye: a frame of four bays, a column at each end and quarter point, one brace per bay")),
+    (
+        "load.module",
+        Source::Provisional(
+            "Craneye: a frame of four bays, a column at each end and quarter point, braced above and below an open panel 40 % of \
+             its height at mid-height, where the label goes (in plan, the middle frame line is left out for it); lugs a tenth of the length in from each end",
+        ),
+    ),
     (
         "hook.block_scale",
         Source::Provisional(

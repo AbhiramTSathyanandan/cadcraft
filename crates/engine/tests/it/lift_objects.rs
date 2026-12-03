@@ -38,8 +38,64 @@ fn insert_x(d: &Drawing, h: Handle) -> i64 {
     }
 }
 
+/// The texts as they read on the sheet: each TEXT value with its control codes decoded the way
+/// the drawing's text is drawn.
 fn texts(k: &[EntityKind]) -> Vec<String> {
-    k.iter().filter_map(|e| if let EntityKind::Text(t) = e { Some(t.value.clone()) } else { None }).collect()
+    k.iter()
+        .filter_map(|e| {
+            if let EntityKind::Text(t) = e { Some(cadcraft_fonts::decode_controls(&t.value).into_iter().map(|(c, ..)| c).collect()) } else { None }
+        })
+        .collect()
+}
+
+/// Labels that hold what TEXT reads as control codes; each must read back exactly as typed.
+const CODED_LABELS: [&str; 8] = ["%%c 12 t", "100%", "%%%", "%%123", "\\U+0041", "%%u x %%u", "approx 40 t %%d", "%%p5 % \\P"];
+
+#[test]
+fn typed_labels_read_back_exactly_as_typed() {
+    let mut s = Session::new();
+    let mut placed = Vec::new();
+    for (i, label) in CODED_LABELS.iter().enumerate() {
+        let h = place(&mut s, json!({"type": "load", "view": "elevation", "at": [10_000 * i as i64, 0], "params": {"label": label}}));
+        assert_eq!(texts(&kinds(s.doc().unwrap(), h)), vec![label.to_string()], "{label:?} does not read as typed");
+        // No underline or overline switched on by what was typed.
+        let d = s.doc().unwrap();
+        for k in kinds(d, h) {
+            if let EntityKind::Text(t) = k {
+                assert!(cadcraft_fonts::decode_controls(&t.value).iter().all(|(_, u, o)| !u && !o), "{label:?}");
+            }
+        }
+        placed.push(insert_x(s.doc().unwrap(), h));
+    }
+    dxf_round_trip(&mut s);
+    let d = s.doc().unwrap();
+    for (x, label) in placed.iter().zip(CODED_LABELS) {
+        let h = d.model.iter().find(|e| d.lift_of(e.handle).is_some() && insert_x(d, e.handle) == *x).map(|e| e.handle).unwrap();
+        let LiftKind::Load(l) = &d.lift_of(h).unwrap().kind else { panic!("not a load") };
+        assert_eq!(l.label, label, "the stored label changed");
+        assert_eq!(texts(&kinds(d, h)), vec![label.to_string()], "{label:?} does not read as typed after a DXF round trip");
+    }
+}
+
+#[test]
+fn a_vertical_vessel_starts_tall() {
+    let mut s = Session::new();
+    let size = |s: &Session, h: Handle| match &s.doc().unwrap().lift_of(h).unwrap().kind {
+        LiftKind::Load(l) => (l.width_m, l.height_m),
+        k => panic!("{k:?}"),
+    };
+    let tool = handle_of(&s.execute("lift.place.load.vessel_vertical", &json!({"at": [0, 0]})).unwrap());
+    let place_cmd = place(&mut s, json!({"type": "load", "view": "elevation", "at": [10_000, 0], "params": {"shape": "vesselVertical"}}));
+    for h in [tool, place_cmd] {
+        let (w, ht) = size(&s, h);
+        assert!(ht >= 2.5 * w, "a vertical vessel starts {w} wide and {ht} tall");
+    }
+    // What the caller gives wins, and other shapes keep the common defaults.
+    let low = place(&mut s, json!({"type": "load", "view": "elevation", "at": [20_000, 0], "params": {"shape": "vesselVertical", "heightM": 2}}));
+    assert_eq!(size(&s, low).1, 2.0);
+    let boxed = place(&mut s, json!({"type": "load", "view": "elevation", "at": [30_000, 0], "params": {"shape": "box"}}));
+    let d = cadcraft_engine::doc::lift::LoadParams::default();
+    assert_eq!(size(&s, boxed), (d.width_m, d.height_m));
 }
 
 /// What the current recipe draws for `p` in a drawing of `insunits`: a fresh placement's block.
@@ -252,7 +308,7 @@ fn outline_objects_saved_before_phase_5_open_as_saved_then_redraw() {
 #[test]
 fn label_survives_dxf_round_trip() {
     let mut s = Session::new();
-    let label = "١٢٫٥ ط & <approx. 40 t> 1e400";
+    let label = "١٢٫٥ ط & <approx. 40 t> 1e400 %%c 100%";
     let h = place(&mut s, json!({"type": "load", "view": "elevation", "at": [5000, 0], "params": {"label": label}}));
     let before = kinds(s.doc().unwrap(), h);
     assert_eq!(texts(&before), vec![label.to_string()]);
@@ -287,7 +343,7 @@ fn hostile_object_params_never_panic() {
     let numbers = [json!(1e308), json!(-1e308), json!(-1), json!(0), json!("NaN"), json!("inf"), json!(null), json!([]), json!({})];
     let mut bodies = Vec::new();
     for n in &numbers {
-        for field in ["widthM", "heightM", "lengthM", "spreadM"] {
+        for field in ["widthM", "heightM", "lengthM", "spreadM", "spreadWidthM", "dropM", "depthM"] {
             bodies.push(json!({ field: n }));
         }
         bodies.push(json!({"label": n}));
@@ -369,4 +425,61 @@ fn a_load_hangs_by_its_top_centre_still() {
             assert!((top - hook).len() < 1e-6, "{shape} {height:?}: the top {top:?} is not on the hook {hook:?}");
         }
     }
+}
+
+/// A label drawn as the drawing's text style draws it (the real font's advance widths, not the
+/// recipe's estimate) stays inside the load, for wide glyphs too. Deploy A drew "18 t approx.
+/// 100%" on a 4 m module wider than the module.
+#[test]
+fn labels_rendered_in_the_real_font_stay_inside_the_load() {
+    let labels = ["18 t approx. 100%", "WWWWWWWWWWWW", "MMMM %%% WWW", "12.5 t", "%", "W", "approx. 40 t incl. rigging", "١٢٫٥ ط"];
+    let mut s = Session::new();
+    let mut at = 0i64;
+    for shape in ["box", "vesselHorizontal", "vesselVertical", "beam", "module"] {
+        for view in ["elevation", "plan"] {
+            for label in labels {
+                at += 50_000;
+                let h = place(
+                    &mut s,
+                    json!({"type": "load", "view": view, "at": [at, 0], "params": {"shape": shape, "lengthM": 4, "widthM": 2, "heightM": 2, "label": label}}),
+                );
+                let d = s.doc().unwrap();
+                let block = d.block(&block_name(d, h)).unwrap();
+                let mut body = cadcraft_engine::geom::Bounds2::EMPTY;
+                let mut text = None;
+                for e in block.entities.iter() {
+                    match &e.kind {
+                        EntityKind::Text(t) => text = Some(t.clone()),
+                        _ => body = body.union(&cadcraft_engine::doc::entity_bounds(d, e, 0)),
+                    }
+                }
+                let t = text.unwrap_or_else(|| panic!("{shape} {view} {label:?}: no text"));
+                let font = cadcraft_fonts::TextFont::resolve(&d.text_style(&t.style).cloned().unwrap_or_default().font);
+                let w = cadcraft_fonts::text_width(&font, &t.value, t.height, t.width_factor);
+                let c = t.justify_point();
+                let (lo, hi) = (c.x - w / 2.0, c.x + w / 2.0);
+                assert!(
+                    w > 0.0 && lo >= body.min.x - 1e-6 && hi <= body.max.x + 1e-6,
+                    "{shape} {view} {label:?}: the text runs {lo:.0}..{hi:.0}, the load {:.0}..{:.0}",
+                    body.min.x,
+                    body.max.x
+                );
+                assert!(
+                    c.y - t.height / 2.0 >= body.min.y - 1e-6 && c.y + t.height / 2.0 <= body.max.y + 1e-6,
+                    "{shape} {view} {label:?}: the text is taller than the load"
+                );
+            }
+        }
+    }
+}
+
+/// The recipe's per-character width estimate is never below the stroke font's widest advance.
+#[test]
+fn the_label_width_estimate_covers_the_widest_stroke_glyph() {
+    let widest = (' '..='~').map(cadcraft_fonts::char_advance).fold(0.0, f64::max);
+    assert!(
+        cadcraft_engine::doc::lift::TEXT_CHAR_W >= widest,
+        "TEXT_CHAR_W {} is below the widest glyph's {widest}",
+        cadcraft_engine::doc::lift::TEXT_CHAR_W
+    );
 }

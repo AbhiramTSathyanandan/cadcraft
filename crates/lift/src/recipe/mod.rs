@@ -25,14 +25,16 @@ mod mobile_tower;
 mod objects;
 pub(crate) mod outriggers;
 mod pick_and_carry;
+pub(crate) mod rigging;
 mod rough_terrain;
+mod site;
 mod superlift;
 mod tower;
 mod truck_mounted;
 
 use cadcraft_geom::Vec2;
 
-use crate::params::{CraneParams, CraneType, LiftKind, LiftParams, RiggingKind, View};
+use crate::params::{CraneParams, CraneType, LiftKind, LiftParams, View};
 use crate::prim::{Part, Piece, Prim, Sink};
 
 /// The points a lift object can be dimensioned or attached by, in the object's own view.
@@ -129,25 +131,9 @@ pub fn object_points(p: &LiftParams) -> Option<ObjectPoints> {
         }
         (LiftKind::Load(l), View::Plan) => Some(ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: loads::picks(l, p.view) }),
         (LiftKind::Rigging(r), v) => {
-            let half = r.spread_m / 2.0;
-            let drop = objects::sling_drop(r);
-            let ends = |y: f64| vec![Vec2::new(-half, y), Vec2::new(half, y)];
-            Some(match (r.kind, v) {
-                (RiggingKind::Sling2Leg | RiggingKind::Sling4Leg, View::Elevation) => {
-                    ObjectPoints { top: Vec2::ZERO, bottom: Vec2::new(0.0, -drop), picks: ends(-drop) }
-                }
-                (RiggingKind::Sling2Leg, View::Plan) => ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: ends(0.0) },
-                (RiggingKind::Sling4Leg, View::Plan) => ObjectPoints {
-                    top: Vec2::ZERO,
-                    bottom: Vec2::ZERO,
-                    picks: [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].iter().map(|(x, y)| Vec2::new(x * half, y * half)).collect(),
-                },
-                (RiggingKind::Shackle, View::Elevation) => {
-                    ObjectPoints { top: Vec2::ZERO, bottom: Vec2::new(0.0, -objects::shackle_r(r)), picks: Vec::new() }
-                }
-                (RiggingKind::Shackle, View::Plan) => ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: Vec::new() },
-                (RiggingKind::SpreaderBeam | RiggingKind::LiftingBeam, _) => ObjectPoints { top: Vec2::ZERO, bottom: Vec2::ZERO, picks: ends(0.0) },
-            })
+            let picks = rigging::draw(r, v).1;
+            let bottom = picks.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / picks.len().max(1) as f64);
+            Some(ObjectPoints { top: Vec2::ZERO, bottom, picks })
         }
         _ => None,
     }

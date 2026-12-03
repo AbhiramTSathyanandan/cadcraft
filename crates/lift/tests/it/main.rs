@@ -1,6 +1,6 @@
 //! Snapshot tests: three SVGs per crane type and view: the type's defaults, a second pose (boom
 //! up, slewed round) and a third, type-specific working pose; and one per load, rigging and site
-//! object kind and view, at its defaults (loads carry the fixed label `12.5 t`). Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
+//! object kind and view, as placed (loads carry the fixed label `12.5 t`). Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
 mod poses;
@@ -53,7 +53,7 @@ fn cases() -> Vec<(String, LiftParams)> {
                 LoadShape::Module => "module",
             };
             // A fixed fixture string, so the text path is covered; nothing reads it.
-            let l = LoadParams { shape, label: "12.5 t".into(), ..LoadParams::default() };
+            let l = LoadParams { label: "12.5 t".into(), ..LoadParams::for_shape(shape) };
             out.push((format!("load_{name}_{}", view_name(v)), obj(LiftKind::Load(l))));
         }
         for kind in RiggingKind::ALL {

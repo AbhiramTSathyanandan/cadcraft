@@ -8,7 +8,7 @@
 //! section says so on the command line and the field shows the clamped value.
 
 use cadcraft_engine::doc::Handle;
-use cadcraft_engine::doc::lift::{CraneParams, JibKind, LiftKind, LiftParams, OutriggerPosition, View, limits};
+use cadcraft_engine::doc::lift::{CraneParams, JibKind, LiftKind, LiftParams, OutriggerPosition, RiggingKind, SiteKind, View, limits};
 use egui::{Sense, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -195,10 +195,40 @@ fn object_fields(p: &LiftParams) -> Vec<Field> {
             Field::new("Length (m)", Unit::Metres, l.length_m, &["lengthM"]),
         ],
         LiftKind::Rigging(r) => {
-            vec![Field::new("Length (m)", Unit::Metres, r.length_m, &["lengthM"]), Field::new("Spread (m)", Unit::Metres, r.spread_m, &["spreadM"])]
+            // What `length` measures depends on the kind; the spread across only where a plan
+            // draws it (a four-leg sling), the drop only where it is drawn (a beam in elevation).
+            let length = match r.kind {
+                RiggingKind::Sling2Leg | RiggingKind::Sling4Leg => "Leg (m)",
+                RiggingKind::SpreaderBeam => "Top slings (m)",
+                RiggingKind::LiftingBeam => "Link (m)",
+                RiggingKind::Shackle => "Size (m)",
+            };
+            let mut rows = vec![Field::new(length, Unit::Metres, r.length_m, &["lengthM"])];
+            if r.kind != RiggingKind::Shackle {
+                rows.push(Field::new("Spread (m)", Unit::Metres, r.spread_m, &["spreadM"]));
+            }
+            if r.kind == RiggingKind::Sling4Leg && p.view == View::Plan {
+                rows.push(Field::new("Spread width (m)", Unit::Metres, r.spread_width(), &["spreadWidthM"]));
+            }
+            if matches!(r.kind, RiggingKind::SpreaderBeam | RiggingKind::LiftingBeam) && p.view == View::Elevation {
+                rows.push(Field::new("Drop (m)", Unit::Metres, r.drop(), &["dropM"]));
+            }
+            rows
         }
         LiftKind::Site(s) => {
-            vec![Field::new("Width (m)", Unit::Metres, s.width_m, &["widthM"]), Field::new("Height (m)", Unit::Metres, s.height_m, &["heightM"])]
+            // What `width` measures depends on the kind; a plan extent across only where the plan
+            // draws one (a building, a pipe rack, a road).
+            let along = match s.kind {
+                SiteKind::Tank => "Diameter (m)",
+                SiteKind::Fence | SiteKind::Road | SiteKind::GroundLine => "Length (m)",
+                SiteKind::Building | SiteKind::PipeRack => "Width (m)",
+            };
+            let mut rows =
+                vec![Field::new(along, Unit::Metres, s.width_m, &["widthM"]), Field::new("Height (m)", Unit::Metres, s.height_m, &["heightM"])];
+            if p.view == View::Plan && matches!(s.kind, SiteKind::Building | SiteKind::PipeRack | SiteKind::Road) {
+                rows.push(Field::new("Depth (m)", Unit::Metres, s.depth(), &["depthM"]));
+            }
+            rows
         }
         LiftKind::Crane(_) => Vec::new(),
     }

@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="240.00" height="160.00" viewBox="0 0 240.00 160.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="140.00" x2="240.00" y2="140.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="120.00" y1="0.00" x2="120.00" y2="160.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="240.00" height="180.00" viewBox="0 0 240.00 180.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="160.00" x2="240.00" y2="160.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="120.00" y1="0.00" x2="120.00" y2="180.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="site">
-<polygon data-piece="Outline" points="20.00,140.00 220.00,140.00 220.00,20.00 20.00,20.00"/>
+<polygon data-piece="Wall" points="20.00,160.00 220.00,160.00 220.00,40.00 20.00,40.00"/>
+<polyline data-piece="Roof" points="20.00,40.00 120.00,20.00 220.00,40.00"/>
 </g>
 </svg>

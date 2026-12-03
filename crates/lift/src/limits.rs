@@ -330,8 +330,12 @@ pub struct ObjectLimits {
     pub load_length: Range,
     pub rigging_length: Range,
     pub rigging_spread: Range,
+    /// A beam's drop slings.
+    pub rigging_drop: Range,
     pub site_width: Range,
     pub site_height: Range,
+    /// A site object's plan extent across.
+    pub site_depth: Range,
 }
 
 pub fn object_limits() -> ObjectLimits {
@@ -342,7 +346,9 @@ pub fn object_limits() -> ObjectLimits {
         load_length: size(4.0),
         rigging_length: size(4.0),
         rigging_spread: Range::new(0.0, 50.0, 2.0),
+        rigging_drop: Range::new(0.1, 50.0, 1.0),
         site_width: size(10.0),
         site_height: size(6.0),
+        site_depth: size(6.0),
     }
 }

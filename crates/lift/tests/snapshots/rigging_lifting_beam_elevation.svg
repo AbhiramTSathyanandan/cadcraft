@@ -1,7 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="80.00" height="40.00" viewBox="0 0 80.00 40.00" fill="none" stroke="black" stroke-width="1">
-<line x1="0.00" y1="20.00" x2="80.00" y2="20.00" stroke="#999" stroke-dasharray="4 4"/>
-<line x1="40.00" y1="0.00" x2="40.00" y2="40.00" stroke="#999" stroke-dasharray="4 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="83.20" height="150.00" viewBox="0 0 83.20 150.00" fill="none" stroke="black" stroke-width="1">
+<line x1="0.00" y1="20.00" x2="83.20" y2="20.00" stroke="#999" stroke-dasharray="4 4"/>
+<line x1="41.60" y1="0.00" x2="41.60" y2="150.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="rigging">
-<line data-piece="Beam" x1="20.00" y1="20.00" x2="60.00" y2="20.00"/>
+<polygon data-piece="MasterLink" points="41.60,20.00 42.06,20.15 42.45,20.59 42.71,21.23 42.80,22.00 42.71,22.77 42.45,23.41 42.06,23.85 41.60,24.00 41.14,23.85 40.75,23.41 40.49,22.77 40.40,22.00 40.49,21.23 40.75,20.59 41.14,20.15"/>
+<line data-piece="Sling" x1="41.60" y1="24.00" x2="41.60" y2="102.40"/>
+<path data-piece="TopLug" d="M 43.20,104.00 A 1.60 1.60 0 0 0 40.00,104.00"/>
+<polygon data-piece="LiftingBeam" points="21.60,110.00 61.60,110.00 61.60,104.00 21.60,104.00"/>
+<path data-piece="BeamHook" d="M 20.00,111.60 A 1.60 1.60 0 0 0 23.20,111.60"/>
+<path data-piece="BeamHook" d="M 60.00,111.60 A 1.60 1.60 0 0 0 63.20,111.60"/>
+<line data-piece="DropSling" x1="21.60" y1="113.20" x2="21.60" y2="127.00"/>
+<path data-piece="Shackle" d="M 22.50,127.90 A 0.90 0.90 0 0 0 20.70,127.90"/>
+<line data-piece="Shackle" x1="20.70" y1="127.90" x2="20.70" y2="130.00"/>
+<line data-piece="Shackle" x1="22.50" y1="127.90" x2="22.50" y2="130.00"/>
+<line data-piece="ShacklePin" x1="20.43" y1="130.00" x2="22.77" y2="130.00"/>
+<line data-piece="DropSling" x1="61.60" y1="113.20" x2="61.60" y2="127.00"/>
+<path data-piece="Shackle" d="M 62.50,127.90 A 0.90 0.90 0 0 0 60.70,127.90"/>
+<line data-piece="Shackle" x1="60.70" y1="127.90" x2="60.70" y2="130.00"/>
+<line data-piece="Shackle" x1="62.50" y1="127.90" x2="62.50" y2="130.00"/>
+<line data-piece="ShacklePin" x1="60.43" y1="130.00" x2="62.77" y2="130.00"/>
 </g>
 </svg>

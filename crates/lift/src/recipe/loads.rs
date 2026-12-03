@@ -11,7 +11,7 @@ use cadcraft_geom::Vec2;
 
 use super::defaults::{
     LABEL_FILL, LABEL_FIT_CHARS, LABEL_MAX_H, LABEL_MIN_H, LOAD_BEAM_PICK, LOAD_FLANGE_T, LOAD_HEAD_DEPTH, LOAD_HEAD_PLAN, LOAD_LUG_INSET,
-    LOAD_LUG_R, LOAD_LUG_R_MAX, LOAD_MODULE_BAYS, LOAD_SADDLE_AT, LOAD_SADDLE_H, LOAD_SADDLE_W, LOAD_SKIRT_H,
+    LOAD_LUG_R, LOAD_LUG_R_MAX, LOAD_MODULE_BAYS, LOAD_MODULE_PANEL, LOAD_SADDLE_AT, LOAD_SADDLE_H, LOAD_SADDLE_W, LOAD_SKIRT_H,
 };
 use crate::params::{LoadParams, LoadShape, View};
 use crate::prim::{Part, Piece, Prim, Sink, TEXT_CHAR_W};
@@ -28,9 +28,15 @@ pub(crate) fn build(l: &LoadParams, v: View) -> Vec<Prim> {
         }
         (LoadShape::Box | LoadShape::Module, View::Plan) => {
             s.rect(Piece::Outline, -len / 2.0, -w / 2.0, len / 2.0, w / 2.0);
+            // A module's frame lines across the width at the bay boundaries, except the middle
+            // one: the two middle bays are its label's panel.
             if l.shape == LoadShape::Module {
-                for x in module_columns(len).iter().skip(1).take(LOAD_MODULE_BAYS.saturating_sub(1) as usize) {
-                    s.line(Piece::FrameMember, Vec2::new(*x, -w / 2.0), Vec2::new(*x, w / 2.0));
+                let xs = module_columns(len);
+                let mid = xs.len() / 2;
+                for (i, x) in xs.iter().enumerate().skip(1).take(LOAD_MODULE_BAYS.saturating_sub(1) as usize) {
+                    if LOAD_MODULE_BAYS % 2 == 1 || i != mid {
+                        s.line(Piece::FrameMember, Vec2::new(*x, -w / 2.0), Vec2::new(*x, w / 2.0));
+                    }
                 }
             }
         }
@@ -52,16 +58,16 @@ pub(crate) fn build(l: &LoadParams, v: View) -> Vec<Prim> {
         }
         (LoadShape::VesselVertical, View::Elevation) => {
             let t = Tall::of(l);
-            s.rect(Piece::Shell, -t.r, t.yb, t.r, t.yt);
-            let half = |y: f64, dir: f64| -> Vec<Vec2> {
-                (0..=HEAD_STEPS)
-                    .map(|i| {
-                        let a = PI * f64::from(i) / f64::from(HEAD_STEPS);
-                        Vec2::new(t.r * a.cos(), y + dir * t.hd * a.sin())
-                    })
-                    .collect()
-            };
-            s.poly(Piece::Head, half(t.yt, 1.0), false).poly(Piece::Head, half(t.yb, -1.0), false);
+            // The shell's sides and its top tangent line; the skirt continues the sides to the
+            // ground, so the two read as one body. The bottom head is behind the skirt.
+            s.poly(Piece::Shell, vec![Vec2::new(-t.r, t.yb), Vec2::new(-t.r, t.yt), Vec2::new(t.r, t.yt), Vec2::new(t.r, t.yb)], false);
+            let dome: Vec<Vec2> = (0..=HEAD_STEPS)
+                .map(|i| {
+                    let a = PI * f64::from(i) / f64::from(HEAD_STEPS);
+                    Vec2::new(t.r * a.cos(), t.yt + t.hd * a.sin())
+                })
+                .collect();
+            s.poly(Piece::Head, dome, false);
             s.poly(Piece::Skirt, vec![Vec2::new(-t.r, t.yb), Vec2::new(-t.r, 0.0), Vec2::new(t.r, 0.0), Vec2::new(t.r, t.yb)], false);
         }
         (LoadShape::VesselVertical, View::Plan) => {
@@ -79,20 +85,28 @@ pub(crate) fn build(l: &LoadParams, v: View) -> Vec<Prim> {
             s.rect(Piece::Flange, -len / 2.0, -w / 2.0, len / 2.0, w / 2.0).line(Piece::Web, Vec2::new(-len / 2.0, 0.0), Vec2::new(len / 2.0, 0.0));
         }
         (LoadShape::Module, View::Elevation) => {
+            // Chords top and bottom, two girts framing the open label panel at mid-height, the end
+            // columns full height and the inner ones stopping at the girts; each bay braced below
+            // and above the panel, mirrored about the middle. Nothing crosses the panel.
             let xs = module_columns(len);
-            for x in &xs {
-                s.line(Piece::FrameMember, Vec2::new(*x, 0.0), Vec2::new(*x, h));
+            let (g0, g1) = module_girts(h);
+            for y in [0.0, g0, g1, h] {
+                s.line(Piece::FrameMember, Vec2::new(-len / 2.0, y), Vec2::new(len / 2.0, y));
             }
-            s.line(Piece::FrameMember, Vec2::new(-len / 2.0, 0.0), Vec2::new(len / 2.0, 0.0)).line(
-                Piece::FrameMember,
-                Vec2::new(-len / 2.0, h),
-                Vec2::new(len / 2.0, h),
-            );
-            // One brace per bay, mirrored about the middle.
+            let last = xs.len().saturating_sub(1);
+            for (i, x) in xs.iter().enumerate() {
+                if i == 0 || i == last {
+                    s.line(Piece::FrameMember, Vec2::new(*x, 0.0), Vec2::new(*x, h));
+                } else {
+                    s.line(Piece::FrameMember, Vec2::new(*x, 0.0), Vec2::new(*x, g0)).line(Piece::FrameMember, Vec2::new(*x, g1), Vec2::new(*x, h));
+                }
+            }
             for (i, pair) in xs.windows(2).enumerate() {
                 if let [a, b] = pair {
-                    let (y0, y1) = if i < xs.len() / 2 { (0.0, h) } else { (h, 0.0) };
-                    s.line(Piece::Brace, Vec2::new(*a, y0), Vec2::new(*b, y1));
+                    let up = i < xs.len() / 2;
+                    let (p0, p1) = if up { (0.0, g0) } else { (g0, 0.0) };
+                    let (q0, q1) = if up { (g1, h) } else { (h, g1) };
+                    s.line(Piece::Brace, Vec2::new(*a, p0), Vec2::new(*b, p1)).line(Piece::Brace, Vec2::new(*a, q0), Vec2::new(*b, q1));
                 }
             }
         }
@@ -130,8 +144,8 @@ pub(crate) fn picks(l: &LoadParams, v: View) -> Vec<Vec2> {
         (LoadShape::VesselVertical, View::Plan) => pair(w / 2.0, 0.0),
         (LoadShape::Beam, View::Elevation) => pair(len / 2.0 - LOAD_BEAM_PICK * len, h),
         (LoadShape::Beam, View::Plan) => pair(len / 2.0 - LOAD_BEAM_PICK * len, 0.0),
-        (LoadShape::Module, View::Elevation) => pair(len / 2.0, h),
-        (LoadShape::Module, View::Plan) => four(len / 2.0, w / 2.0),
+        (LoadShape::Module, View::Elevation) => pair(inset, h),
+        (LoadShape::Module, View::Plan) => four(inset, w / 2.0 - LOAD_LUG_INSET * w),
     }
 }
 
@@ -178,8 +192,8 @@ fn saddles(len: f64) -> [f64; 2] {
 }
 
 /// A vertical vessel in elevation: radius `r`, head depth `hd`, the shell from `yb` up to `yt`
-/// (its tangent lines), the top head above it to the overall height, the skirt below the bottom
-/// head to the ground.
+/// (its tangent lines), the top head above it to the overall height, the skirt from the bottom
+/// tangent line to the ground (the bottom head, behind the skirt, keeps its depth but is not drawn).
 struct Tall {
     r: f64,
     hd: f64,
@@ -197,6 +211,12 @@ impl Tall {
     }
 }
 
+/// The heights of the two girts that frame a module's label panel.
+fn module_girts(h: f64) -> (f64, f64) {
+    let half = LOAD_MODULE_PANEL * h / 2.0;
+    (h / 2.0 - half, h / 2.0 + half)
+}
+
 /// The x of a module's columns: both ends and the bay boundaries.
 fn module_columns(len: f64) -> Vec<f64> {
     let bays = LOAD_MODULE_BAYS.max(1);
@@ -204,7 +224,7 @@ fn module_columns(len: f64) -> Vec<f64> {
 }
 
 /// The part of a load's face its label is centred in: centre, width, height (metres).
-fn label_face(l: &LoadParams, v: View) -> (Vec2, f64, f64) {
+pub(crate) fn label_face(l: &LoadParams, v: View) -> (Vec2, f64, f64) {
     let (len, w, h) = (l.length_m, l.width_m, l.height_m);
     match (l.shape, v) {
         // On the shell's axis, over the straight shell and half of each head.
@@ -222,6 +242,13 @@ fn label_face(l: &LoadParams, v: View) -> (Vec2, f64, f64) {
             let side = LOAD_HEAD_PLAN * w / SQRT_2;
             (Vec2::ZERO, side, side)
         }
+        // The open panel between the girts.
+        (LoadShape::Module, View::Elevation) => {
+            let (g0, g1) = module_girts(h);
+            (Vec2::new(0.0, h / 2.0), len, g1 - g0)
+        }
+        // Between the frame lines either side of the middle.
+        (LoadShape::Module, View::Plan) => (Vec2::ZERO, 2.0 * len / f64::from(LOAD_MODULE_BAYS.max(2)), w),
         // Between the flanges.
         (LoadShape::Beam, View::Elevation) => (Vec2::new(0.0, h / 2.0), len, h - 2.0 * LOAD_FLANGE_T * h),
         // Beside the web, so the web line does not run through the text.

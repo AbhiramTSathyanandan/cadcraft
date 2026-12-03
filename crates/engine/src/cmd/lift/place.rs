@@ -133,7 +133,8 @@ fn retag(e: EngineError, id: &str) -> EngineError {
 
 /// The tool's object in `view`: the type's defaults with the tool's preset field.
 fn params_of(t: &Tool, view: View) -> Result<LiftParams> {
-    let base = default_of(t.ty, view)?;
+    let preset = t.preset.map(|(key, value)| json!({ key: value }));
+    let base = default_of(t.ty, view, preset.as_ref())?;
     match t.preset {
         None => Ok(base),
         Some((key, value)) => merged(t.id, &base, &json!({ key: value })),

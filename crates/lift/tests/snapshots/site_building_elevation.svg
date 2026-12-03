@@ -3,5 +3,7 @@
 <line x1="120.00" y1="0.00" x2="120.00" y2="160.00" stroke="#999" stroke-dasharray="4 4"/>
 <g data-part="site">
 <polygon data-piece="Outline" points="20.00,140.00 220.00,140.00 220.00,20.00 20.00,20.00"/>
+<line data-piece="Floor" x1="20.00" y1="70.00" x2="220.00" y2="70.00"/>
+<line data-piece="Roof" x1="20.00" y1="32.00" x2="220.00" y2="32.00"/>
 </g>
 </svg>

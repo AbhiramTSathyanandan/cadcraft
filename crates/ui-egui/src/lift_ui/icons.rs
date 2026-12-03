@@ -26,6 +26,32 @@ pub enum LiftIcon {
     Carbody,
     Superlift(SuperliftKind),
     SuperliftRemove,
+    /// Rig a load: a hook, a two-leg sling and the load it carries.
+    Rig,
+    /// A swing or exclusion zone around a crane in plan.
+    Zone(ZoneKind),
+    /// A lift dimension of a crane.
+    Dim(DimWhat),
+    /// A clearance: an aligned dimension between two points.
+    Clearance,
+}
+
+/// What a lift dimension tool measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DimWhat {
+    Radius,
+    BoomLength,
+    BoomAngle,
+    JibAngle,
+    HookHeight,
+    TailSwing,
+}
+
+/// Which zone a zone tool draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ZoneKind {
+    Swing,
+    Exclusion,
 }
 
 /// Paint `icon` when it is a lift icon; anything else is left to the other painters.
@@ -73,6 +99,16 @@ fn lattice(pen: &Pen<'_>, (x0, y0): (f32, f32), (x1, y1): (f32, f32), half: f32,
 fn hook(pen: &Pen<'_>, x: f32, top: f32, bottom: f32, b: Color32) {
     pen.l(x, top, x, bottom);
     pen.arc(x - 0.9, bottom, 0.9, 180.0, 360.0, b);
+}
+
+/// A dimension line between two points with a short tick across each end.
+fn dim_line(pen: &Pen<'_>, x1: f32, y1: f32, x2: f32, y2: f32, a: Color32) {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+    let (nx, ny) = (-dy / len * 1.6, dx / len * 1.6);
+    pen.poly(&[(x1, y1), (x2, y2)], false, a);
+    pen.poly(&[(x1 - nx, y1 - ny), (x1 + nx, y1 + ny)], false, a);
+    pen.poly(&[(x2 - nx, y2 - ny), (x2 + nx, y2 + ny)], false, a);
 }
 
 /// Crawler tracks: a long rounded loop with its end rollers.
@@ -469,6 +505,72 @@ fn crane_part(pen: &Pen<'_>, icon: LiftIcon, b: Color32, a: Color32) {
             pen.l(5.5, 6.0, 20.0, 3.0);
             pen.rect(2.0, 11.0, 7.0, 3.0, b);
             badge(pen, false, a);
+        }
+        LiftIcon::Rig => {
+            // The hook holds the sling, whose legs reach the load's two lugs.
+            hook(pen, 12.0, 2.0, 5.0, b);
+            pen.la(12.0, 6.5, 6.0, 13.5);
+            pen.la(12.0, 6.5, 18.0, 13.5);
+            pen.rect(3.0, 14.5, 18.0, 7.0, a);
+        }
+        LiftIcon::Zone(kind) => {
+            // A crane seen from above in the middle of its zone: a dashed ring for the swing
+            // zone, a solid ring with a bar for the exclusion zone.
+            pen.rect(9.5, 10.5, 5.0, 3.0, b);
+            pen.l(12.0, 12.0, 19.0, 7.0);
+            match kind {
+                ZoneKind::Swing => {
+                    for k in 0..8 {
+                        let a0 = k as f32 * 45.0;
+                        pen.arc(12.0, 12.0, 9.5, a0, a0 + 27.0, a);
+                    }
+                }
+                ZoneKind::Exclusion => {
+                    pen.arc(12.0, 12.0, 9.5, 0.0, 360.0, a);
+                    thick(pen, 5.0, 19.0, 19.0, 5.0, 1.0, a);
+                }
+            }
+        }
+        LiftIcon::Dim(what) => {
+            // A small crane outline in the icon colour, the measured thing in the accent.
+            pen.rect(3.0, 17.0, 7.0, 3.0, b);
+            match what {
+                DimWhat::Radius => {
+                    pen.l(6.5, 17.0, 17.0, 6.0);
+                    pen.l(17.0, 6.0, 17.0, 14.0);
+                    dim_line(pen, 6.5, 22.0, 17.0, 22.0, a);
+                }
+                DimWhat::BoomLength => {
+                    pen.l(6.5, 17.0, 18.0, 5.0);
+                    dim_line(pen, 9.0, 20.0, 20.5, 8.0, a);
+                }
+                DimWhat::BoomAngle => {
+                    pen.l(6.5, 17.0, 20.0, 6.0);
+                    pen.l(6.5, 17.0, 21.0, 17.0);
+                    pen.arc(6.5, 17.0, 8.0, 320.0, 360.0, a);
+                }
+                DimWhat::JibAngle => {
+                    pen.l(6.5, 17.0, 14.0, 7.0);
+                    pen.l(14.0, 7.0, 21.0, 6.0);
+                    pen.l(14.0, 7.0, 17.0, 3.0);
+                    pen.arc(14.0, 7.0, 5.0, 300.0, 350.0, a);
+                }
+                DimWhat::HookHeight => {
+                    pen.l(6.5, 17.0, 17.0, 4.0);
+                    pen.l(17.0, 4.0, 17.0, 12.0);
+                    dim_line(pen, 21.0, 12.0, 21.0, 20.0, a);
+                }
+                DimWhat::TailSwing => {
+                    pen.l(6.5, 17.0, 18.0, 6.0);
+                    dim_line(pen, 1.5, 22.0, 6.5, 22.0, a);
+                }
+            }
+        }
+        LiftIcon::Clearance => {
+            // Two objects and the aligned dimension between them.
+            pen.rect(2.0, 12.0, 5.0, 9.0, b);
+            pen.rect(17.0, 6.0, 5.0, 15.0, b);
+            dim_line(pen, 7.0, 9.0, 17.0, 9.0, a);
         }
         LiftIcon::Crane(_) | LiftIcon::Load(_) | LiftIcon::Rigging(_) | LiftIcon::Site(_) => {}
     }

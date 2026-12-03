@@ -332,16 +332,28 @@ pub struct LoadParams {
 #[serde(rename_all = "camelCase", default)]
 pub struct RiggingParams {
     pub kind: RiggingKind,
+    /// A sling's leg; a spreader beam's top slings; a lifting beam's link to the hook; a
+    /// shackle's size.
     pub length_m: f64,
+    /// Between the picks along the load (the beam's length for a beam).
     pub spread_m: f64,
+    /// A four-leg sling's picks across the load, in plan. `None` (as Phase 3 saved it): the same
+    /// as `spread_m`.
+    pub spread_width_m: Option<f64>,
+    /// A beam's drop slings, beam to pick. `None` (as Phase 3 saved it): the default drop.
+    pub drop_m: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SiteParams {
     pub kind: SiteKind,
+    /// Along x: a building's or rack's width, a fence's, road's or ground line's length, a
+    /// tank's diameter.
     pub width_m: f64,
     pub height_m: f64,
+    /// The plan extent across (y). `None` (as Phase 3 saved it): the height, as Phase 3 drew it.
+    pub depth_m: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -500,6 +512,16 @@ impl Default for LoadParams {
 }
 
 impl LoadParams {
+    /// The load a placement of `shape` starts from: the common defaults, except that a vertical
+    /// vessel stands [`LOAD_VERTICAL_H_PER_D`](crate::recipe::defaults) diameters tall.
+    pub fn for_shape(shape: LoadShape) -> LoadParams {
+        let d = LoadParams::default();
+        match shape {
+            LoadShape::VesselVertical => LoadParams { shape, height_m: d.width_m * crate::recipe::defaults::LOAD_VERTICAL_H_PER_D, ..d }.clamped(),
+            _ => LoadParams { shape, ..d },
+        }
+    }
+
     pub fn clamped(mut self) -> LoadParams {
         let l = object_limits();
         self.width_m = l.load_width.fix(self.width_m);
@@ -521,23 +543,51 @@ impl LoadParams {
 impl Default for RiggingParams {
     fn default() -> RiggingParams {
         let l = object_limits();
-        RiggingParams { kind: RiggingKind::Sling2Leg, length_m: l.rigging_length.def, spread_m: l.rigging_spread.def }
+        RiggingParams {
+            kind: RiggingKind::Sling2Leg,
+            length_m: l.rigging_length.def,
+            spread_m: l.rigging_spread.def,
+            spread_width_m: None,
+            drop_m: None,
+        }
     }
 }
 
 impl RiggingParams {
+    /// The rigging a placement of `kind` starts from: the common defaults, except that a lifting
+    /// beam's length (its link to the hook) starts short.
+    pub fn for_kind(kind: RiggingKind) -> RiggingParams {
+        let d = RiggingParams::default();
+        match kind {
+            RiggingKind::LiftingBeam => RiggingParams { kind, length_m: crate::recipe::defaults::RIG_LINK_DEF, ..d }.clamped(),
+            _ => RiggingParams { kind, ..d },
+        }
+    }
+
     pub fn clamped(mut self) -> RiggingParams {
         let l = object_limits();
         self.length_m = l.rigging_length.fix(self.length_m);
         self.spread_m = l.rigging_spread.fix(self.spread_m);
+        self.spread_width_m = self.spread_width_m.map(|v| l.rigging_spread.fix(v));
+        self.drop_m = self.drop_m.map(|v| l.rigging_drop.fix(v));
         self
+    }
+
+    /// The spread across the load in plan (`spread_width_m`, or `spread_m` when unset).
+    pub fn spread_width(&self) -> f64 {
+        self.spread_width_m.unwrap_or(self.spread_m)
+    }
+
+    /// A beam's drop (`drop_m`, or the default when unset).
+    pub fn drop(&self) -> f64 {
+        self.drop_m.unwrap_or(object_limits().rigging_drop.def)
     }
 }
 
 impl Default for SiteParams {
     fn default() -> SiteParams {
         let l = object_limits();
-        SiteParams { kind: SiteKind::Building, width_m: l.site_width.def, height_m: l.site_height.def }
+        SiteParams { kind: SiteKind::Building, width_m: l.site_width.def, height_m: l.site_height.def, depth_m: None }
     }
 }
 
@@ -546,7 +596,13 @@ impl SiteParams {
         let l = object_limits();
         self.width_m = l.site_width.fix(self.width_m);
         self.height_m = l.site_height.fix(self.height_m);
+        self.depth_m = self.depth_m.map(|v| l.site_depth.fix(v));
         self
+    }
+
+    /// The plan extent across (`depth_m`, or the height when unset).
+    pub fn depth(&self) -> f64 {
+        self.depth_m.unwrap_or(self.height_m)
     }
 }
 

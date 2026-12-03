@@ -7,6 +7,7 @@ use cadcraft_engine::doc::lift::{CraneType, LiftKind};
 use cadcraft_engine::doc::{Drawing, Handle};
 use cadcraft_engine::geom::Vec2;
 use cadcraft_engine::prompt::Input;
+use cadcraft_ui_egui::icons::lift_icons::{LiftIcon, ZoneKind};
 use cadcraft_ui_egui::icons::{self, Icon};
 use cadcraft_ui_egui::lift_ui::tools::{LARGE_GAP, LARGE_INDENT, LARGE_SIZE, LIFT, group_icon, large_per_row};
 use cadcraft_ui_egui::{CadApp, Services};
@@ -225,6 +226,68 @@ fn jib_button_with_nothing_selected_asks_for_a_crane() {
     let s = &h.state().session;
     let prompt = s.running.as_ref().map(|r| r.machine.prompt(s).message);
     assert_eq!(prompt.as_deref(), Some("Select a crane"));
+}
+
+#[test]
+fn rig_a_load_button_runs_lift_rig() {
+    let mut h = harness();
+    let button = h.get_by_role_and_label(Role::Button, "Rig a load");
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some("lift.rig"));
+    let s = &h.state().session;
+    let prompt = s.running.as_ref().map(|r| r.machine.prompt(s).message);
+    assert_eq!(prompt.as_deref(), Some("Select crane"));
+}
+
+#[test]
+fn zone_buttons_are_in_site_and_named() {
+    let site = LIFT
+        .iter()
+        .find(|(name, _, _)| *name == "Site")
+        .map(|(_, large, small)| large.iter().chain(small.iter()).copied().collect::<Vec<_>>())
+        .unwrap_or_default();
+    for (id, label) in [("lift.zone.swing", "Swing zone"), ("lift.zone.exclusion", "Exclusion zone")] {
+        let tool = site.iter().find(|(_, cmd, _)| *cmd == id).unwrap_or_else(|| panic!("{id} is not in Site"));
+        assert!(tool.2.starts_with(label) && tool.2.contains("does not follow"), "{id}: tooltip {:?}", tool.2);
+        let mut h = harness();
+        h.get_by_role_and_label(Role::Button, tool.2).click();
+        steps(&mut h, 3);
+        assert_eq!(running(&h).as_deref(), Some(id));
+        let s = &h.state().session;
+        assert_eq!(s.running.as_ref().map(|r| r.machine.prompt(s).message).as_deref(), Some("Select crane"));
+    }
+    assert_ne!(
+        painted(Icon::Lift(LiftIcon::Zone(ZoneKind::Swing))),
+        painted(Icon::Lift(LiftIcon::Zone(ZoneKind::Exclusion))),
+        "the two zone icons look alike"
+    );
+}
+
+#[test]
+fn lift_plan_group_has_dims_and_clearance() {
+    let group = LIFT
+        .iter()
+        .find(|(name, _, _)| *name == "Lift plan")
+        .map(|(_, large, small)| large.iter().chain(small.iter()).copied().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let dims: Vec<_> = group.iter().filter(|(_, cmd, _)| cmd.starts_with("lift.dim.")).collect();
+    assert_eq!(dims.len(), 6, "the six lift dimensions");
+    for (_, cmd, tip) in &dims {
+        assert!(tip.contains("does not follow"), "{cmd}: {tip}");
+    }
+    let clearance = group.iter().find(|(_, cmd, _)| *cmd == "dimaligned").unwrap_or_else(|| panic!("no Clearance button"));
+    assert!(clearance.2.starts_with("Clearance"), "{:?}", clearance.2);
+    assert!(group_icon("Lift plan").is_some());
+    let mut h = harness();
+    h.get_by_role_and_label(Role::Button, clearance.2).click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some("dimaligned"));
+    let mut h = harness();
+    h.get_by_role_and_label(Role::Button, dims[0].2).click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some(dims[0].1));
 }
 
 // ---------- Task 3.2c: lift grips on the canvas ----------
@@ -498,6 +561,52 @@ fn size_rows_follow_the_type() {
     assert!(h.query_by_role_and_label(Role::TextInput, "Track length (m)").is_some());
     assert!(h.query_by_role_and_label(Role::TextInput, "Axles").is_none());
     assert!(h.query_by_label("Outriggers").is_none(), "a crawler has no outriggers");
+}
+
+#[test]
+fn site_rows_follow_the_kind() {
+    let mut h = harness();
+    let field = |h: &Harness<'_, CadApp>, label: &str| h.query_by_role_and_label(Role::TextInput, label).is_some();
+    place_selected(&mut h, json!({"type": "site", "view": "elevation", "at": CRANE_AT, "params": {"kind": "tank"}}));
+    assert!(field(&h, "Diameter (m)") && !field(&h, "Width (m)"), "a tank shows its diameter");
+    place_selected(&mut h, json!({"type": "site", "view": "elevation", "at": CRANE_AT, "params": {"kind": "fence"}}));
+    assert!(field(&h, "Length (m)") && !field(&h, "Width (m)"), "a fence shows its length");
+    place_selected(&mut h, json!({"type": "site", "view": "elevation", "at": CRANE_AT, "params": {"kind": "building"}}));
+    assert!(field(&h, "Width (m)") && field(&h, "Height (m)") && !field(&h, "Depth (m)"), "a building in elevation has no depth row");
+    let b = place_selected(&mut h, json!({"type": "site", "view": "plan", "at": CRANE_AT, "params": {"kind": "building"}}));
+    assert!(field(&h, "Depth (m)"), "a building in plan shows its depth");
+    type_into(&mut h, "Depth (m)", "20");
+    let p = h.state().session.doc().unwrap().lift_of(b).cloned();
+    assert!(matches!(p.map(|p| p.kind), Some(LiftKind::Site(s)) if s.depth_m == Some(20.0)), "typing the depth did not set it");
+}
+
+#[test]
+fn rigging_rows_follow_the_kind() {
+    let mut h = harness();
+    let field = |h: &Harness<'_, CadApp>, label: &str| h.query_by_role_and_label(Role::TextInput, label).is_some();
+    let rig = |kind: &str, view: &str| json!({"type": "rigging", "view": view, "at": CRANE_AT, "params": {"kind": kind}});
+    place_selected(&mut h, rig("sling2Leg", "plan"));
+    assert!(field(&h, "Leg (m)") && field(&h, "Spread (m)") && !field(&h, "Spread width (m)") && !field(&h, "Drop (m)"), "two-leg sling");
+    let four = place_selected(&mut h, rig("sling4Leg", "plan"));
+    assert!(field(&h, "Spread width (m)"), "a four-leg sling in plan shows its spread across");
+    type_into(&mut h, "Spread width (m)", "1.5");
+    assert!(
+        matches!(h.state().session.doc().unwrap().lift_of(four).map(|p| &p.kind), Some(LiftKind::Rigging(r)) if r.spread_width_m == Some(1.5)),
+        "typing the width did not set it"
+    );
+    place_selected(&mut h, rig("sling4Leg", "elevation"));
+    assert!(!field(&h, "Spread width (m)"), "a four-leg sling in elevation shows its near pair only");
+    let beam = place_selected(&mut h, rig("spreaderBeam", "elevation"));
+    assert!(field(&h, "Top slings (m)") && field(&h, "Drop (m)"), "spreader beam");
+    type_into(&mut h, "Drop (m)", "2.5");
+    assert!(
+        matches!(h.state().session.doc().unwrap().lift_of(beam).map(|p| &p.kind), Some(LiftKind::Rigging(r)) if r.drop_m == Some(2.5)),
+        "typing the drop did not set it"
+    );
+    place_selected(&mut h, rig("liftingBeam", "elevation"));
+    assert!(field(&h, "Link (m)") && field(&h, "Drop (m)") && !field(&h, "Leg (m)"), "lifting beam");
+    place_selected(&mut h, rig("shackle", "elevation"));
+    assert!(field(&h, "Size (m)") && !field(&h, "Spread (m)"), "shackle");
 }
 
 // ---------- Task 4.3: the tower's trolley grip ----------

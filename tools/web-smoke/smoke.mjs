@@ -546,6 +546,178 @@ async function main() {
       return `handle ${handle}: boom ${a0[1]}° → ${target}°, kept through DXF`;
     });
 
+    // Loads (Phase 5): the typed weight label is drawn as TEXT, escaped so it reads exactly as typed.
+    await check("a load keeps its typed weight label verbatim through a DXF save and reopen", async () => {
+      const x = async (command, params) => {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+        assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        return r.result;
+      };
+      const label = "12.5 t (approx.) %%c 100%";
+      // What a TEXT value must hold to read back as `label`: every % as %%%, every \ as %%092.
+      const escaped = label.replace(/[%\\]/g, (c) => (c === "%" ? "%%%" : "%%092"));
+      const placed = await x("lift.place.load.box", { at: [300, 0], params: { label } });
+      const handle = placed && placed.handle;
+      assert(handle, `lift.place.load.box returned ${JSON.stringify(placed)}`);
+      const saved = await x("document.bytes", { format: "dxf" });
+      const dxf = b64ToText(saved.data);
+      const lines = dxf.split(/\r?\n/);
+      const textValue = lines.findIndex((l, i) => l === escaped && /^\s*1\s*$/.test(lines[i - 1] || ""));
+      assert(textValue > 0, `the DXF holds no TEXT value ${JSON.stringify(escaped)} (the label is not drawn, or not escaped)`);
+      await ev(`__open('labels.dxf', ${JSON.stringify(dxf)}); true`, false);
+      let seen = null;
+      for (let i = 0; i < 200 && seen === null; i++) {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle } })})`);
+        if (r.ok === true && r.result && r.result.params) seen = r.result.params.label;
+        else await sleep(150);
+      }
+      assert(seen === label, `after reopening, the label is ${JSON.stringify(seen)}; typed ${JSON.stringify(label)}`);
+      return `TEXT ${JSON.stringify(escaped)}; label kept as typed`;
+    });
+
+    await check("every load shape places in both views", async () => {
+      const shapes = ["box", "vessel_horizontal", "vessel_vertical", "beam", "module"];
+      let n = 0;
+      for (const shape of shapes) {
+        for (const view of ["elevation", "plan"]) {
+          const tool = `lift.place.load.${shape}`;
+          const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: tool, params: { view, at: [400 + 20 * n, 0] } })}, 60000)`);
+          assert(r.ok === true && r.result && r.result.handle, `${tool} ${view} -> ${JSON.stringify(r).slice(0, 300)}`);
+          const q = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle: r.result.handle } })})`);
+          assert(q.ok === true, `${tool} ${view}: the placed object does not inspect: ${JSON.stringify(q).slice(0, 300)}`);
+          const ins = await ev(`__cmd('drawing.inspect', {entities: true, limit: 5000})`);
+          const there = ins.ok === true && (ins.result.entities || []).some((e) => e.handle === r.result.handle);
+          assert(there, `${tool} ${view}: no entity ${r.result.handle} in the drawing`);
+          n++;
+        }
+      }
+      return `${n} loads placed`;
+    });
+
+    // Rigging (Phase 5, Deploy B): the hook → rigging → load chain follows the crane.
+    await check("lift.rig hangs rigging and a load from the hook and they follow the boom", async () => {
+      const x = async (command, params) => {
+        const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+        assert(r.ok === true, `${command} ${JSON.stringify(params)} -> ${JSON.stringify(r).slice(0, 300)}`);
+        return r.result;
+      };
+      // A lift object's insertion point is its slew-centre anchor (its origin) in lift.inspect.
+      const origin = async (handle) => (await x("lift.inspect", { handle })).anchors.slewCentre;
+      const hookOf = async (handle) => (await x("lift.inspect", { handle })).anchors.hook;
+      const crane = (await x("lift.place", { type: "all_terrain", view: "elevation", at: [2000, 0] })).handle;
+      const load = (await x("lift.place", { type: "load", view: "elevation", at: [2060, 0], params: { shape: "module", label: "12.5 t" } })).handle;
+      const rigged = await x("lift.rig", { crane, load, kind: "spreaderBeam" });
+      assert(rigged && rigged.rigging && rigged.load === load, `lift.rig returned ${JSON.stringify(rigged)}`);
+      const insp = await x("lift.inspect", { handle: load });
+      assert(insp.attachedTo === rigged.rigging, `the load hangs from ${JSON.stringify(insp.attachedTo)}, not the rigging`);
+      const held = await x("lift.inspect", { handle: rigged.rigging });
+      assert(held.attachedTo === crane, `the rigging hangs from ${JSON.stringify(held.attachedTo)}, not the crane`);
+      const [h0, l0, r0] = [await hookOf(crane), await origin(load), await origin(rigged.rigging)];
+      const now = Number((JSON.stringify((await x("lift.inspect", { handle: crane })).params).match(/"angleDeg":\s*(-?[\d.]+)/) || [])[1]);
+      await x("lift.set", { handle: crane, params: { boom: { angleDeg: now > 50 ? 40 : 65 } } });
+      const [h1, l1, r1] = [await hookOf(crane), await origin(load), await origin(rigged.rigging)];
+      const moved = (a, b) => [b[0] - a[0], b[1] - a[1]];
+      const [dh, dl, dr] = [moved(h0, h1), moved(l0, l1), moved(r0, r1)];
+      assert(Math.hypot(...dh) > 1, `the hook did not move: ${JSON.stringify(dh)}`);
+      for (const [name, d] of [["load", dl], ["rigging", dr]]) {
+        assert(Math.abs(d[0] - dh[0]) < 1e-3 && Math.abs(d[1] - dh[1]) < 1e-3, `the ${name} moved by ${JSON.stringify(d)}, the hook by ${JSON.stringify(dh)}`);
+      }
+      return `hook moved by [${dh.map((v) => v.toFixed(0)).join(", ")}]; rigging and load followed`;
+    });
+
+    await check("every rigging and site kind places in both views", async () => {
+      const kinds = [
+        ...["sling_2_leg", "sling_4_leg", "shackle", "spreader_beam", "lifting_beam"].map((k) => `rigging.${k}`),
+        ...["building", "pipe_rack", "tank", "fence", "road", "ground_line"].map((k) => `site.${k}`),
+      ];
+      let n = 0;
+      for (const kind of kinds) {
+        for (const view of ["elevation", "plan"]) {
+          const tool = `lift.place.${kind}`;
+          const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: tool, params: { view, at: [2400 + 30 * n, 0] } })}, 60000)`);
+          assert(r.ok === true && r.result && r.result.handle, `${tool} ${view} -> ${JSON.stringify(r).slice(0, 300)}`);
+          const q = await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "lift.inspect", params: { handle: r.result.handle } })})`);
+          assert(q.ok === true, `${tool} ${view}: the placed object does not inspect: ${JSON.stringify(q).slice(0, 300)}`);
+          assert(q.result.params && q.result.params.view === view, `${tool} ${view}: it was placed in ${JSON.stringify(q.result.params && q.result.params.view)}`);
+          n++;
+        }
+      }
+      return `${n} objects placed`;
+    });
+
+    // Zones and lift dimensions (Phase 5, Deploy C).
+    await check("lift.zone draws a swing zone on a plan crane and refuses an elevation one", async () => {
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const plan = await run("lift.place", { type: "all_terrain", view: "plan", at: [3000, 0] });
+      assert(plan.ok === true, JSON.stringify(plan).slice(0, 300));
+      const insp = await run("lift.inspect", { handle: plan.result.handle });
+      const rear = insp.result.anchors.rearReachM;
+      const z = await run("lift.zone", { crane: plan.result.handle, kind: "swing" });
+      assert(z.ok === true, JSON.stringify(z).slice(0, 300));
+      assert(Math.abs(z.result.radiusM - (rear + 1.0)) < 1e-6, `radiusM ${z.result.radiusM}, rear reach ${rear} + the 1 m margin`);
+      assert(/do not follow/.test(z.result.note || ""), `note ${JSON.stringify(z.result.note)}`);
+      const elev = await run("lift.place", { type: "all_terrain", view: "elevation", at: [3100, 0] });
+      const refused = await run("lift.zone", { crane: elev.result.handle, kind: "swing" });
+      assert(refused.ok === false && /plan/.test(refused.error || ""), `an elevation zone was not refused with its reason: ${JSON.stringify(refused).slice(0, 300)}`);
+      return `${z.result.label}; elevation refused`;
+    });
+
+    await check("lift.dim radius gives a dimension whose value equals radiusM", async () => {
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const c = await run("lift.place", { type: "all_terrain", view: "elevation", at: [3200, 0] });
+      assert(c.ok === true, JSON.stringify(c).slice(0, 300));
+      const radius = (await run("lift.inspect", { handle: c.result.handle })).result.anchors.radiusM;
+      const d = await run("lift.dim", { crane: c.result.handle, what: "radius" });
+      assert(d.ok === true && d.result.handle, JSON.stringify(d).slice(0, 300));
+      assert(d.result.unit === "m" && Math.abs(d.result.value - radius) < 1e-6, `value ${d.result.value} ${d.result.unit}, radiusM ${radius}`);
+      const ents = await run("entities", { layer: "LIFT-DIMS", limit: 1000 });
+      assert(ents.ok === true && (ents.result.entities || []).some((e) => e.handle === d.result.handle), `the dimension ${d.result.handle} is not in the drawing`);
+      return `radius ${d.result.value.toFixed(2)} m`;
+    });
+
+    // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked
+    // against it (SMOKE_OPEN_DXF). Uses only commands and fields that existed before Phase 5, so it
+    // also runs against older builds; a form a build lacks is noted, not failed.
+    if (process.env.SMOKE_SAVE_OBJECTS_DXF) {
+      await check("every load, rigging and site kind in both views, and a labelled load on a hook, saved to SMOKE_SAVE_OBJECTS_DXF", async () => {
+        const run = async (command, params) => {
+          const r = await ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+          return r.ok === true ? r.result : { error: r.error || JSON.stringify(r).slice(0, 200) };
+        };
+        const kinds = [
+          ...["box", "vessel_horizontal", "vessel_vertical", "beam", "module"].map((k) => `load.${k}`),
+          ...["sling_2_leg", "sling_4_leg", "shackle", "spreader_beam", "lifting_beam"].map((k) => `rigging.${k}`),
+          ...["building", "pipe_rack", "tank", "fence", "road", "ground_line"].map((k) => `site.${k}`),
+        ];
+        const missed = [];
+        let placed = 0;
+        let at = 1000;
+        for (const kind of kinds) {
+          for (const view of ["elevation", "plan"]) {
+            const r = await run(`lift.place.${kind}`, { view, at: [at, view === "plan" ? -100 : 0] });
+            if (r && r.handle) placed++;
+            else missed.push(`${kind} ${view}: ${r && r.error}`);
+          }
+          at += 40;
+        }
+        const crane = await run("lift.place", { type: "all_terrain", view: "elevation", at: [at + 100, 0] });
+        const load = await run("lift.place", { type: "load", view: "elevation", at: [at + 160, 0], params: { label: "12.5 t" } });
+        let hung = false;
+        if (crane && crane.handle && load && load.handle) {
+          const a = await run("lift.attach", { handle: load.handle, to: crane.handle });
+          hung = !(a && a.error);
+          if (!hung) missed.push(`lift.attach: ${a.error}`);
+        } else missed.push(`crane or labelled load: ${(crane && crane.error) || (load && load.error)}`);
+        assert(placed > 0, `nothing placed: ${missed.join("; ")}`);
+        const saved = await run("document.bytes", { format: "dxf" });
+        assert(saved && typeof saved.data === "string", `document.bytes: ${saved && saved.error}`);
+        const dxf = b64ToText(saved.data);
+        assert(dxf.includes("LIFT"), "the saved DXF carries no LIFT parameters");
+        fs.writeFileSync(process.env.SMOKE_SAVE_OBJECTS_DXF, dxf);
+        return `${placed}/${kinds.length * 2} objects${hung ? ", a labelled load on a hook" : ""} → ${process.env.SMOKE_SAVE_OBJECTS_DXF}${missed.length ? `; not placed: ${missed.join("; ")}` : ""}`;
+      });
+    }
+
     // A drawing an earlier build saved must still open: SMOKE_OPEN_DXF names one (made with SMOKE_SAVE_DXF).
     if (process.env.SMOKE_OPEN_DXF) {
       await check("a drawing saved by an earlier build opens with the same entities and saves again", async () => {

@@ -603,7 +603,11 @@ fn build_is_total_and_deterministic_for_every_kind() {
             });
         }
         for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::Shackle, RiggingKind::SpreaderBeam, RiggingKind::LiftingBeam] {
-            all.push(LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(RiggingParams { kind, length_m: 0.1, spread_m: 50.0 }) });
+            all.push(LiftParams {
+                version: LIFT_VERSION,
+                view: v,
+                kind: LiftKind::Rigging(RiggingParams { kind, length_m: 0.1, spread_m: 50.0, ..RiggingParams::default() }),
+            });
         }
         for kind in [SiteKind::Building, SiteKind::PipeRack, SiteKind::Tank, SiteKind::Fence, SiteKind::Road, SiteKind::GroundLine] {
             all.push(LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(SiteParams { kind, ..SiteParams::default() }) });
@@ -1958,6 +1962,19 @@ fn label_fits_the_load_face() {
                 let boxes: Vec<(Vec2, Vec2)> = prims.iter().filter_map(Prim::text_box).collect();
                 assert_eq!(boxes.len(), 1, "{shape:?} {v:?} {n}");
                 let (tl, th) = boxes[0];
+                // Inside the face meant for it…
+                let LiftKind::Load(l) = &load(shape, v, &label).clamped().kind else { panic!("not a load") };
+                let (c, fw, fh) = super::loads::label_face(l, v);
+                assert!(
+                    tl.x >= c.x - fw / 2.0 - 1e-9 && th.x <= c.x + fw / 2.0 + 1e-9 && tl.y >= c.y - fh / 2.0 - 1e-9 && th.y <= c.y + fh / 2.0 + 1e-9,
+                    "{shape:?} {v:?} {n}: {tl:?}..{th:?} outside its face"
+                );
+                // …and that face inside the drawing.
+                let (fl, fhi) = (c - Vec2::new(fw / 2.0, fh / 2.0), c + Vec2::new(fw / 2.0, fh / 2.0));
+                assert!(
+                    fl.x >= lo.x - 1e-9 && fl.y >= lo.y - 1e-9 && fhi.x <= hi.x + 1e-9 && fhi.y <= hi.y + 1e-9,
+                    "{shape:?} {v:?}: the face is outside the load"
+                );
                 assert!(
                     tl.x >= lo.x - 1e-9 && tl.y >= lo.y - 1e-9 && th.x <= hi.x + 1e-9 && th.y <= hi.y + 1e-9,
                     "{shape:?} {v:?} {n}: {tl:?}..{th:?} outside {lo:?}..{hi:?}"
@@ -2024,7 +2041,8 @@ fn every_object_draws_something_finite_for_hostile_params() {
                 pts.extend([lo, hi]);
             }
             assert!(pts.iter().all(|v| v.x.is_finite() && v.y.is_finite()), "{why}: non-finite {q:?}");
-            if p.view == View::Elevation && !matches!(p.kind, LiftKind::Rigging(_)) {
+            // Rigging hangs below its hook, and a ground line's hatch marks the ground under it.
+            if p.view == View::Elevation && !matches!(p.kind, LiftKind::Rigging(_)) && q.piece() != Piece::GroundHatch {
                 assert!(pts.iter().all(|v| v.y >= -1e-9), "{why}: {q:?} below the ground");
             }
         }
@@ -2052,14 +2070,21 @@ fn every_object_draws_something_finite_for_hostile_params() {
                 }
             }
             for kind in RiggingKind::ALL {
-                for r in
-                    [RiggingParams { kind, length_m: x, ..RiggingParams::default() }, RiggingParams { kind, spread_m: x, ..RiggingParams::default() }]
-                {
+                for r in [
+                    RiggingParams { kind, length_m: x, ..RiggingParams::default() },
+                    RiggingParams { kind, spread_m: x, ..RiggingParams::default() },
+                    RiggingParams { kind, spread_width_m: Some(x), ..RiggingParams::default() },
+                    RiggingParams { kind, drop_m: Some(x), ..RiggingParams::default() },
+                ] {
                     check(&LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) }, &format!("{kind:?} {v:?} {x}"));
                 }
             }
             for kind in SiteKind::ALL {
-                for o in [SiteParams { kind, width_m: x, ..SiteParams::default() }, SiteParams { kind, height_m: x, ..SiteParams::default() }] {
+                for o in [
+                    SiteParams { kind, width_m: x, ..SiteParams::default() },
+                    SiteParams { kind, height_m: x, ..SiteParams::default() },
+                    SiteParams { kind, depth_m: Some(x), ..SiteParams::default() },
+                ] {
                     check(&LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(o) }, &format!("{kind:?} {v:?} {x}"));
                 }
             }
@@ -2117,10 +2142,23 @@ fn must_show_vessel_vertical() {
         let shell = pieces(&e, Piece::Shell);
         let shell_top = shell.iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
         let shell_low = shell.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+        // The bottom head is behind the skirt: only the top head shows, above the shell.
         let heads = pieces(&e, Piece::Head);
-        assert_eq!(heads.len(), 2, "{size:?}: a top and a bottom head");
-        assert!(heads.iter().any(|q| q.min_y() >= shell_top - MM), "{size:?}: no head above the shell");
-        assert!(heads.iter().any(|q| q.points().iter().all(|v| v.y <= shell_low + MM)), "{size:?}: no head below the shell");
+        assert_eq!(heads.len(), 1, "{size:?}: the top head only");
+        assert!(heads.iter().all(|q| q.min_y() >= shell_top - MM), "{size:?}: the head is not above the shell");
+        // Shell and skirt read as one body: nothing runs across it between the ground and the
+        // top tangent line.
+        for q in e.iter().filter(|q| matches!(q.piece(), Piece::Shell | Piece::Skirt)) {
+            let mut pts = q.points();
+            if let (Prim::Polyline { closed: true, .. }, Some(f)) = (q, pts.first().copied()) {
+                pts.push(f);
+            }
+            for seg in pts.windows(2) {
+                let across = (seg[0].y - seg[1].y).abs() < 1e-12 && (seg[0].x - seg[1].x).abs() > MM;
+                assert!(!across || seg[0].y < MM || seg[0].y > shell_top - MM, "{size:?}: a line across the body at {}", seg[0].y);
+            }
+        }
+        assert!(shell_low > MM, "{size:?}: the shell starts on the ground");
         // The overall height is the height asked for.
         let top = e.iter().filter(|q| q.piece() != Piece::Lug).flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
         assert!((top - size.2).abs() < MM, "{size:?}: overall height {top}");
@@ -2161,6 +2199,7 @@ fn must_show_module() {
             .filter_map(|q| if let Prim::Line { a, b, .. } = q { ((a.x - b.x).abs() < 1e-12).then_some(a.x) } else { None })
             .collect();
         columns.sort_by(f64::total_cmp);
+        columns.dedup_by(|a, b| (*a - *b).abs() < MM);
         assert!(columns.len() >= 3, "{size:?}: {} columns", columns.len());
         assert!((columns[0] + size.0 / 2.0).abs() < MM && (columns[columns.len() - 1] - size.0 / 2.0).abs() < MM, "{size:?}: no column at an end");
         let braces = pieces(&e, Piece::Brace);
@@ -2300,6 +2339,15 @@ fn label_changes_only_the_text() {
         for v in [View::Elevation, View::Plan] {
             let base = build(&load(shape, v, ""));
             let base_points = object_points(&load(shape, v, ""));
+            let text_of = |label: &str| build(&load(shape, v, label)).into_iter().find(|q| matches!(q, Prim::Text { .. }));
+            let place = |q: Option<Prim>| if let Some(Prim::Text { at, height, .. }) = q { Some((at, height)) } else { None };
+            // Labels of one length are drawn in one place at one height, whatever they say.
+            let three = place(text_of("abc"));
+            assert!(three.is_some());
+            for same in ["1 t", "9 t", "NaN", "1e4", "%%c", "١٢٣"] {
+                assert_eq!(place(text_of(same)), three, "{shape:?} {v:?} {same:?}: placed by what it says");
+            }
+            assert_eq!(place(text_of("999 t")), place(text_of("abcde")), "{shape:?} {v:?}: placed by what it says");
             for label in ["1 t", "999 t", "NaN", "1e400", arabic.as_str()] {
                 let with = build(&load(shape, v, label));
                 let shapes: Vec<Prim> = with.iter().filter(|q| !matches!(q, Prim::Text { .. })).cloned().collect();
@@ -2329,5 +2377,444 @@ fn resizing_moves_the_pick_points_with_the_load() {
                 assert!(spread(&wide) > spread(&short), "{shape:?} {v:?}: a wider vessel keeps its picks");
             }
         }
+    }
+}
+
+/// Whether the segment a-b enters the open box lo..hi.
+fn crosses(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
+    (0..=400).any(|i| {
+        let q = a + (b - a) * (f64::from(i) / 400.0);
+        q.x > lo.x + 1e-9 && q.x < hi.x - 1e-9 && q.y > lo.y + 1e-9 && q.y < hi.y - 1e-9
+    })
+}
+
+#[test]
+fn module_label_is_clear_of_members() {
+    for size in LOAD_SIZES {
+        for v in [View::Elevation, View::Plan] {
+            let prims = build(&sized(LoadShape::Module, v, size, "123456789012"));
+            let Some((lo, hi)) = prims.iter().find_map(Prim::text_box) else { panic!("{size:?}: no label") };
+            for q in prims.iter().filter(|q| matches!(q.piece(), Piece::FrameMember | Piece::Brace)) {
+                let mut pts = q.points();
+                if let (Prim::Polyline { closed: true, .. }, Some(f)) = (q, pts.first().copied()) {
+                    pts.push(f);
+                }
+                for seg in pts.windows(2) {
+                    assert!(!crosses(seg[0], seg[1], lo, hi), "{size:?} {v:?}: {q:?} runs through the label");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lugs_stand_inside_the_footprint_in_plan() {
+    for shape in [LoadShape::Box, LoadShape::Module] {
+        for size in LOAD_SIZES {
+            let prims = build(&sized(shape, View::Plan, size, ""));
+            let (lo, hi) = svg_bounds(&prims);
+            for l in pieces(&prims, Piece::Lug) {
+                assert!(outline(&l).iter().all(|q| q.x > lo.x && q.x < hi.x && q.y > lo.y && q.y < hi.y), "{shape:?} {size:?}: a lug hangs outside");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_vertical_vessel_starts_tall() {
+    let tall = LoadParams::for_shape(LoadShape::VesselVertical);
+    assert!(tall.height_m >= 2.5 * tall.width_m, "{tall:?}: a vertical vessel starts squat");
+    assert_eq!(tall.clone().clamped(), tall, "the tall default is out of range");
+    for shape in LoadShape::ALL.into_iter().filter(|s| *s != LoadShape::VesselVertical) {
+        assert_eq!(LoadParams::for_shape(shape), LoadParams { shape, ..LoadParams::default() }, "{shape:?}");
+    }
+}
+
+// ---------- Task 5.2: rigging ----------
+
+fn rig(kind: RiggingKind, v: View, edit: impl FnOnce(&mut RiggingParams)) -> LiftParams {
+    let mut r = RiggingParams { kind, ..RiggingParams::default() };
+    edit(&mut r);
+    LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) }
+}
+
+fn picks_of(p: &LiftParams) -> Vec<Vec2> {
+    object_points(p).map(|o| o.picks).unwrap_or_default()
+}
+
+fn line_ends(q: &Prim) -> Option<(Vec2, Vec2)> {
+    if let Prim::Line { a, b, .. } = q { Some((*a, *b)) } else { None }
+}
+
+const RIG_SIZES: [(f64, f64); 4] = [(4.0, 2.0), (6.0, 5.0), (2.0, 3.9), (10.0, 0.5)];
+
+#[test]
+fn must_show_sling_2_leg() {
+    for (len, spread) in RIG_SIZES {
+        for v in [View::Elevation, View::Plan] {
+            let p = rig(RiggingKind::Sling2Leg, v, |r| {
+                r.length_m = len;
+                r.spread_m = spread;
+            });
+            let prims = build(&p);
+            let link = pieces(&prims, Piece::MasterLink);
+            assert_eq!(link.len(), 1, "{len} {spread} {v:?}: a master link");
+            assert!(link.iter().flat_map(outline).all(|q| q.len() < 0.5), "{v:?}: the master link is not at the hook");
+            // The hook holds the link by its top in elevation; seen from above it is round the hook.
+            let pts: Vec<Vec2> = link.iter().flat_map(outline).collect();
+            let held = match v {
+                View::Elevation => pts.iter().any(|q| q.len() < MM),
+                View::Plan => (pts.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / pts.len().max(1) as f64)).len() < MM,
+            };
+            assert!(held, "{v:?}: the hook does not hold the master link");
+            let picks = picks_of(&p);
+            assert_eq!(picks.len(), 2, "{v:?}: two picks");
+            let slings: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::Sling).iter().filter_map(line_ends).collect();
+            assert_eq!(slings.len(), 2, "{v:?}: two legs");
+            for pk in &picks {
+                // A leg comes down to the shackle on the pick, and the shackle's pin is on the pick.
+                assert!(slings.iter().any(|(_, b)| (b.x - pk.x).abs() < MM && b.y >= pk.y - MM && b.y - pk.y < 0.5), "{v:?}: no leg to {pk:?}");
+                assert!(
+                    prims.iter().any(|q| q.piece() == Piece::Shackle
+                        && x_range(std::slice::from_ref(q)).0 <= pk.x
+                        && x_range(std::slice::from_ref(q)).1 >= pk.x),
+                    "{v:?}: no shackle at {pk:?}"
+                );
+                if v == View::Elevation {
+                    let pins: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::ShacklePin).iter().filter_map(line_ends).collect();
+                    assert!(pins.iter().any(|(a, b)| near((*a + *b) * 0.5, *pk, MM)), "{v:?}: no shackle pin on {pk:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn four_leg_plan_reaches_four_corners() {
+    let p = rig(RiggingKind::Sling4Leg, View::Plan, |r| {
+        r.spread_m = 3.0;
+        r.spread_width_m = Some(1.5);
+    });
+    let mut picks: Vec<(i64, i64)> = picks_of(&p).iter().map(|q| ((q.x * 1000.0).round() as i64, (q.y * 1000.0).round() as i64)).collect();
+    picks.sort_unstable();
+    assert_eq!(picks, vec![(-1500, -750), (-1500, 750), (1500, -750), (1500, 750)]);
+    let legs: Vec<(Vec2, Vec2)> = pieces(&build(&p), Piece::Sling).iter().filter_map(line_ends).collect();
+    assert_eq!(legs.len(), 4);
+    for pk in picks_of(&p) {
+        assert!(legs.iter().any(|(a, b)| a.len() < 0.5 && near(*b, pk, MM)), "no leg from the hook to {pk:?}");
+    }
+    // In elevation a four-leg sling shows its near pair.
+    assert_eq!(picks_of(&rig(RiggingKind::Sling4Leg, View::Elevation, |_| {})).len(), 2);
+    assert_eq!(count(&build(&rig(RiggingKind::Sling4Leg, View::Elevation, |_| {})), Piece::Sling), 2);
+}
+
+#[test]
+fn spreader_beam_has_top_slings_beam_and_drops() {
+    for (len, spread) in RIG_SIZES {
+        let p = rig(RiggingKind::SpreaderBeam, View::Elevation, |r| {
+            r.length_m = len;
+            r.spread_m = spread;
+            r.drop_m = Some(1.7);
+        });
+        let prims = build(&p);
+        let beam = pieces(&prims, Piece::SpreaderBeam);
+        assert_eq!(beam.len(), 1, "{len} {spread}: the beam");
+        let (bl, bh) = x_range(&beam);
+        let beam_low = beam.iter().map(Prim::min_y).fold(f64::MAX, f64::min);
+        let tops: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::Sling).iter().filter_map(line_ends).collect();
+        assert_eq!(tops.len(), 2, "two top slings");
+        for end in [bl, bh] {
+            assert!(tops.iter().any(|(a, b)| a.len() < 0.5 && (b.x - end).abs() < MM), "{len} {spread}: no top sling to the beam end {end}");
+        }
+        assert_eq!(count(&prims, Piece::DropSling), 2);
+        let picks = picks_of(&p);
+        assert_eq!(picks.len(), 2);
+        for pk in &picks {
+            assert!((pk.x - bl).abs() < MM || (pk.x - bh).abs() < MM, "{pk:?} is not under a beam end");
+            assert!((beam_low - pk.y - 1.7).abs() < MM, "{len} {spread}: {pk:?} is not 1.7 m under the beam ({beam_low})");
+        }
+    }
+}
+
+#[test]
+fn lifting_beam_has_one_top_link() {
+    for (len, spread) in RIG_SIZES {
+        let p = rig(RiggingKind::LiftingBeam, View::Elevation, |r| {
+            r.length_m = len;
+            r.spread_m = spread;
+        });
+        let prims = build(&p);
+        let links: Vec<(Vec2, Vec2)> = pieces(&prims, Piece::Sling).iter().filter_map(line_ends).collect();
+        assert_eq!(links.len(), 1, "{len} {spread}: one link");
+        let beam = pieces(&prims, Piece::LiftingBeam);
+        assert_eq!(beam.len(), 1);
+        let beam_top = beam.iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+        let (a, b) = links[0];
+        assert!(
+            a.len() < 0.5 && b.x.abs() < MM && (b.y - beam_top).abs() < 0.5,
+            "{len} {spread}: the link {a:?}→{b:?} does not reach the beam centre"
+        );
+        assert_eq!(count(&prims, Piece::TopLug), 1);
+        assert_eq!(count(&prims, Piece::BeamHook), 2);
+        assert_eq!(count(&prims, Piece::DropSling), 2);
+    }
+}
+
+#[test]
+fn rigging_picks_match_its_spread() {
+    for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::SpreaderBeam, RiggingKind::LiftingBeam] {
+        for v in [View::Elevation, View::Plan] {
+            for (len, spread) in RIG_SIZES {
+                let p = rig(kind, v, |r| {
+                    r.length_m = len;
+                    r.spread_m = spread;
+                });
+                let picks = picks_of(&p);
+                let (lo, hi) = picks.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q.x), h.max(q.x)));
+                assert!((hi - lo - spread).abs() < MM, "{kind:?} {v:?} {len} {spread}: picks {picks:?}");
+                // What hangs from it hangs from the centre of its picks; it hangs from its top.
+                let o = object_points(&p).unwrap_or_else(|| panic!("no points"));
+                let mean = picks.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / picks.len() as f64);
+                assert!(near(o.bottom, mean, 1e-9) && o.top.len() < 1e-12, "{kind:?} {v:?}: {o:?}");
+                // Every pick is below the hook in elevation.
+                if v == View::Elevation {
+                    assert!(picks.iter().all(|q| q.y < 0.0), "{kind:?}: a pick above the hook");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rigging_saved_without_new_fields_redraws_as_before() {
+    let old: RiggingParams = serde_json::from_str(r#"{"kind":"sling4Leg","lengthM":4.0,"spreadM":2.5}"#).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((old.spread_width_m, old.drop_m), (None, None));
+    let p = LiftParams { version: LIFT_VERSION, view: View::Plan, kind: LiftKind::Rigging(old) };
+    let picks = picks_of(&p);
+    let (xs, ys) = picks.iter().fold((0.0f64, 0.0f64), |(x, y), q| (x.max(q.x.abs()), y.max(q.y.abs())));
+    assert!((xs - ys).abs() < 1e-9 && (xs - 1.25).abs() < 1e-9, "a Phase 3 four-leg sling is square in plan: {picks:?}");
+}
+
+#[test]
+fn shackle_is_a_bow_and_pin_sized_by_its_length() {
+    let h = |len: f64| {
+        let prims = build(&rig(RiggingKind::Shackle, View::Elevation, |r| r.length_m = len));
+        assert!(count(&prims, Piece::Shackle) >= 1 && count(&prims, Piece::ShacklePin) == 1, "{len}: bow and pin");
+        let top = prims.iter().flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
+        let low = prims.iter().flat_map(outline).map(|q| q.y).fold(f64::MAX, f64::min);
+        assert!(top.abs() < 1e-9, "{len}: the hook does not hold its bow");
+        top - low
+    };
+    assert!(h(0.2) > h(0.1), "a longer shackle is not larger");
+    assert!(h(500.0) <= 1.0, "a shackle grows without bound");
+}
+
+#[test]
+fn rigging_for_picks_meets_the_load_picks() {
+    let key = |ps: &[Vec2], c: Vec2| {
+        let mut k: Vec<(i64, i64)> = ps.iter().map(|q| (((q.x - c.x) * 1000.0).round() as i64, ((q.y - c.y) * 1000.0).round() as i64)).collect();
+        k.sort_unstable();
+        k
+    };
+    for shape in LoadShape::ALL {
+        for size in LOAD_SIZES {
+            for (kind, v) in [
+                (RiggingKind::Sling2Leg, View::Elevation),
+                (RiggingKind::Sling4Leg, View::Elevation),
+                (RiggingKind::SpreaderBeam, View::Elevation),
+                (RiggingKind::LiftingBeam, View::Elevation),
+                (RiggingKind::Sling4Leg, View::Plan),
+            ] {
+                let load = sized(shape, v, size, "");
+                let lp = picks_of(&load);
+                if v == View::Plan && lp.len() != 4 {
+                    continue;
+                }
+                let r = crate::rigging_for_picks(kind, v, &lp, None).unwrap_or_else(|| panic!("{shape:?} {kind:?}: no rigging"));
+                let rp = LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Rigging(r) };
+                let o = object_points(&rp).unwrap_or_else(|| panic!("no points"));
+                let lc = lp.iter().fold(Vec2::ZERO, |a, q| a + *q) * (1.0 / lp.len() as f64);
+                assert_eq!(key(&o.picks, o.bottom), key(&lp, lc), "{shape:?} {size:?} {kind:?} {v:?}: the rigging's picks miss the load's");
+                // Slings left to their default stand at the default angle to the horizontal.
+                if matches!(kind, RiggingKind::Sling2Leg | RiggingKind::Sling4Leg) && v == View::Elevation && r.spread_m > 0.2 {
+                    let legs: Vec<(Vec2, Vec2)> = pieces(&build(&rp), Piece::Sling).iter().filter_map(line_ends).collect();
+                    for (a, b) in legs {
+                        let angle = ((a.y - b.y).abs()).atan2((a.x - b.x).abs()).to_degrees();
+                        assert!((angle - crate::RIG_DEFAULT_LEG_ANGLE_DEG).abs() < 0.01, "{shape:?} {kind:?}: a leg at {angle}°");
+                    }
+                }
+            }
+        }
+    }
+    assert!(crate::rigging_for_picks(RiggingKind::Shackle, View::Elevation, &[Vec2::ZERO], None).is_none());
+    assert!(crate::rigging_for_picks(RiggingKind::Sling2Leg, View::Elevation, &[], None).is_none());
+    assert!(crate::rigging_for_picks(RiggingKind::Sling2Leg, View::Elevation, &[Vec2::new(f64::NAN, 0.0)], None).is_none());
+}
+
+// ---------- Task 5.3: site objects ----------
+
+fn site_obj(kind: SiteKind, v: View, (w, h): (f64, f64), depth: Option<f64>) -> LiftParams {
+    LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Site(SiteParams { kind, width_m: w, height_m: h, depth_m: depth }) }
+}
+
+fn lines(prims: &[Prim], piece: Piece) -> Vec<(Vec2, Vec2)> {
+    pieces(prims, piece).iter().filter_map(line_ends).collect()
+}
+
+#[test]
+fn must_show_building() {
+    use super::defaults::{SITE_FLOOR_H, SITE_PARAPET_H};
+    for (w, h) in [(10.0, 6.0), (30.0, 10.0), (8.0, 20.5)] {
+        let e = build(&site_obj(SiteKind::Building, View::Elevation, (w, h), None));
+        // The height is the building's top, parapet included.
+        let top = e.iter().flat_map(outline).map(|q| q.y).fold(f64::MIN, f64::max);
+        assert!((top - h).abs() < 1e-9, "{w} {h}: the building's top is at {top}");
+        let roof = lines(&e, Piece::Roof);
+        assert_eq!(roof.len(), 1, "{w} {h}: the roof line under the parapet");
+        let roof_y = roof[0].0.y;
+        assert!(roof_y < h && roof_y > h - 1.0, "{w} {h}: no parapet above the roof ({roof_y})");
+        let floors = lines(&e, Piece::Floor);
+        assert!(floors.iter().all(|(a, b)| (a.y - b.y).abs() < 1e-12 && a.y > 0.0 && a.y < roof_y), "{w} {h}: a floor line above the roof");
+        assert_eq!(floors.len(), ((h - SITE_PARAPET_H) / SITE_FLOOR_H).floor() as usize, "{w} {h}: floors");
+        let p = build(&site_obj(SiteKind::Building, View::Plan, (w, h), Some(12.0)));
+        let (ol, oh) = svg_bounds(&pieces(&p, Piece::Outline));
+        let (wl, wh) = svg_bounds(&pieces(&p, Piece::Wall));
+        assert!(wl.x > ol.x && wl.y > ol.y && wh.x < oh.x && wh.y < oh.y, "{w} {h}: the inner wall line is not inside the outline");
+    }
+}
+
+#[test]
+fn must_show_pipe_rack() {
+    let count = |w: f64| lines(&build(&site_obj(SiteKind::PipeRack, View::Elevation, (w, 8.0), None)), Piece::Bent).len();
+    assert!(count(40.0) > count(10.0), "more bents on a longer rack");
+    assert!(count(10.0) >= 2, "a rack stands on a bent at each end");
+    for (w, h) in [(10.0, 8.0), (40.0, 12.5), (6.0, 3.0)] {
+        let e = build(&site_obj(SiteKind::PipeRack, View::Elevation, (w, h), None));
+        let tiers = lines(&e, Piece::Tier);
+        assert!(!tiers.is_empty(), "{w} {h}: no tiers");
+        assert!(tiers.iter().all(|(a, b)| a.y <= h + 1e-9 && b.y <= h + 1e-9 && a.y > 0.0), "{w} {h}: a tier above the rack");
+        let p = build(&site_obj(SiteKind::PipeRack, View::Plan, (w, h), Some(5.0)));
+        assert_eq!(lines(&p, Piece::Bent).len(), lines(&e, Piece::Bent).len(), "{w} {h}: the bents in plan are the bents in elevation");
+        let edges = lines(&p, Piece::Outline);
+        assert_eq!(edges.len(), 2);
+        assert!(((edges[0].0.y - edges[1].0.y).abs() - 5.0).abs() < MM, "the rack's edges are not its depth apart");
+    }
+}
+
+#[test]
+fn must_show_tank() {
+    for (w, h) in [(10.0, 6.0), (30.0, 15.0)] {
+        let e = build(&site_obj(SiteKind::Tank, View::Elevation, (w, h), None));
+        let shell_top = pieces(&e, Piece::Wall).iter().flat_map(Prim::points).map(|q| q.y).fold(f64::MIN, f64::max);
+        let roof = pieces(&e, Piece::Roof);
+        assert!(!roof.is_empty() && roof.iter().all(|q| q.min_y() >= shell_top - MM), "{w}: the roof is not on the shell");
+        assert!(roof.iter().flat_map(Prim::points).any(|q| q.y > shell_top + MM), "{w}: the roof is flat");
+        let p = build(&site_obj(SiteKind::Tank, View::Plan, (w, h), None));
+        assert!(p.iter().any(|q| matches!(q, Prim::Circle { r, .. } if (*r - w / 2.0).abs() < MM)), "{w}: the tank's circle");
+        assert!(!pieces(&p, Piece::Roof).is_empty(), "{w}: the roof's centre mark");
+    }
+}
+
+#[test]
+fn must_show_fence() {
+    use super::defaults::SITE_POST_SPACING;
+    for w in [10.0, 7.3, 2.0, 50.0] {
+        let e = build(&site_obj(SiteKind::Fence, View::Elevation, (w, 2.0), None));
+        let mut xs: Vec<f64> = lines(&e, Piece::Post).iter().map(|(a, _)| a.x).collect();
+        xs.sort_by(f64::total_cmp);
+        assert!(xs.len() >= 2, "{w}: posts");
+        assert!((xs[0] + w / 2.0).abs() < MM && (xs[xs.len() - 1] - w / 2.0).abs() < MM, "{w}: no post at an end");
+        let gaps: Vec<f64> = xs.windows(2).map(|p| p[1] - p[0]).collect();
+        assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < MM && *g <= SITE_POST_SPACING + MM), "{w}: posts not even: {gaps:?}");
+        assert_eq!(lines(&e, Piece::Rail).len(), 2, "{w}: a top and a bottom rail");
+        let p = build(&site_obj(SiteKind::Fence, View::Plan, (w, 2.0), None));
+        assert_eq!(lines(&p, Piece::Post).len(), xs.len(), "{w}: a tick at each post in plan");
+    }
+}
+
+#[test]
+fn must_show_road() {
+    let e1 = build(&site_obj(SiteKind::Road, View::Elevation, (40.0, 2.0), None));
+    let e2 = build(&site_obj(SiteKind::Road, View::Elevation, (40.0, 9.0), None));
+    assert_eq!(e1, e2, "a road's height changes its elevation");
+    for depth in [7.0, 12.0] {
+        let p = build(&site_obj(SiteKind::Road, View::Plan, (40.0, 2.0), Some(depth)));
+        let edges = lines(&p, Piece::RoadEdge);
+        assert_eq!(edges.len(), 2);
+        for (a, b) in &edges {
+            assert!((a.y - b.y).abs() < 1e-12, "an edge is not straight along the road");
+        }
+        assert!(((edges[0].0.y - edges[1].0.y).abs() - depth).abs() < MM, "the edges are not the depth apart");
+        let centre = lines(&p, Piece::CentreLine);
+        assert!(centre.len() > 1, "the centre line is not dashed");
+        let (lo, hi) = (edges[0].0.y.min(edges[1].0.y), edges[0].0.y.max(edges[1].0.y));
+        assert!(centre.iter().all(|(a, b)| a.y > lo && a.y < hi && b.y > lo && b.y < hi), "the centre line is not between the edges");
+    }
+}
+
+#[test]
+fn must_show_ground_line() {
+    for v in [View::Elevation, View::Plan] {
+        for w in [10.0, 3.0] {
+            let p = build(&site_obj(SiteKind::GroundLine, v, (w, 2.0), None));
+            let hatch = lines(&p, Piece::GroundHatch);
+            assert!(!hatch.is_empty(), "{v:?} {w}: no hatch");
+            for (a, b) in hatch {
+                assert!(a.y <= 1e-9 && b.y <= 1e-9 && a.y.min(b.y) < 0.0, "{v:?} {w}: hatch above the line");
+                assert!(
+                    a.x >= -w / 2.0 - 1e-9 && b.x >= -w / 2.0 - 1e-9 && a.x <= w / 2.0 + 1e-9 && b.x <= w / 2.0 + 1e-9,
+                    "{v:?} {w}: hatch past the ends"
+                );
+            }
+        }
+    }
+}
+
+fn across(p: &LiftParams) -> f64 {
+    let (lo, hi) = svg_bounds(&build(p));
+    hi.y - lo.y
+}
+
+#[test]
+fn plan_footprint_uses_depth() {
+    for kind in [SiteKind::Building, SiteKind::PipeRack, SiteKind::Road] {
+        let p = site_obj(kind, View::Plan, (30.0, 12.0), Some(20.0));
+        assert!((across(&p) - 20.0).abs() < 0.5, "{kind:?}: plan extent {}", across(&p));
+    }
+}
+
+#[test]
+fn site_saved_without_depth_redraws_as_before() {
+    let old: SiteParams = serde_json::from_str(r#"{"kind":"building","widthM":30.0,"heightM":12.0}"#).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(old.depth_m, None);
+    let p = LiftParams { version: LIFT_VERSION, view: View::Plan, kind: LiftKind::Site(old) };
+    assert!((across(&p) - 12.0).abs() < 1e-9, "a Phase 3 building's plan depth is its height: {}", across(&p));
+}
+
+#[test]
+fn a_lifting_beam_starts_with_a_short_link() {
+    let beam = RiggingParams::for_kind(RiggingKind::LiftingBeam);
+    let sling = RiggingParams::for_kind(RiggingKind::Sling2Leg);
+    assert!(beam.length_m < sling.length_m, "a lifting beam's link is as long as a sling's legs");
+    assert_eq!(beam.clamped(), beam);
+    for kind in RiggingKind::ALL.into_iter().filter(|k| *k != RiggingKind::LiftingBeam) {
+        assert_eq!(RiggingParams::for_kind(kind), RiggingParams { kind, ..RiggingParams::default() }, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_leg_shorter_than_its_reach_is_reported() {
+    let short = RiggingParams { length_m: 0.5, spread_m: 4.0, ..RiggingParams::default() };
+    assert!(crate::short_legs(&short, View::Elevation).is_some());
+    let ok = RiggingParams { length_m: 3.0, spread_m: 4.0, ..RiggingParams::default() };
+    assert!(crate::short_legs(&ok, View::Elevation).is_none());
+    // Only the elevation draws a leg's drop, so only there is a short leg drawn flat: a plan
+    // draws every leg from the hook to its pick whatever its length, and says nothing.
+    for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::SpreaderBeam] {
+        assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Plan).is_none(), "{kind:?}: a plan reported a short leg");
+        assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Elevation).is_some(), "{kind:?}");
+    }
+    for kind in [RiggingKind::Shackle, RiggingKind::LiftingBeam] {
+        assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Elevation).is_none(), "{kind:?} has no legs to report");
     }
 }

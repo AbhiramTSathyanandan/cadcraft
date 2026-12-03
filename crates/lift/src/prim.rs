@@ -153,6 +153,40 @@ pub enum Piece {
     Brace,
     /// A lifting lug on a load, at a pick point.
     Lug,
+    /// The master link the hook holds a sling by.
+    MasterLink,
+    /// A shackle's pin, across the bottom of its bow.
+    ShacklePin,
+    /// A spreader beam, held at its ends.
+    SpreaderBeam,
+    /// A lifting beam, held at its centre.
+    LiftingBeam,
+    /// The lug a lifting beam is held by.
+    TopLug,
+    /// A beam's sling down to a pick.
+    DropSling,
+    /// A hook under a lifting beam's end.
+    BeamHook,
+    /// A building's wall line (in plan, the inner face).
+    Wall,
+    /// A building's floor line.
+    Floor,
+    /// A building's parapet, or a tank's roof.
+    Roof,
+    /// A pipe rack's portal bent.
+    Bent,
+    /// A pipe rack's tier beam.
+    Tier,
+    /// A fence post.
+    Post,
+    /// A fence rail.
+    Rail,
+    /// A road's edge.
+    RoadEdge,
+    /// A road's centre line, drawn as dashes.
+    CentreLine,
+    /// The hatch ticks under a ground line.
+    GroundHatch,
 }
 
 /// One drawn primitive. Coordinates are metres; arcs run counter-clockwise from `start` to
@@ -199,8 +233,12 @@ pub enum Prim {
     },
 }
 
-/// Estimated width of one character of text, as a fraction of the text height.
-pub const TEXT_CHAR_W: f64 = 0.6;
+/// Width allowed for one character of text, as a fraction of the text height: no less than the
+/// widest advance of the drafting font labels are drawn in (CADCraft Stroke: a 4-unit glyph plus
+/// its 1.6-unit gap on a 6-unit cap height, 0.933), so a label sized to fit never runs past its
+/// face. 0.6 (a proportional font's average) let "18 t approx. 100%" run past a 4 m module.
+/// `the_label_width_estimate_covers_the_widest_stroke_glyph` checks it against the font.
+pub const TEXT_CHAR_W: f64 = 0.94;
 
 impl Prim {
     pub fn part(&self) -> Part {

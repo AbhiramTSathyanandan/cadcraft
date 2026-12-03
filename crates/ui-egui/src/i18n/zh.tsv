@@ -1587,3 +1587,20 @@ menu	View	视图
 # craneye: Craneye CAD hanging loads (crates/engine/src/cmd/lift/attach.rs)
 	Attach to Hook	挂到吊钩
 	Detach from Hook	从吊钩取下
+
+# craneye: Craneye CAD rigging a load (crates/engine/src/cmd/lift/rig.rs)
+	Rig a load	挂索吊物
+
+# craneye: Craneye CAD lift zones (crates/engine/src/cmd/lift/zone.rs)
+	Lift Zone	吊装区域
+	Swing zone	回转区域
+	Exclusion zone	禁入区域
+
+# craneye: Craneye CAD lift dimensions (crates/engine/src/cmd/lift/dim.rs)
+	Lift Dimension	吊装尺寸
+	Radius dimension	半径尺寸
+	Boom length dimension	臂长尺寸
+	Boom angle dimension	臂角尺寸
+	Jib angle dimension	副臂角尺寸
+	Hook height dimension	吊钩高度尺寸
+	Tail swing dimension	尾部回转尺寸
