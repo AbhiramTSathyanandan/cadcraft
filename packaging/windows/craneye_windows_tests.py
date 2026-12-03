@@ -21,7 +21,8 @@ def read(path):
 class CraneyeWindowsPackaging(unittest.TestCase):
     def test_workflow_builds_an_unsigned_dev_msi(self):
         text = read(WORKFLOW)
-        self.assertIn("CRANEYE_STAGE: dev", text)
+        # Pushes build dev; only a manual run may pick prod (the input defaults to dev).
+        self.assertIn("CRANEYE_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.stage || 'dev' }}", text)
         self.assertIn("package.ps1 -Arch x64", text)
         self.assertIn("test-install-policy.ps1", text)
         self.assertIn("wix --version 5.0.2", text)
@@ -29,6 +30,24 @@ class CraneyeWindowsPackaging(unittest.TestCase):
         self.assertRegex(text, r"actions/checkout@[0-9a-f]{40}")
         self.assertNotIn("secrets.", text)
         self.assertRegex(text, r"(?m)^permissions:\s*\n\s+contents: read\s*$")
+
+    def test_a_manual_run_can_build_prod_without_secrets(self):
+        text = read(WORKFLOW)
+        dispatch = re.search(r"(?ms)^  workflow_dispatch:\n(.*?)^\S", text)
+        self.assertIsNotNone(dispatch, "a manual trigger with inputs")
+        body = dispatch.group(1)
+        self.assertRegex(body, r"stage:")
+        self.assertRegex(body, r"options:\s*\[\s*dev,\s*prod\s*\]")
+        self.assertRegex(body, r"default:\s*dev")
+        # The artifact says which stage it is, and the values come from the committed manifest.
+        self.assertIn("name: craneye-cad-windows-x64-unsigned-${{ env.CRANEYE_STAGE }}", text)
+        self.assertNotIn("secrets.", text)
+
+    def test_prod_packages_are_named_prod(self):
+        text = read(os.path.join(HERE, "package.ps1"))
+        self.assertIn("$StageSuffix = if ($env:CRANEYE_STAGE -eq 'prod') { '-prod' } else { '' }", text)
+        self.assertIn('"craneye-cad-$Version-windows-$Arch$StageSuffix.msi"', text)
+        self.assertIn('"craneye-cad-$Version-windows-$Arch$StageSuffix-portable.zip"', text)
 
     def test_workflow_pins_the_toolchain_the_mac_builds_use(self):
         text = read(WORKFLOW)
@@ -54,8 +73,8 @@ class CraneyeWindowsPackaging(unittest.TestCase):
     def test_package_script_requires_a_stage_and_names_craneye(self):
         text = read(os.path.join(HERE, "package.ps1"))
         self.assertIn("if (-not $env:CRANEYE_STAGE) { throw 'CRANEYE_STAGE is required: dev or prod (test builds use dev)' }", text)
-        self.assertIn('"craneye-cad-$Version-windows-$Arch.msi"', text)
-        self.assertIn('"craneye-cad-$Version-windows-$Arch-portable.zip"', text)
+        self.assertIn('"craneye-cad-$Version-windows-$Arch$StageSuffix.msi"', text)
+        self.assertIn('"craneye-cad-$Version-windows-$Arch$StageSuffix-portable.zip"', text)
         self.assertNotIn('"cadcraft-$Version-windows-$Arch.msi"', text)
         # The stage check comes before anything is built.
         self.assertLess(text.index("CRANEYE_STAGE is required"), text.index("cargo build"))

@@ -33,6 +33,8 @@ $ErrorActionPreference = 'Stop'
 # craneye: a package must name its stage (the server it signs in to); nothing is chosen by default.
 if (-not $env:CRANEYE_STAGE) { throw 'CRANEYE_STAGE is required: dev or prod (test builds use dev)' }
 if ($env:CRANEYE_STAGE -cnotin @('dev', 'prod')) { throw "CRANEYE_STAGE must be dev or prod, not $($env:CRANEYE_STAGE)" }
+# craneye: a prod package says so in its file names; dev keeps the plain names.
+$StageSuffix = if ($env:CRANEYE_STAGE -eq 'prod') { '-prod' } else { '' }
 if ($BuildOnly -and -not $Nightly) { throw '-BuildOnly is only for secret-free nightly compilation' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
@@ -134,7 +136,7 @@ if ($env:CRAFT_FONTS_DIR) {
 # ---- end font notices for the MSI --------------------------------------------------------------
 
 # ---- MSI ---------------------------------------------------------------------------------------
-$Msi = Join-Path $Dist "craneye-cad-$Version-windows-$Arch.msi" # craneye: was cadcraft-
+$Msi = Join-Path $Dist "craneye-cad-$Version-windows-$Arch$StageSuffix.msi" # craneye: was cadcraft-
 Invoke-Native 'wix build' {
   wix build (Join-Path $PSScriptRoot 'cadcraft.wxs') -arch $Arch -ext WixToolset.UI.wixext `
     -d "Version=$MsiVersion" -d "BinDir=$Stage" -d "IconPath=$(Join-Path $Root 'assets\app-icon\cadcraft.ico')" `
@@ -148,7 +150,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue ([IO.Path]::ChangeExtension($Ms
 & (Join-Path $PSScriptRoot 'sign.ps1') $Msi
 
 # ---- portable zip ------------------------------------------------------------------------------
-$Portable = Join-Path $TargetDir "windows-package\craneye-cad-$Version-windows-$Arch-portable" # craneye: was cadcraft-
+$Portable = Join-Path $TargetDir "windows-package\craneye-cad-$Version-windows-$Arch$StageSuffix-portable" # craneye: was cadcraft-
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item (Join-Path $Stage '*.exe') $Portable
@@ -164,7 +166,7 @@ if ($env:CRAFT_FONTS_DIR) {
     Copy-Item $ofl.FullName (Join-Path $Portable "OFL-$($ofl.Directory.Name).txt")
   }
 }
-$Zip = Join-Path $Dist "craneye-cad-$Version-windows-$Arch-portable.zip" # craneye: was cadcraft-
+$Zip = Join-Path $Dist "craneye-cad-$Version-windows-$Arch$StageSuffix-portable.zip" # craneye: was cadcraft-
 Remove-Item -Force $Zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $Portable -DestinationPath $Zip
 

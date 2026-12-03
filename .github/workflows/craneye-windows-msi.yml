@@ -1,6 +1,7 @@
 # Craneye CAD: an unsigned Windows installer for internal testing, kept as a build artifact for 14
 # days. Nothing is signed, published or uploaded anywhere else, and no repository secret is read
-# (so sign.ps1 leaves the files unsigned). Test builds use the dev stage.
+# (so sign.ps1 leaves the files unsigned). Pushes build the dev stage; a manual run can build prod,
+# whose public values come from the committed deploy/envs/prod.env.
 name: Craneye Windows MSI (unsigned)
 
 on:
@@ -16,6 +17,12 @@ on:
       - Cargo.lock
       - .github/workflows/craneye-windows-msi.yml
   workflow_dispatch:
+    inputs:
+      stage:
+        description: Which Craneye stack the installer signs in to
+        type: choice
+        options: [dev, prod]
+        default: dev
 
 permissions:
   contents: read
@@ -26,11 +33,11 @@ concurrency:
 
 jobs:
   msi:
-    name: Unsigned MSI (x64, dev stage)
+    name: Unsigned MSI (x64, ${{ github.event_name == 'workflow_dispatch' && inputs.stage || 'dev' }} stage)
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      CRANEYE_STAGE: dev
+      CRANEYE_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.stage || 'dev' }}
       CARGO_BUILD_JOBS: 2
       DIST: dist/craneye
       # The compiler the macOS test builds use (CRANEYE-PATCHES.md, Build facts), so both platforms
@@ -64,7 +71,7 @@ jobs:
       - name: Keep the installer as a build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: craneye-cad-windows-x64-unsigned
+          name: craneye-cad-windows-x64-unsigned-${{ env.CRANEYE_STAGE }}
           path: |
             dist/craneye/craneye-cad-*.msi
             dist/craneye/craneye-cad-*-portable.zip
