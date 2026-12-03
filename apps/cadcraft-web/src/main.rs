@@ -218,6 +218,9 @@ mod web {
                             picker.pick();
                             None
                         }));
+                        // craneye: Site plan underlay takes a PDF or a DXF/DWG into this drawing.
+                        let picker = inbox.clone();
+                        app.services.pick_into = Some(Box::new(move || picker.pick_into()));
                         let host = app_bridge.inspect(|bridge| {
                             bridge.listen(inbox.clone());
                             bridge.post_ready();

@@ -13,6 +13,7 @@
 //! its type filled in, and an interactive machine that asks for the view, point and rotation.
 
 mod attach;
+mod brand_mark;
 mod dim;
 pub(crate) mod follow;
 mod grip;
@@ -20,6 +21,8 @@ mod parts;
 mod place;
 mod radius;
 mod rig;
+mod titleblock;
+mod underlay;
 mod zone;
 
 pub use grip::lift_grips;
@@ -69,6 +72,8 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(rig::specs());
     v.extend(zone::specs());
     v.extend(dim::specs());
+    v.extend(titleblock::specs());
+    v.extend(underlay::specs());
     v
 }
 

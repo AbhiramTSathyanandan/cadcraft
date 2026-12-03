@@ -19,6 +19,8 @@ use web_sys::js_sys;
 const INPUT_ID: &str = "cadcraft_open_input";
 /// What the picker offers: the formats OPEN reads, and the SHX fonts drawings name.
 const ACCEPT: &str = ".dxf,.dwg,.pdf,.shx";
+// craneye: a site plan underlay is taken into the current drawing: a PDF or a DXF/DWG only.
+const ACCEPT_INTO: &str = ".pdf,.dxf,.dwg";
 
 /// Most files taken from one pick.
 const MAX_PICKED: u32 = 64;
@@ -33,6 +35,8 @@ type Upload = Result<(String, Vec<u8>), String>;
 #[derive(Clone)]
 pub struct Inbox {
     files: Rc<Cell<Vec<Upload>>>,
+    // craneye: files picked to go into the current drawing (a site plan underlay), not opened.
+    into: Rc<Cell<Vec<Upload>>>,
     /// Bytes of the files being read now.
     reading: Rc<Cell<u64>>,
     ctx: egui::Context,
@@ -40,18 +44,26 @@ pub struct Inbox {
 
 impl Inbox {
     pub fn new(ctx: &egui::Context) -> Self {
-        Inbox { files: Rc::default(), reading: Rc::default(), ctx: ctx.clone() }
+        Inbox { files: Rc::default(), into: Rc::default(), reading: Rc::default(), ctx: ctx.clone() }
     }
 
     /// Show the browser's file picker and return at once. A chosen file arrives through
     /// [`Self::drain`]; cancelling the picker does nothing.
     pub fn pick(&self) {
-        if let Err(e) = self.show_picker() {
+        if let Err(e) = self.show_picker(false) {
             self.push(Err(format!("Open: the browser's file picker is not available ({e})")));
         }
     }
 
-    fn show_picker(&self) -> Result<(), String> {
+    // craneye: pick a site plan (PDF, DXF or DWG) to bring into the current drawing; it arrives
+    // through [`Self::drain`], which imports it and starts the scale by two points.
+    pub fn pick_into(&self) {
+        if let Err(e) = self.show_picker(true) {
+            self.push(Err(format!("Site plan underlay: the browser's file picker is not available ({e})")));
+        }
+    }
+
+    fn show_picker(&self, into: bool) -> Result<(), String> {
         let document = web_sys::window().and_then(|w| w.document()).ok_or("no browser document")?;
         let body = document.body().ok_or("the page has no body")?;
         if let Some(old) = document.get_element_by_id(INPUT_ID) {
@@ -63,9 +75,9 @@ impl Inbox {
             .dyn_into::<web_sys::HtmlInputElement>()
             .map_err(|_| "could not create a file input".to_string())?;
         input.set_type("file");
-        input.set_accept(ACCEPT);
-        // A drawing and the fonts it uses can be chosen together.
-        input.set_multiple(true);
+        input.set_accept(if into { ACCEPT_INTO } else { ACCEPT });
+        // A drawing and the fonts it uses can be chosen together (one site plan at a time).
+        input.set_multiple(!into);
         input.set_id(INPUT_ID);
         input.set_attribute("style", "display:none").map_err(js_error)?;
         let (inbox, chosen) = (self.clone(), input.clone());
@@ -74,7 +86,7 @@ impl Inbox {
             if let Some(files) = chosen.files() {
                 for i in 0..files.length().min(MAX_PICKED) {
                     if let Some(file) = files.get(i) {
-                        inbox.read(file);
+                        inbox.read(file, into);
                     }
                 }
                 let skipped: Vec<String> = (MAX_PICKED..files.length()).filter_map(|i| files.get(i)).map(|f| f.name()).collect();
@@ -95,34 +107,36 @@ impl Inbox {
     pub fn take_dropped(&self, ctx: &egui::Context) {
         for f in ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)) {
             if let Some(file) = f.web_file() {
-                self.read(file.clone());
+                self.read(file.clone(), false);
             }
         }
     }
 
     /// Read `file` in the background; it arrives through [`Self::drain`]. A file too large to
     /// open is refused before it is read.
-    fn read(&self, file: web_sys::File) {
+    fn read(&self, file: web_sys::File, into: bool) {
         let name = file.name();
         // `File.size` is a whole number of bytes; anything else counts as too large.
         let size = file.size();
         let len = if size.is_finite() && size >= 0.0 { size as u64 } else { u64::MAX };
+        // craneye: a site plan's failures name the underlay, and go to the underlay queue.
+        let (what, done): (&str, fn(&Inbox, Upload)) = if into { ("Site plan underlay", Inbox::push_into) } else { ("Open", Inbox::push) };
         if let Some(e) = CadApp::open_size_error(&name, len) {
-            return self.push(Err(e));
+            return done(self, Err(if into { e.replacen("Open", what, 1) } else { e }));
         }
         let reading = self.reading.get();
         if reading.saturating_add(len) > MAX_READING_BYTES {
-            return self.push(Err(format!("Open: {name} was not read: the files being read together are too large; open it on its own")));
+            return done(self, Err(format!("{what}: {name} was not read: the files being read together are too large; open it on its own")));
         }
         self.reading.set(reading.saturating_add(len));
         let inbox = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let r = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
                 Ok(buf) => Ok((name, js_sys::Uint8Array::new(&buf).to_vec())),
-                Err(e) => Err(format!("Open: could not read {name}: {}", js_error(e))),
+                Err(e) => Err(format!("{what}: could not read {name}: {}", js_error(e))),
             };
             inbox.reading.set(inbox.reading.get().saturating_sub(len));
-            inbox.push(r);
+            done(&inbox, r);
         });
     }
 
@@ -138,6 +152,13 @@ impl Inbox {
     /// A file from elsewhere refused before it was read (`error` says why).
     pub fn refuse(&self, error: String) {
         self.push(Err(error));
+    }
+
+    fn push_into(&self, upload: Upload) {
+        let mut files = self.into.take();
+        files.push(upload);
+        self.into.set(files);
+        self.ctx.request_repaint();
     }
 
     fn push(&self, upload: Upload) {
@@ -165,6 +186,13 @@ impl Inbox {
             match upload {
                 Ok((name, bytes)) => app.open_bytes(&name, &bytes),
                 Err(e) => app.open_failed(e),
+            }
+        }
+        // craneye: a site plan goes into the current drawing, then is scaled by two points.
+        for upload in self.into.take() {
+            let r = upload.and_then(|(name, bytes)| cadcraft_ui_egui::lift_ui::underlay::bring_in_bytes(app, &name, &bytes));
+            if let Err(e) = r {
+                app.session.echo(e);
             }
         }
     }

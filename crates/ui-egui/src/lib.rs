@@ -254,6 +254,10 @@ pub struct Services {
     /// The host has no file system to read a path from (the browser): a dropped file's contents
     /// are what it loads, and APPLOAD says so instead of asking for a name it cannot read.
     pub no_file_system: bool,
+    // craneye: pick a site plan (PDF, DXF or DWG) to bring into the current drawing, where there
+    // is no file system (the browser): the host reads it and hands it to
+    // `lift_ui::underlay::bring_in_bytes`. `None` on the desktop, which picks a path.
+    pub pick_into: Option<Box<dyn Fn()>>,
     /// Pick a `.pgp` alias file, starting in the folder given (the last import's).
     pub pick_pgp: Option<Box<dyn Fn(Option<&str>) -> Option<String>>>,
     /// The app binary's last step as the app leaves, run once at the end of its `on_exit`. On

@@ -96,6 +96,10 @@ fn every_tool_id_resolves_to_a_registered_command() {
     let tools = tools();
     assert!(!tools.is_empty());
     for (_, id, tip) in tools {
+        // The site plan underlay tools pick a file: UI commands (their own test below).
+        if cadcraft_ui_egui::menus::is_ui_command(id) {
+            continue;
+        }
         let spec = cadcraft_engine::find_command(id).unwrap_or_else(|| panic!("{tip}: `{id}` is not a command"));
         assert!(spec.interactive.is_some(), "{tip}: `{id}` has no prompts, so its button would do nothing");
     }
@@ -293,6 +297,144 @@ fn lift_plan_group_has_dims_and_clearance() {
     h.get_by_role_and_label(Role::Button, dims[0].2).click();
     steps(&mut h, 3);
     assert_eq!(running(&h).as_deref(), Some(dims[0].1));
+}
+
+#[test]
+fn title_block_buttons_make_a_sheet_and_the_attribute_editor_edits_it() {
+    use cadcraft_engine::doc::{EntityKind, Space};
+    use cadcraft_ui_egui::{attedit, menus};
+    let group: Vec<_> = LIFT_PLAN.iter().flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect();
+    for (paper, id) in [("A3", "lift.titleblock.a3"), ("A1", "lift.titleblock.a1")] {
+        let tool = group.iter().find(|(_, cmd, _)| *cmd == id).unwrap_or_else(|| panic!("no {id} in Lift plan"));
+        assert_eq!(tool.2, format!("Title block {paper}"));
+        let mut h = harness();
+        h.get_by_role_and_label(Role::Button, tool.2).scroll_to_me();
+        steps(&mut h, 3);
+        h.get_by_role_and_label(Role::Button, tool.2).click();
+        steps(&mut h, 3);
+        let sheet = format!("Lift plan {paper}");
+        assert_eq!(h.state().session.layout_space(), Space::Paper(sheet.clone()), "{id}: the sheet is not current");
+        let block = h
+            .state()
+            .session
+            .doc()
+            .unwrap()
+            .layout(&sheet)
+            .unwrap()
+            .entities
+            .iter()
+            .find(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.starts_with("CRANEYE_TITLE_")))
+            .map(|e| e.handle)
+            .expect("the title block");
+        let app = h.state_mut();
+        app.session.set_selection(vec![block]);
+        menus::activate(app, "attedit");
+        assert_eq!(app.ui.dialog.as_deref(), Some("attedit"));
+        let rows: Vec<_> = app.attedit.rows.iter().map(|r| (r.tag.clone(), r.prompt.clone(), r.value.clone())).collect();
+        let want = [
+            ("PROJECT", "Project"),
+            ("CLIENT", "Client"),
+            ("TITLE", "Title"),
+            ("DRAWING_NO", "Drawing no."),
+            ("REVISION", "Revision"),
+            ("SCALE", "Scale"),
+            ("SHEET", "Sheet"),
+            ("DATE", "Date"),
+            ("DRAWN_BY", "Drawn by"),
+            ("CHECKED_BY", "Checked by"),
+            ("APPROVED_BY", "Approved by"),
+        ];
+        assert_eq!(rows, want.map(|(t, p)| (t.to_string(), p.to_string(), String::new())), "{id}: every field, empty");
+        app.attedit.rows[0].typed = "Pier 4".into();
+        assert!(attedit::apply(app));
+        match &app.session.doc().unwrap().entity(block).unwrap().kind {
+            EntityKind::Insert(i) => assert_eq!(i.attribs[0].text.value, "Pier 4"),
+            k => panic!("{k:?}"),
+        }
+    }
+}
+
+// ---------- Task 5.7: site plan underlay ----------
+
+#[test]
+fn site_plan_underlay_button_is_in_site() {
+    use cadcraft_ui_egui::lift_ui::underlay::WEB_REFUSAL;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PICKS: AtomicUsize = AtomicUsize::new(0);
+    let site: Vec<_> =
+        LIFT.iter().filter(|(name, _, _)| *name == "Site").flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect();
+    let tool = site.iter().find(|(_, cmd, _)| *cmd == "lift.underlay").expect("no Site plan underlay in Site");
+    assert_eq!(tool.2, "Site plan underlay");
+    for (id, tip) in [("lift.underlay.image", "Site plan image (desktop only)"), ("lift.underlay.xref", "Site plan reference (desktop only)")] {
+        assert!(site.iter().any(|(_, cmd, t)| *cmd == id && *t == tip), "no {tip} in Site");
+    }
+    // On the web the button asks the browser for a PDF or DXF/DWG to bring into this drawing.
+    let services = Services {
+        no_file_system: true,
+        pick_into: Some(Box::new(|| {
+            PICKS.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..Services::default()
+    };
+    let app = CadApp::new(Session::new(), services);
+    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(1400.0, 900.0)).build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        app,
+    );
+    h.get_by_role_and_label(Role::Button, tool.2).scroll_to_me();
+    steps(&mut h, 3);
+    h.get_by_role_and_label(Role::Button, tool.2).click();
+    steps(&mut h, 3);
+    assert_eq!(PICKS.load(Ordering::SeqCst), 1, "the web's file picker was not shown");
+    // Images and references are refused on the web, with the reason.
+    for kind in ["image", "xref"] {
+        let e = h.state_mut().run("lift.underlay", json!({"kind": kind})).expect_err(kind);
+        assert_eq!(e.to_string(), WEB_REFUSAL);
+    }
+    // The image and reference buttons say why on the web.
+    for tip in ["Site plan image (desktop only)", "Site plan reference (desktop only)"] {
+        h.get_by_role_and_label(Role::Button, tip).click();
+        steps(&mut h, 3);
+        assert!(h.state().session.log.iter().any(|l| l.contains(WEB_REFUSAL)), "{tip}: the reason was not given");
+    }
+    assert_eq!(PICKS.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_underlay_routes_by_its_file_type() {
+    use cadcraft_ui_egui::lift_ui::underlay::{Kind, WEB_REFUSAL, desktop_command, web_command};
+    assert_eq!(web_command("Site Plan.PDF"), Ok("pdfimport"));
+    assert_eq!(web_command("site.dxf"), Ok("import"));
+    assert_eq!(web_command("site.dwg"), Ok("import"));
+    for name in ["site.png", "site.jpg", "site", "site.pdf.exe"] {
+        assert_eq!(web_command(name), Err(WEB_REFUSAL.to_string()), "{name}");
+    }
+    // The desktop offers all four.
+    assert_eq!(desktop_command("site.pdf", None), Ok("pdfimport"));
+    assert_eq!(desktop_command("site.dwg", None), Ok("import"));
+    assert_eq!(desktop_command("site.jpeg", None), Ok("imageattach"));
+    assert_eq!(desktop_command("site.dwg", Some(Kind::Xref)), Ok("xattach"));
+    assert!(desktop_command("site.txt", None).is_err());
+}
+
+#[test]
+fn what_an_underlay_brought_in_is_scaled_next() {
+    let mut app = CadApp::new(Session::new(), Services::default());
+    // Brought in far from where the view is.
+    let r = app.run("line", json!({"points": [[500000, 500000], [500010, 500000]]})).unwrap();
+    cadcraft_ui_egui::lift_ui::underlay::scale_next(&mut app, &json!({"handles": r["handles"]}));
+    let v = app.run("view.get", json!({})).unwrap();
+    let (cx, cy, vh) = (v["center"][0].as_f64().unwrap(), v["center"][1].as_f64().unwrap(), v["height"].as_f64().unwrap());
+    assert!((cx - 500005.0).abs() < 10.0 && (cy - 500000.0).abs() < 10.0 && vh < 100.0, "the view does not show what came in: {v}");
+    let s = &app.session;
+    assert_eq!(
+        s.running.as_ref().map(|r| r.machine.prompt(s).message).as_deref(),
+        Some("First point of a known distance"),
+        "the imported objects are already selected"
+    );
 }
 
 // ---------- Task 3.2c: lift grips on the canvas ----------

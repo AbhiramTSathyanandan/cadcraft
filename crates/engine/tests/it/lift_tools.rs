@@ -719,7 +719,7 @@ fn crane_saved_with_older_geometry_opens_as_saved_then_redraws() {
     cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
         read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
         write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
-        plot: None,
+        plot: Some(|d, space, opts| cadcraft_io::plotter::plot(d, space, opts).map_err(|e| e.to_string())),
     });
     let mut s = Session::new();
     let h = handle_of(&s.execute("lift.place.tower", &json!({"at": [100, 200]})).unwrap());

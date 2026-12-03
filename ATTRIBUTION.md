@@ -10,7 +10,7 @@ CADCraft contributors or third-party material under an open licence (OSI open so
 / CC0, or Creative Commons that allows redistribution). Screenshots of Autodesk software are never
 committed. Font files are not added here: shared fonts live in
 [storytold/craft-fonts](https://github.com/storytold/craft-fonts), an optional build input. The one
-exception is Craneye's own brand marks in `assets/brand-craneye/` (and the app icons made from them): not open source, see `assets/brand-craneye/README.md`.
+exception is Craneye's own brand marks in `assets/brand-craneye/` (and the app icons made from them, and the mark's path data copied into `crates/engine/src/cmd/lift/brand_mark.rs` for the title block): not open source, see `assets/brand-craneye/README.md`.
 
 Generated-in-code assets are original and have no file to list:
 - the UI icon set (`crates/ui-egui/src/icons.rs`);

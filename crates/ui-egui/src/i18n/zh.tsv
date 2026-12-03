@@ -1604,3 +1604,14 @@ menu	View	视图
 	Jib angle dimension	副臂角尺寸
 	Hook height dimension	吊钩高度尺寸
 	Tail swing dimension	尾部回转尺寸
+
+# craneye: Craneye title block (crates/engine/src/cmd/lift/titleblock.rs)
+	Title Block	图框
+	Title block A3	A3 图框
+	Title block A1	A1 图框
+
+# craneye: Craneye site plan underlay (crates/engine/src/cmd/lift/underlay.rs)
+	Scale by Two Points	两点缩放
+	Site Plan Underlay	场地平面底图
+	Site Plan Image	场地平面图像
+	Site Plan Reference	场地平面参照

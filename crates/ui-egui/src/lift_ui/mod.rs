@@ -4,3 +4,4 @@
 pub mod grips;
 pub(crate) mod panel;
 pub mod tools;
+pub mod underlay;

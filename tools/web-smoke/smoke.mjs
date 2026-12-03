@@ -694,6 +694,84 @@ async function main() {
       return `radius ${radius.toFixed(2)} m, measured ${meas} drawing units, no overrides`;
     });
 
+    // The title block, the sheet's PDF and the site plan underlay (Phase 5, Deploy D).
+    let sheetPdf = null;
+    await check("lift.titleblock A3 then attedit then exportpdf of that layout gives an A3 landscape PDF", async () => {
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const tb = await run("lift.titleblock", { paper: "A3", layout: "Smoke sheet A3" });
+      assert(tb.ok === true && tb.result.handle, JSON.stringify(tb).slice(0, 300));
+      const ed = await run("attedit", { handle: tb.result.handle, values: { PROJECT: "Smoke project" } });
+      assert(ed.ok === true && ed.result.changed === 1, JSON.stringify(ed).slice(0, 300));
+      const pdf = await run("exportpdf", { layout: tb.result.layout });
+      assert(pdf.ok === true && pdf.result.data, JSON.stringify(pdf).slice(0, 300));
+      const bytes = Buffer.from(pdf.result.data, "base64").toString("latin1");
+      assert(bytes.startsWith("%PDF-"), "not a PDF");
+      const box = (bytes.match(/\/MediaBox\s*\[([^\]]*)\]/) || [])[1];
+      assert(box, "no MediaBox");
+      const [x0, y0, x1, y1] = box.trim().split(/\s+/).map(Number);
+      const [w, h] = [x1 - x0, y1 - y0];
+      assert(Math.abs(w - 1190.55) < 0.5 && Math.abs(h - 841.89) < 0.5, `the page is ${w} x ${h} pt, not A3 landscape`);
+      sheetPdf = pdf.result.data;
+      await run("layout.set", { name: "Model" });
+      return `${tb.result.layout}: ${w.toFixed(2)} x ${h.toFixed(2)} pt`;
+    });
+
+    await check("pdfimport {data} of that PDF into the current drawing and lift.underlay.scale make the picked distance true", async () => {
+      assert(sheetPdf, "no sheet PDF from the check before");
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const imp = await run("pdfimport", { data: sheetPdf, name: "site-plan.pdf", at: [50000, 0] });
+      assert(imp.ok === true && (imp.result.handles || []).length > 0, JSON.stringify(imp).slice(0, 300));
+      const handles = imp.result.handles;
+      const units = Number((await run("getvar", { name: "INSUNITS" })).result.value);
+      const perMetre = { 1: 1 / 0.0254, 2: 1 / 0.3048, 5: 100, 6: 1 }[units] || 1000;
+      const before = JSON.stringify((await run("properties", { handles: [handles[0]] })).result);
+      const [p1, p2] = [[50000, 0], [50100, 0]];
+      const sc = await run("lift.underlay.scale", { handles, p1, p2, distanceM: 40 });
+      assert(sc.ok === true, JSON.stringify(sc).slice(0, 300));
+      // The factor makes p1-p2 (100 drawing units) 40 m in the drawing's units.
+      assert(Math.abs(sc.result.factor * 100 - 40 * perMetre) < 1e-6 * perMetre, `factor ${sc.result.factor}, INSUNITS ${units}`);
+      const after = JSON.stringify((await run("properties", { handles: [handles[0]] })).result);
+      assert(before !== after, "the imported objects did not change");
+      const zero = await run("lift.underlay.scale", { handles, p1, p2: p1, distanceM: 40 });
+      assert(zero.ok === false, "two equal points were accepted");
+      globalThis.__underlayHandles = handles;
+      return `${handles.length} objects, factor ${sc.result.factor}`;
+    });
+
+    await check("underlay_on_the_web_is_kept_in_the_saved_dxf", async () => {
+      const handles = globalThis.__underlayHandles;
+      assert(handles && handles.length, "no underlay from the check before");
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const saved = await run("document.bytes", { format: "dxf" });
+      assert(saved.ok === true, JSON.stringify(saved).slice(0, 300));
+      globalThis.__underlayDxf = saved.result.data;
+      await ev(`__open('underlay.dxf', ${JSON.stringify(b64ToText(saved.result.data))}); true`, false);
+      // Wait until the reopened drawing is the current one (the one saved has the same handles).
+      let opened = false;
+      for (let i = 0; i < 200 && !opened; i++) {
+        const name = await run("getvar", { name: "DWGNAME" });
+        opened = name.ok === true && /underlay/i.test(String(name.result.value));
+        if (!opened) await sleep(150);
+      }
+      assert(opened, "the saved DXF did not open");
+      const back = await run("properties", { handles });
+      assert(back.ok === true, JSON.stringify(back).slice(0, 300));
+      const n = back.result.count;
+      assert(n === handles.length, `${n} of ${handles.length} imported objects came back`);
+      return `${n} imported objects kept`;
+    });
+
+    await check("import {data} of a DXF site plan into the current drawing and lift.underlay.scale scale it", async () => {
+      const dxf = globalThis.__underlayDxf;
+      assert(dxf, "no DXF from the check before");
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const imp = await run("import", { data: dxf, name: "site-plan.dxf", at: [200000, 0] });
+      assert(imp.ok === true && (imp.result.handles || []).length > 0, JSON.stringify(imp).slice(0, 300));
+      const sc = await run("lift.underlay.scale", { handles: imp.result.handles, p1: [200000, 0], p2: [200100, 0], distanceM: 40 });
+      assert(sc.ok === true && sc.result.factor > 0, JSON.stringify(sc).slice(0, 300));
+      return `${imp.result.handles.length} objects from the DXF, factor ${sc.result.factor}`;
+    });
+
     // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked
     // against it (SMOKE_OPEN_DXF). Uses only commands and fields that existed before Phase 5, so it
     // also runs against older builds; a form a build lacks is noted, not failed.

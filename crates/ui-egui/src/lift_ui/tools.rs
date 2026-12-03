@@ -14,7 +14,7 @@
 use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 
 use crate::icons::Icon;
-use crate::icons::lift_icons::{DimWhat, LiftIcon, ZoneKind};
+use crate::icons::lift_icons::{DimWhat, LiftIcon, UnderlayIcon, ZoneKind};
 
 type Tool = (Icon, &'static str, &'static str);
 
@@ -114,11 +114,14 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (site(SiteKind::GroundLine), "lift.place.site.ground_line", "Ground line"),
             (part(LiftIcon::Zone(ZoneKind::Swing)), "lift.zone.swing", "Swing zone (does not follow later edits)"),
             (part(LiftIcon::Zone(ZoneKind::Exclusion)), "lift.zone.exclusion", "Exclusion zone (does not follow later edits)"),
+            (part(LiftIcon::Underlay(UnderlayIcon::Plan)), "lift.underlay", "Site plan underlay"),
+            (part(LiftIcon::Underlay(UnderlayIcon::Image)), "lift.underlay.image", "Site plan image (desktop only)"),
+            (part(LiftIcon::Underlay(UnderlayIcon::Reference)), "lift.underlay.xref", "Site plan reference (desktop only)"),
         ],
     ),
 ];
 
-/// The lift plan group (lift dimensions and Clearance), drawn after the drafting groups at the
+/// The lift plan group (lift dimensions, Clearance and the title blocks), drawn after the drafting groups at the
 /// end of the Drafting tool set, so the drafting tools stay within its first screen.
 pub const LIFT_PLAN: &[(&str, &[Tool], &[Tool])] = &[(
     "Lift plan",
@@ -131,6 +134,8 @@ pub const LIFT_PLAN: &[(&str, &[Tool], &[Tool])] = &[(
         (part(LiftIcon::Dim(DimWhat::HookHeight)), "lift.dim.hook_height", "Hook height dimension (does not follow later edits)"),
         (part(LiftIcon::Dim(DimWhat::TailSwing)), "lift.dim.tail_swing", "Tail swing dimension (does not follow later edits)"),
         (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
+        (part(LiftIcon::TitleBlock(false)), "lift.titleblock.a3", "Title block A3"),
+        (part(LiftIcon::TitleBlock(true)), "lift.titleblock.a1", "Title block A1"),
     ],
 )];
 

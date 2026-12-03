@@ -119,8 +119,13 @@ fn model_cursor_keeps_following_live_background_preferences() {
     c.assert_ink(at, LIGHT_INK, "default model");
     c.app.run("options", json!({"modelBackground": "#ffffff"})).unwrap();
     c.assert_ink(at, DARK_INK, "white model");
+    // craneye: the Light theme's drawing area is white (owner ruling 2026-12-03), so resetting the
+    // model background with a light interface gives a white area and the dark cursor ink; with a
+    // dark interface the area is dark again and the light ink returns.
     c.app.run("options", json!({"modelBackground": null, "theme": "light"})).unwrap();
-    c.assert_ink(at, LIGHT_INK, "reset model with light interface");
+    c.assert_ink(at, DARK_INK, "reset model with light interface");
+    c.app.run("options", json!({"theme": "dark"})).unwrap();
+    c.assert_ink(at, LIGHT_INK, "reset model with dark interface");
 }
 
 #[test]
