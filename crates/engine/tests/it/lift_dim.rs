@@ -381,3 +381,45 @@ fn a_stretched_reference_is_refused() {
     let e = s.execute("lift.dim", &json!({"crane": c.hex(), "what": "radius"})).unwrap_err().to_string();
     assert!(e.contains("stretched"), "{e}");
 }
+
+/// The tool shows where the dimension will go before the point is picked: a ghost whose dimension
+/// line passes through the cursor and is as long as what the dimension then measures.
+#[test]
+fn the_dimension_tool_shows_a_ghost_at_the_cursor() {
+    for (what, view, linear) in
+        [("radius", "elevation", true), ("boom_length", "elevation", true), ("hook_height", "elevation", true), ("boom_angle", "elevation", false)]
+    {
+        let mut s = Session::new();
+        let c = crane(&mut s, view);
+        s.start(&format!("lift.dim.{what}")).unwrap();
+        s.input(Input::Pick(vec![c])).unwrap();
+        let cursor = Vec2::new(-7_000.0, 31_000.0);
+        let ghost = s.running.as_ref().map(|r| r.machine.preview(&s, cursor)).unwrap_or_default();
+        assert_eq!(ghost.len(), 3, "{what}: no ghost");
+        s.input(Input::Point(cursor)).unwrap();
+        let made = s.doc().unwrap().model.iter().find_map(|e| match &e.kind {
+            EntityKind::Dimension(d) => Some(d.clone()),
+            _ => None,
+        });
+        let d = made.expect("the dimension");
+        match (&ghost[2], linear) {
+            (EntityKind::Line(l), true) => {
+                let (a, b) = (l.a.xy(), l.b.xy());
+                let off = (cursor - a).dot((b - a).normalized().perp()).abs();
+                assert!(off < 1e-6, "{what}: the ghost's dimension line is {off} from the cursor");
+                assert!(
+                    ((b - a).len() - d.measurement).abs() < 1e-6 * d.measurement.max(1.0),
+                    "{what}: ghost {} vs measured {}",
+                    (b - a).len(),
+                    d.measurement
+                );
+            }
+            (EntityKind::Arc(a), false) => {
+                assert!((a.center.xy().dist(cursor) - a.radius).abs() < 1e-6, "{what}: the arc misses the cursor");
+                let sweep = (a.end - a.start).rem_euclid(std::f64::consts::TAU);
+                assert!((sweep - d.measurement).abs() < 1e-6, "{what}: ghost sweep {sweep} vs measured {}", d.measurement);
+            }
+            (k, _) => panic!("{what}: unexpected ghost {k:?}"),
+        }
+    }
+}

@@ -405,6 +405,42 @@ fn build(s: &mut Session, crane: Handle, what: What, at: Option<Vec2>) -> Result
     Ok(json!({ "handle": h.hex(), "what": what.word(), "value": plan.value, "unit": if plan.angle { "°" } else { "m" }, "note": NOTE }))
 }
 
+/// The ghost of a lift dimension with its line through `c`: the extension lines and the dimension
+/// line (an arc for an angle), from the crane's points as `build` would measure them. Empty when
+/// the crane cannot carry this dimension (the command then says why).
+fn ghost(s: &Session, crane: Handle, what: What, c: Vec2) -> Vec<EntityKind> {
+    let Ok(d) = s.doc() else { return Vec::new() };
+    let Some(p) = d.lift_of(crane) else { return Vec::new() };
+    let Ok(plan) = plan(p, what) else { return Vec::new() };
+    let Some(frame) = WorldFrame::of(d, crane) else { return Vec::new() };
+    let w = |v: Vec2| frame.to_world(v);
+    let (p1, p2) = (w(plan.p1), w(plan.p2));
+    let line = |a: Vec2, b: Vec2| EntityKind::Line(cadcraft_doc::Line { a: a.to3(0.0), b: b.to3(0.0) });
+    if !(p1.is_finite() && p2.is_finite() && c.is_finite()) {
+        return Vec::new();
+    }
+    if let Some(v) = plan.vertex.map(w) {
+        // An angle: the two sides and the arc between them at the cursor's distance.
+        let r = v.dist(c);
+        let (a1, a2) = ((p1 - v).y.atan2((p1 - v).x), (p2 - v).y.atan2((p2 - v).x));
+        // The arc on the cursor's side, as the dimension measures the angle the point lies in.
+        let ac = (c - v).y.atan2((c - v).x);
+        let tau = std::f64::consts::TAU;
+        let (start, end) = if (ac - a1).rem_euclid(tau) <= (a2 - a1).rem_euclid(tau) { (a1, a2) } else { (a2, a1) };
+        return vec![line(v, p1), line(v, p2), EntityKind::Arc(cadcraft_doc::Arc { center: v.to3(0.0), radius: r, start, end })];
+    }
+    let dir = match plan.cmd {
+        "dimlinear" => {
+            let a = frame.rotation + if plan.vertical { std::f64::consts::FRAC_PI_2 } else { 0.0 };
+            Vec2::new(a.cos(), a.sin())
+        }
+        _ => (p2 - p1).normalized(),
+    };
+    let n = dir.perp();
+    let (e1, e2) = (p1 + n * (c - p1).dot(n), p2 + n * (c - p2).dot(n));
+    vec![line(p1, e1), line(p2, e2), line(e1, e2)]
+}
+
 struct DimM {
     what: What,
     crane: Option<Handle>,
@@ -427,6 +463,9 @@ impl Interactive for DimM {
             None => Prompt::new("Select crane", Accept::POINT),
             Some(_) => Prompt::new("Specify dimension line location", Accept::POINT),
         }
+    }
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        self.crane.map(|c| ghost(s, c, self.what, cursor)).unwrap_or_default()
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         if matches!(i, Input::Cancel) {
