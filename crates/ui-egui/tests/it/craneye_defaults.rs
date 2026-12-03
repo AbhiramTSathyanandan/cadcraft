@@ -132,3 +132,39 @@ fn the_about_window_has_no_contributors_or_models_tab() {
         assert!(h.query_by_label(tab).is_none(), "the About window still offers {tab}");
     }
 }
+
+/// The text painted in one frame on `ctx`, with where each piece sits.
+fn frame_text(app: &mut CadApp, ctx: &egui::Context) -> Vec<(String, egui::Pos2)> {
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(s) => out.push((s.galley.text().to_string(), s.pos)),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), ..Default::default() };
+    let mut output = ctx.run_ui(input, |ui| {
+        app.logic(ui.ctx());
+        app.ui(ui);
+    });
+    output.textures_delta.clear();
+    let mut out = Vec::new();
+    for s in &output.shapes {
+        collect(&s.shape, &mut out);
+    }
+    out
+}
+
+/// The web shows the first frame until the next input: if that frame were laid out with other fonts
+/// than the next, the first click would be resolved against widgets that then move (a lost click,
+/// or a tool other than the one under the pointer). The first frame is laid out as the next one.
+#[test]
+fn the_first_frame_is_laid_out_as_the_next() {
+    let ctx = egui::Context::default();
+    cadcraft_ui_egui::framework::install_headless(&ctx);
+    let mut a = CadApp::new(Session::new(), Services::default());
+    let first = frame_text(&mut a, &ctx);
+    let second = frame_text(&mut a, &ctx);
+    let moved: Vec<_> = first.iter().zip(&second).filter(|(a, b)| a != b).take(5).collect();
+    assert!(first.len() == second.len() && moved.is_empty(), "the second frame moved text: {} -> {} pieces, {moved:?}", first.len(), second.len());
+}
