@@ -265,6 +265,31 @@ fn zone_buttons_are_in_site_and_named() {
     );
 }
 
+#[test]
+fn lift_plan_group_has_dims_and_clearance() {
+    let group = LIFT
+        .iter()
+        .find(|(name, _, _)| *name == "Lift plan")
+        .map(|(_, large, small)| large.iter().chain(small.iter()).copied().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let dims: Vec<_> = group.iter().filter(|(_, cmd, _)| cmd.starts_with("lift.dim.")).collect();
+    assert_eq!(dims.len(), 6, "the six lift dimensions");
+    for (_, cmd, tip) in &dims {
+        assert!(tip.contains("does not follow"), "{cmd}: {tip}");
+    }
+    let clearance = group.iter().find(|(_, cmd, _)| *cmd == "dimaligned").unwrap_or_else(|| panic!("no Clearance button"));
+    assert!(clearance.2.starts_with("Clearance"), "{:?}", clearance.2);
+    assert!(group_icon("Lift plan").is_some());
+    let mut h = harness();
+    h.get_by_role_and_label(Role::Button, clearance.2).click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some("dimaligned"));
+    let mut h = harness();
+    h.get_by_role_and_label(Role::Button, dims[0].2).click();
+    steps(&mut h, 3);
+    assert_eq!(running(&h).as_deref(), Some(dims[0].1));
+}
+
 // ---------- Task 3.2c: lift grips on the canvas ----------
 
 fn place_selected(h: &mut Harness<'_, CadApp>, p: serde_json::Value) -> Handle {

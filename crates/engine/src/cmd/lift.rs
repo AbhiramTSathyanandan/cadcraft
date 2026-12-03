@@ -13,6 +13,7 @@
 //! its type filled in, and an interactive machine that asks for the view, point and rotation.
 
 mod attach;
+mod dim;
 pub(crate) mod follow;
 mod grip;
 mod parts;
@@ -67,6 +68,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(attach::specs());
     v.extend(rig::specs());
     v.extend(zone::specs());
+    v.extend(dim::specs());
     v
 }
 

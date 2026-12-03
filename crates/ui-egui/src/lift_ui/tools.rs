@@ -11,7 +11,7 @@
 use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 
 use crate::icons::Icon;
-use crate::icons::lift_icons::{LiftIcon, ZoneKind};
+use crate::icons::lift_icons::{DimWhat, LiftIcon, ZoneKind};
 
 type Tool = (Icon, &'static str, &'static str);
 
@@ -113,6 +113,19 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (part(LiftIcon::Zone(ZoneKind::Exclusion)), "lift.zone.exclusion", "Exclusion zone (does not follow later edits)"),
         ],
     ),
+    (
+        "Lift plan",
+        &[],
+        &[
+            (part(LiftIcon::Dim(DimWhat::Radius)), "lift.dim.radius", "Radius dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::BoomLength)), "lift.dim.boom_length", "Boom length dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::BoomAngle)), "lift.dim.boom_angle", "Boom angle dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::JibAngle)), "lift.dim.jib_angle", "Jib angle dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::HookHeight)), "lift.dim.hook_height", "Hook height dimension (does not follow later edits)"),
+            (part(LiftIcon::Dim(DimWhat::TailSwing)), "lift.dim.tail_swing", "Tail swing dimension (does not follow later edits)"),
+            (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
+        ],
+    ),
 ];
 
 /// The icon on a lift group's header (a representative member); `None` for every other group,
@@ -125,6 +138,7 @@ pub fn group_icon(name: &str) -> Option<Icon> {
         "Rigging" => Some(rigging(RiggingKind::Sling2Leg)),
         "Loads" => Some(load(LoadShape::Box)),
         "Site" => Some(site(SiteKind::Building)),
+        "Lift plan" => Some(part(LiftIcon::Dim(DimWhat::Radius))),
         _ => None,
     }
 }

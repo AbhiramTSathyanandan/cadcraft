@@ -221,3 +221,5 @@ UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
 | `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.2) | "Rig a load" under a `# craneye:` line at the end | `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog. |
 | `crates/engine/tests/it/main.rs` (Phase 5, Task 5.4) | `mod lift_zone;` | The tests of `lift.zone`, new file. |
 | `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.4) | "Lift Zone", "Swing zone", "Exclusion zone" under a `# craneye:` line at the end | Every command label must be in the Chinese catalog. |
+| `crates/engine/tests/it/main.rs` (Phase 5, Task 5.5) | `mod lift_dim;` | The tests of `lift.dim`, new file. |
+| `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.5) | The seven lift dimension labels under a `# craneye:` line at the end | Every command label must be in the Chinese catalog. |
