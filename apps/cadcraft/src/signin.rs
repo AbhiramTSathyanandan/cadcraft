@@ -78,7 +78,7 @@ impl SignInScreen {
                         action = ScreenAction::OpenUrl(format!("{}/forgot-password", self.web_url));
                     }
                     if ui.add_enabled(!busy, egui::Link::new(tl!("Create an account on the Craneye website"))).clicked() {
-                        action = ScreenAction::OpenUrl(self.web_url.clone());
+                        action = ScreenAction::OpenUrl(format!("{}/signup", self.web_url));
                     }
                     ui.add_space(8.0);
                     if ui.button(tl!("Quit")).clicked() {
@@ -298,6 +298,17 @@ mod tests {
         h.state_mut().screen.focus_email();
         h.run_steps(3);
         assert!(h.get_by_label("Email").is_focused(), "keys would go to the editor below");
+    }
+
+    #[test]
+    fn create_an_account_opens_the_sign_up_page() {
+        let mut h = harness(Notice::Need(NeedReason::NotSignedIn), false);
+        h.get_by_label("Create an account on the Craneye website").click();
+        h.run_steps(2);
+        match h.state_mut().last.take() {
+            Some(ScreenAction::OpenUrl(url)) => assert_eq!(url, "https://web.test/signup"),
+            _ => panic!("the link opened nothing"),
+        }
     }
 
     #[test]
