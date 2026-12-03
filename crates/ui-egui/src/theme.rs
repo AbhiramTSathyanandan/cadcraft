@@ -510,6 +510,18 @@ pub fn snap_marker_half() -> f32 {
     CANVAS.with(Cell::get).snap_marker / 2.0
 }
 
+/// craneye: the area around the sheet on a layout: upstream's grey in Dark, a light grey in Light
+/// (owner ruling 2026-12-03: Light is light all over).
+pub fn paper_surround() -> Color32 {
+    if active() == Theme::Light { Color32::from_rgb(0xd5, 0xd9, 0xde) } else { Color32::from_rgb(0x50, 0x57, 0x63) }
+}
+
+/// craneye: text drawn on `bg` in canvas ink: the light canvas ink on a dark ground, the dark one
+/// on a light ground (the viewport label over a layout's surround).
+pub fn ink_on(bg: Color32) -> Color32 {
+    if luminance(bg) > 0.5 { Color32::from_rgb(0x47, 0x50, 0x5c) } else { Tokens::DARK.canvas_ink }
+}
+
 /// Relative luminance of `c` (0 black … 1 white).
 pub fn luminance(c: Color32) -> f32 {
     (0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b())) / 255.0
@@ -1722,5 +1734,21 @@ mod tests {
         if super::cjk_font().is_some() {
             assert!(first.1.iter().any(|(name, ..)| name.starts_with("system-cjk-")), "{:?}", first.1);
         }
+    }
+
+    // craneye: a layout's surround follows the theme, and the viewport label reads on it.
+    #[test]
+    fn the_layout_surround_follows_the_theme_and_its_label_reads() {
+        let before = super::active();
+        super::set_active(egui::Theme::Dark);
+        assert_eq!(super::paper_surround(), egui::Color32::from_rgb(0x50, 0x57, 0x63), "Dark keeps upstream's surround");
+        super::set_active(egui::Theme::Light);
+        assert!(super::luminance(super::paper_surround()) > 0.7, "Light's surround is light");
+        let s = super::paper_surround();
+        assert!(contrast(super::ink_on(s), s) >= 4.5, "Light: the label on the surround is {:.2}:1", contrast(super::ink_on(s), s));
+        // Dark draws the label as before, in the dark canvas's ink.
+        super::set_active(egui::Theme::Dark);
+        assert_eq!(super::ink_on(super::paper_surround()), super::Tokens::DARK.canvas_ink);
+        super::set_active(before);
     }
 }
