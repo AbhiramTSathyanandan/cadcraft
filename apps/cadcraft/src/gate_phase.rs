@@ -54,9 +54,10 @@ pub(crate) fn message(notice: &Notice) -> Option<String> {
         }
         Notice::Need(NeedReason::KeychainUnavailable(detail)) | Notice::SignInFailed(SignInError::Keychain(detail)) => keychain(detail),
         Notice::Blocked(reason) | Notice::SignInFailed(SignInError::Blocked(reason)) => match reason {
-            BlockReason::MemberSuspended(m) if !m.trim().is_empty() => m.clone(),
+            // The app's own words: the server's text is for the log (it is written for the web app).
             BlockReason::MemberSuspended(_) => tl!("Your access to this workspace is suspended. Contact the workspace owner.").to_string(),
-            BlockReason::NotAllowed(m) if !m.trim().is_empty() => m.clone(),
+            BlockReason::FieldCrew => tl!("This account is a field-crew account and cannot use Craneye CAD.").to_string(),
+            BlockReason::NoWorkspace => tl!("This account has no Craneye workspace.").to_string(),
             BlockReason::NotAllowed(_) => tl!("This account cannot use Craneye CAD.").to_string(),
         },
         Notice::SignInFailed(SignInError::NoNetwork) => tl!("Craneye CAD needs an internet connection to sign in.").to_string(),
@@ -130,6 +131,8 @@ mod tests {
             Notice::Blocked(BlockReason::MemberSuspended(String::new())),
             Notice::Blocked(BlockReason::NotAllowed(String::new())),
             Notice::SignInFailed(SignInError::NoNetwork),
+            Notice::Blocked(BlockReason::FieldCrew),
+            Notice::Blocked(BlockReason::NoWorkspace),
         ];
         let texts: Vec<String> = notices.iter().map(|n| message(n).unwrap_or_default()).collect();
         for (i, t) in texts.iter().enumerate() {
@@ -140,6 +143,17 @@ mod tests {
         }
         assert!(texts[2].contains("clock"));
         assert!(texts[6].contains("internet"));
+    }
+
+    #[test]
+    fn refusals_use_the_apps_own_words() {
+        let server = "Field accounts can only use the field app API.";
+        let shown = message(&Notice::Blocked(BlockReason::NotAllowed(server.into()))).unwrap_or_default();
+        assert!(!shown.contains("field app API"), "{shown}");
+        let shown = message(&Notice::Blocked(BlockReason::MemberSuspended("server words".into()))).unwrap_or_default();
+        assert!(!shown.contains("server words") && shown.contains("suspended"), "{shown}");
+        assert!(message(&Notice::Blocked(BlockReason::FieldCrew)).unwrap_or_default().contains("field-crew"));
+        assert!(message(&Notice::Blocked(BlockReason::NoWorkspace)).unwrap_or_default().contains("no Craneye workspace"));
     }
 
     #[test]

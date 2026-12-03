@@ -61,8 +61,28 @@ pub enum NeedReason {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlockReason {
+    /// The membership is suspended (the server's text, for the log).
     MemberSuspended(String),
+    /// A field-crew account: the field app only.
+    FieldCrew,
+    /// The account belongs to no Craneye workspace.
+    NoWorkspace,
+    /// Refused for another reason (the server's text, for the log).
     NotAllowed(String),
+}
+
+/// Why whoami refused, from its 403 text. The app shows its own words for each reason; the
+/// server's text goes to the log.
+fn refusal(message: String) -> BlockReason {
+    log::info!("the Craneye API refused this account: {message}");
+    let lower = message.to_lowercase();
+    if lower.contains("field") {
+        BlockReason::FieldCrew
+    } else if lower.contains("no active workspace") || lower.contains("no workspace") {
+        BlockReason::NoWorkspace
+    } else {
+        BlockReason::NotAllowed(message)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +122,7 @@ fn verdict(deps: &Deps, access: &Secret) -> Verdict {
         Err(ApiError::Unreachable) => Verdict::Unreachable,
         Err(ApiError::Unauthenticated { .. }) => Verdict::Revoked,
         Err(ApiError::Suspended { message }) => Verdict::Blocked(BlockReason::MemberSuspended(message)),
-        Err(ApiError::Forbidden { message }) => Verdict::Blocked(BlockReason::NotAllowed(message)),
+        Err(ApiError::Forbidden { message }) => Verdict::Blocked(refusal(message)),
     }
 }
 

@@ -85,10 +85,19 @@ fn suspended_member_cannot_reopen_offline_afterwards() {
 }
 
 #[test]
-fn not_allowed_is_blocked_with_server_message() {
-    let m = "No active workspace on this account. Sign in again.";
-    let (deps, _, _) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(403, &api_error("forbidden", m))]);
-    assert_eq!(gate(t0(), &deps), Gate::Blocked(BlockReason::NotAllowed(m.into())));
+fn refused_accounts_are_blocked_with_the_reason() {
+    let cases = [
+        (api_error("forbidden", "No active workspace on this account. Sign in again."), BlockReason::NoWorkspace),
+        (api_error("forbidden", "Field accounts can only use the field app API."), BlockReason::FieldCrew),
+        (api_error("forbidden", "Removed from this workspace."), BlockReason::NotAllowed("Removed from this workspace.".into())),
+    ];
+    for (body, reason) in cases {
+        let (deps, _, store) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(403, &body)]);
+        assert_eq!(gate(t0(), &deps), Gate::Blocked(reason));
+        assert_eq!(store.load().unwrap(), None);
+    }
+    let (deps, _, _) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(200, r#"{"user":{"id":"u"},"tenant":null}"#)]);
+    assert_eq!(gate(t0(), &deps), Gate::Blocked(BlockReason::NoWorkspace));
 }
 
 #[test]
