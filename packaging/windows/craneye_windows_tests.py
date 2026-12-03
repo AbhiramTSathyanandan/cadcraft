@@ -55,5 +55,18 @@ class CraneyeWindowsPackaging(unittest.TestCase):
         self.assertLess(text.index("CRANEYE_STAGE is required"), text.index("cargo build"))
 
 
+    def test_the_cli_is_not_in_the_installer_or_zip(self):
+        # Ruling 3: the CLI is the product without the sign-in, so no Windows package ships it.
+        wxs = read(os.path.join(HERE, "cadcraft.wxs"))
+        self.assertNotRegex(wxs, r"(?i)cadcraft-cli|CadcraftCli")
+        policy = read(os.path.join(HERE, "install-policy.json"))
+        self.assertNotIn("cadcraft-cli", policy)
+        for line in read(os.path.join(HERE, "package.ps1")).splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            self.assertNotIn("cadcraft-cli", line, line)
+        self.assertRegex(read(os.path.join(HERE, "package.ps1")), r"cargo build --release --locked -p cadcraft --target")
+
+
 if __name__ == "__main__":
     unittest.main()
