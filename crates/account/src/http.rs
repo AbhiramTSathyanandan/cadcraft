@@ -104,14 +104,26 @@ impl Http for UreqHttp {
     }
 }
 
-/// Whether a log record may be kept. The HTTP and TLS crates hex-dump raw request and response
-/// bytes (headers, tokens, passwords) at trace level, so their records below Info are dropped. Any
-/// logger in a process that signs in must apply this (the app's does, in `logging.rs`).
+/// The crates that carry tokens or passwords: HTTP and TLS (they hex-dump raw request and response
+/// bytes at trace level) and the keychain stores (they handle the stored session).
+const QUIET: [&str; 10] = [
+    "ureq",
+    "rustls",
+    "webpki",
+    "http",
+    "keyring",
+    "apple_native_keyring_store",
+    "windows_native_keyring_store",
+    "security_framework",
+    "zbus",
+    "secret_service",
+];
+
+/// Whether a log record may be kept: records of the crates in [`QUIET`] below Info are dropped.
+/// Any logger in a process that signs in must apply this (the app's does, in `logging.rs`).
 pub fn log_allowed(target: &str, level: log::Level) -> bool {
-    let transport = ["ureq", "rustls", "webpki", "http"]
-        .iter()
-        .any(|t| target == *t || target.starts_with(&format!("{t}_")) || target.starts_with(&format!("{t}::")));
-    !transport || level <= log::Level::Info
+    let quiet = QUIET.iter().any(|t| target.strip_prefix(t).is_some_and(|rest| rest.is_empty() || rest.starts_with('_') || rest.starts_with("::")));
+    !quiet || level <= log::Level::Info
 }
 
 /// Statuses that mean "the server could not answer now": a gateway or overload error is never

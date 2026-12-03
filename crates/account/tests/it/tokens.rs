@@ -15,19 +15,24 @@ const ACCESS: &str = "AT-SECRET-123";
 const REFRESH: &str = "RT-SECRET-456";
 const PASSWORD: &str = "PW-SECRET-789";
 
-struct Capture(Mutex<Vec<String>>);
+/// Every record at every level, with its target and level, so the test can apply `log_allowed` as
+/// the app's logger does and also see what that drops.
+struct Capture(Mutex<Vec<(String, log::Level, String)>>);
 
 impl log::Log for Capture {
-    /// Everything, at every level, except what `log_allowed` drops (as the app's logger does).
-    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
-        cadcraft_account::log_allowed(m.target(), m.level())
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
     }
     fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            self.0.lock().unwrap().push(format!("{} {}", record.target(), record.args()));
-        }
+        self.0.lock().unwrap().push((record.target().to_string(), record.level(), record.args().to_string()));
     }
     fn flush(&self) {}
+}
+
+/// What the app's logger would write.
+fn kept_lines(capture: &Capture) -> String {
+    let records = capture.0.lock().unwrap();
+    records.iter().filter(|(t, l, _)| cadcraft_account::log_allowed(t, *l)).map(|(t, _, m)| format!("{t} {m}")).collect::<Vec<_>>().join("\n")
 }
 
 fn captured() -> &'static Capture {
@@ -46,7 +51,8 @@ fn assert_clean(what: &str, text: &str) {
     }
 }
 
-/// One HTTP/1.1 answer from a local socket, carrying a token body.
+/// A local socket that answers a TLS handshake with a plain HTTP reply carrying the tokens, so the
+/// real transport runs its TLS code and fails there.
 fn local_stub() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -59,7 +65,7 @@ fn local_stub() -> String {
                 write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
     });
-    format!("http://{addr}/auth/v1/token?grant_type=password")
+    format!("https://{addr}/auth/v1/token?grant_type=password")
 }
 
 #[test]
@@ -87,7 +93,7 @@ fn tokens_never_written_to_prefs_or_logs() {
     let Gate::Allow(signed_in) = online else { panic!("{online:?}") };
     sign_out(&deps, Some(&signed_in));
 
-    // The real transport, against a local socket.
+    // The real transport, through its TLS code, against a local socket.
     let req = Request {
         method: Method::Post,
         url: local_stub(),
@@ -95,12 +101,27 @@ fn tokens_never_written_to_prefs_or_logs() {
         body: Some(Secret::new(format!(r#"{{"email":"a@b.test","password":"{PASSWORD}"}}"#))),
     };
     assert_clean("Request", &format!("{req:?}"));
-    assert!(UreqHttp::new().send(req).is_err(), "plain http is refused");
+    assert!(UreqHttp::new().send(req).is_err(), "the handshake with a non-TLS server fails");
 
-    let lines = capture.0.lock().unwrap().join("\n");
-    // The transport's trace hex dump is what `log_allowed` keeps out.
-    assert!(!cadcraft_account::log_allowed("ureq_proto::util", log::Level::Trace));
-    assert_clean("the log", &lines);
+    let tls_records = capture.0.lock().unwrap().iter().filter(|(t, _, _)| t.starts_with("rustls") || t.starts_with("ureq")).count();
+    assert!(tls_records > 0, "the transport's TLS path logged nothing, so this test proves nothing");
+    assert_clean("the log", &kept_lines(capture));
+    // What the HTTP, TLS and keychain crates log below Info never reaches the app's log.
+    for target in [
+        "ureq_proto::util",
+        "rustls::conn",
+        "keyring",
+        "keyring_core::api",
+        "apple_native_keyring_store",
+        "windows_native_keyring_store",
+        "zbus_secret_service_keyring_store",
+        "security_framework::os",
+        "zbus::connection",
+        "secret_service::blocking",
+    ] {
+        assert!(!cadcraft_account::log_allowed(target, log::Level::Debug), "{target}");
+        assert!(cadcraft_account::log_allowed(target, log::Level::Warn), "{target} warnings still show");
+    }
 
     // No eframe: the crate cannot write to the app's preference storage.
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
