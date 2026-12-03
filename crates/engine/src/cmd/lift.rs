@@ -28,8 +28,9 @@ mod zone;
 pub use grip::lift_grips;
 
 use cadcraft_doc::lift::{
-    CraneParams, CraneType, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, LoadShape, RiggingKind, RiggingParams, SiteParams,
-    SuperliftKind, SuperliftParams, View, anchors, metres_scale,
+    CraneDims, CraneParams, CraneType, DimField, JibKind, JibParams, LIFT_VERSION, LiftKind, LiftParams, LoadParams, LoadShape, RiggingKind,
+    RiggingParams, SiteParams, SuperliftKind, SuperliftParams, View, anchors, clamped_dims, dim_limits, dim_range, dims_not_used, effective_dims,
+    metres_scale,
 };
 use cadcraft_doc::{Drawing, EntityKind, Handle};
 use cadcraft_geom::{Vec2, Vec3};
@@ -55,12 +56,14 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         CommandSpec::new(SET, "Change Lift Object", run_set).params(
             "{handle, params: only the fields to change, as lift.inspect returns them (lengths in metres, angles in degrees; view and craneType may \
-             change too, a new crane type starting from its own defaults)} → {handle}",
+             change too, a new crane type starting from its own defaults; a crane's own dimensions under dims, such as {dims: {boomPivotHeightM: 3.1}}, \
+             each one the type uses (lift.inspect's effectiveDims lists them), null to go back to the type's default)} → {handle}",
         ),
         CommandSpec::new(INSPECT, "Inspect Lift Object", run_inspect)
             .params(
                 "{handle} → {handle, params (lengths in metres, angles in degrees; craneType in its camelCase form, such as allTerrain), anchors: {slewCentre, boomPivot, boomTip, jibTip, hook: [x, y] \
-                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM, rearReachM (the tail swing, or a superlift tray behind it when farther): metres}, attachedTo: the crane or rigging it hangs from (handle) or null}",
+                 in drawing units and world coordinates (the reference's position, rotation and scale applied), radiusM, tailSwingM, rearReachM (the tail swing, or a superlift tray behind it when farther): metres}, attachedTo: the crane or rigging it hangs from (handle) or null, \
+                 effectiveDims (cranes: every dimension the type uses, as drawn, metres), clamped (cranes: the dims given that are drawn at another value)}",
             )
             .noundo(),
     ];
@@ -153,6 +156,7 @@ fn optional_template(key: &str) -> Option<Value> {
     match key {
         "jib" => serde_json::to_value(JibParams { kind: JibKind::default(), length_m: 0.0, offset_deg: 0.0 }).ok(),
         "superlift" => serde_json::to_value(SuperliftParams { kind: SuperliftKind::default(), mast_m: 0.0, radius_m: 0.0 }).ok(),
+        "dims" => serde_json::to_value(CraneDims::default()).ok(),
         _ => None,
     }
 }
@@ -212,9 +216,106 @@ fn merged(cmd: &str, current: &LiftParams, patch: &Value) -> Result<LiftParams> 
         let now = body.get("type").and_then(Value::as_str).unwrap_or("lift object");
         return Err(bad(cmd, format!("a {now} cannot become another kind of lift object (`type`); place a new one")));
     }
+    if let LiftKind::Crane(c) = &kind {
+        body.entry("dims").or_insert(Value::Null);
+        replaced_dims(c, &mut patch);
+    }
     merge_into(cmd, &mut body, &patch, "")?;
     let kind: LiftKind = serde_json::from_value(Value::Object(body)).map_err(|e| bad(cmd, format!("`params`: {e}")))?;
+    if let LiftKind::Crane(c) = &kind {
+        dims_refusal(cmd, c)?;
+    }
     Ok(LiftParams { version: LIFT_VERSION, view, kind }.clamped())
+}
+
+/// The fields a crane dimension stands for (`chassis.lengthM` for a carrier length), and the
+/// dimensions that stand for each.
+const STANDS_FOR: [(&str, &str, &[DimField]); 9] = [
+    ("chassis", "lengthM", &[DimField::CarrierLength, DimField::BodyLength, DimField::TrackLength, DimField::FrontBody, DimField::RearBody]),
+    ("chassis", "widthM", &[DimField::CarrierWidth]),
+    ("chassis", "axles", &[DimField::Axles]),
+    ("chassis", "trackGaugeM", &[DimField::TrackGauge]),
+    ("chassis", "trackShoeM", &[DimField::TrackShoe]),
+    ("chassis", "mastHeightM", &[DimField::MastHeight]),
+    ("counterweight", "counterJibM", &[DimField::CounterJib]),
+    ("superlift", "radiusM", &[DimField::SuperliftRadius]),
+    ("superlift", "mastM", &[DimField::SuperliftMast]),
+];
+
+/// A size typed directly (`chassis.lengthM`) replaces the engineer's dimension that stood for it
+/// (`dims.carrierLengthM`), unless the same request gives that dimension too: the dimension would
+/// otherwise put the size back. A spider's track length is its own size and stays.
+fn replaced_dims(c: &CraneParams, patch: &mut Map<String, Value>) {
+    let Some(dims) = c.dims.as_deref() else { return };
+    let spider = c.crane_type == CraneType::MiniSpider;
+    let mut cleared = Vec::new();
+    // Taking the superlift off takes its sizes with it.
+    if patch.get("superlift").is_some_and(Value::is_null) {
+        cleared.extend([DimField::SuperliftRadius, DimField::SuperliftMast].into_iter().filter(|f| dims.get(*f).is_some()).map(DimField::name));
+    }
+    for (group, key, fields) in STANDS_FOR {
+        if patch.get(group).and_then(|g| g.get(key)).is_none() {
+            continue;
+        }
+        for f in fields.iter().filter(|f| dims.get(**f).is_some() && !(spider && **f == DimField::TrackLength)) {
+            let named = patch.get("dims").and_then(|d| d.get(f.name())).is_some();
+            if !named {
+                cleared.push(f.name());
+            }
+        }
+    }
+    if cleared.is_empty() {
+        return;
+    }
+    if !patch.get("dims").is_some_and(Value::is_object) {
+        patch.insert("dims".into(), Value::Object(Map::new()));
+    }
+    if let Some(Value::Object(d)) = patch.get_mut("dims") {
+        for name in cleared {
+            d.insert(name.into(), Value::Null);
+        }
+    }
+}
+
+/// Dimensions the crane cannot take, named: ones its type does not use, a front body without its
+/// rear body (together they are the carrier length), a superlift size without a superlift.
+fn dims_refusal(cmd: &str, c: &CraneParams) -> Result<()> {
+    let Some(dims) = &c.dims else { return Ok(()) };
+    let t = camel_name(c.crane_type);
+    if let Some(f) = dims_not_used(c.crane_type, dims).first() {
+        let uses: Vec<&str> = dim_limits(c.crane_type).iter().map(|(g, _)| g.name()).collect();
+        return Err(bad(cmd, format!("`dims.{}` is not used by a {t} crane; it uses {}", f.name(), uses.join(", "))));
+    }
+    if dims.front_body_m.is_some() != dims.rear_body_m.is_some() {
+        return Err(bad(cmd, "`dims.frontBodyM` and `dims.rearBodyM` are given together: together they are the carrier's length"));
+    }
+    if c.superlift.is_none()
+        && let Some(f) = [DimField::SuperliftRadius, DimField::SuperliftMast].into_iter().find(|f| dims.get(*f).is_some())
+    {
+        return Err(bad(cmd, format!("`dims.{}` needs a superlift on the crane (`superlift`)", f.name())));
+    }
+    Ok(())
+}
+
+/// Say which of crane `h`'s own dimensions are drawn at another value than asked, and why: none
+/// is moved silently.
+pub(crate) fn note_clamped_dims(s: &mut Session, h: Handle) {
+    let Some(LiftKind::Crane(c)) = s.doc().ok().and_then(|d| d.lift_of(h)).map(|p| p.kind.clone()) else { return };
+    let t = camel_name(c.crane_type);
+    for d in clamped_dims(&c) {
+        let unit = match d.field.unit() {
+            "" => String::new(),
+            "deg" => "°".to_string(),
+            u => format!(" {u}"),
+        };
+        let why = match dim_range(c.crane_type, d.field) {
+            Some(r) if !(r.min..=r.max).contains(&d.asked) => {
+                format!("outside the drawable range for a {t} crane ({}{unit} to {}{unit})", r.min, r.max)
+            }
+            _ => "further than the crane's own size allows".to_string(),
+        };
+        s.echo(format!("{}: `dims.{}` {}{unit} is {why}; drawn at {:.3}{unit}.", h.hex(), d.field.name(), d.asked, d.drawn));
+    }
 }
 
 /// The lift object `handle` names: an error a user can act on when it is missing, is not a
@@ -269,6 +370,7 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let h = place(s, params, at, rotation)?;
     note_short_legs(s, h);
+    note_clamped_dims(s, h);
     Ok(json!({ "handle": h.hex() }))
 }
 
@@ -345,6 +447,7 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let patch = p.get("params").filter(|v| !v.is_null()).ok_or_else(|| bad(SET, "`params` (the fields to change) is required"))?;
     set(s, h, patch)?;
     note_short_legs(s, h);
+    note_clamped_dims(s, h);
     Ok(json!({ "handle": h.hex() }))
 }
 
@@ -411,10 +514,19 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let a = anchors(lp);
     let attached = d.entity(h).and_then(|e| attach::attachment_of(e)).filter(|at| at.own == h).map(|at| at.to.hex());
+    let (effective, clamped) = match &lp.kind {
+        LiftKind::Crane(c) => (
+            Value::Object(effective_dims(c).into_iter().map(|(f, v)| (f.name().to_string(), json!(v))).collect()),
+            json!(clamped_dims(c).iter().map(|d| d.field.name()).collect::<Vec<_>>()),
+        ),
+        _ => (Value::Null, Value::Null),
+    };
     Ok(json!({
         "handle": h.hex(),
         "params": params_value(lp),
         "attachedTo": attached,
+        "effectiveDims": effective,
+        "clamped": clamped,
         "anchors": {
             "slewCentre": world(a.slew_centre)?,
             "boomPivot": world(a.boom_pivot)?,

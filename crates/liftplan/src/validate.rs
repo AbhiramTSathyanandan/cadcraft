@@ -821,6 +821,7 @@ impl Walker {
 /// The rules that depend on the crane type and on how the parts of the file refer to each other.
 mod checks {
     use super::{BTreeMap, BTreeSet, CraneType, JibKind, Map, Range, Steps, Value, Walker, child, index, limits};
+    use cadcraft_lift::{DimField, dim_limits, dim_range};
 
     /// What the later checks need to know about one crane.
     struct CraneInfo {
@@ -872,6 +873,10 @@ mod checks {
             });
             if let Some(cfg) = cfg {
                 configuration(w, &child(&at, "configuration"), cfg, t);
+            }
+            if let Some(d) = c.get("dims").and_then(Value::as_object) {
+                let superlift = cfg.and_then(|m| m.get("superlift")).is_some_and(Value::is_object);
+                dims(w, &child(&at, "dims"), d, t, superlift);
             }
             out.entry(id.to_string()).or_insert(CraneInfo { t, jib });
         }
@@ -940,6 +945,30 @@ mod checks {
         }
         if let Some(o) = cfg.get("outriggers").and_then(Value::as_object) {
             outriggers(w, &child(at, "outriggers"), o, t);
+        }
+    }
+
+    /// The engineer's dimensions: each one the type uses, within its drawable range; a front body
+    /// with its rear body (together they are the carrier length); superlift sizes with a superlift.
+    fn dims(w: &mut Walker, at: &str, d: &Map<String, Value>, t: CraneType, superlift: bool) {
+        let name = type_name(t);
+        for (key, v) in d {
+            let Some(f) = DimField::from_name(key) else { continue };
+            let here = child(at, key);
+            let Some(r) = dim_range(t, f) else {
+                let uses: Vec<&str> = dim_limits(t).iter().map(|(g, _)| g.name()).collect();
+                w.push("not_used_by_type", &here, format!("`{key}` is not used by a {name} crane; it uses {}", uses.join(", ")));
+                continue;
+            };
+            if let Some(x) = v.as_f64() {
+                range(w, &here, key, x, r, t, f.unit());
+            }
+            if matches!(f, DimField::SuperliftRadius | DimField::SuperliftMast) && !superlift {
+                w.push("needs_option", &here, format!("`{key}` needs a superlift in the crane's configuration"));
+            }
+        }
+        if d.contains_key("frontBodyM") != d.contains_key("rearBodyM") {
+            w.push("missing_field", at, "`frontBodyM` and `rearBodyM` are given together: together they are the carrier's length".to_string());
         }
     }
 

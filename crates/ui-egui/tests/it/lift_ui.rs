@@ -18,6 +18,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 fn harness() -> Harness<'static, CadApp> {
+    harness_sized(vec2(1600.0, 1000.0))
+}
+
+fn harness_sized(size: egui::Vec2) -> Harness<'static, CadApp> {
     let mut session = Session::empty();
     session.open_drawing(Drawing::new_metric(), "Lift tools", None);
     session.execute("view.set", &json!({"center": [0, 0], "height": 100_000})).unwrap();
@@ -26,7 +30,7 @@ fn harness() -> Harness<'static, CadApp> {
     app.integrated_titlebar = true;
     app.ui.in_window_menu = false;
     app.canvas.zoom_pending = false;
-    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 1000.0)).build_ui_state(
+    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(size).build_ui_state(
         |ui, app: &mut CadApp| {
             app.logic(&ui.ctx().clone());
             app.ui(ui);
@@ -947,4 +951,85 @@ fn a_mobile_tower_angle_grip_is_named_jib_angle() {
     assert!(text.starts_with("Jib angle"), "{text}");
     let a = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
     assert!(describe(h.state(), a, GripId::BoomAngle).unwrap_or_default().starts_with("Boom angle"));
+}
+
+// ---------- Agent MCP Task 2: the engineer's own dimensions in Properties ----------
+
+/// The colours of every painted text that contains `needle`.
+fn text_colours(h: &Harness<'_, CadApp>, needle: &str) -> Vec<egui::Color32> {
+    fn walk(shape: &egui::Shape, needle: &str, out: &mut Vec<egui::Color32>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, needle, out)),
+            egui::Shape::Text(t) if t.galley.text().contains(needle) => {
+                out.extend(t.galley.job.sections.iter().map(|s| s.format.color));
+                out.push(t.fallback_color);
+                out.extend(t.override_text_color);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|s| walk(&s.shape, needle, &mut out));
+    out
+}
+
+fn open_dimensions(h: &mut Harness<'_, CadApp>) {
+    if h.query_by_role_and_label(Role::TextInput, "Boom pivot height (m)").is_none()
+        && h.query_by_role_and_label(Role::TextInput, "Tail swing (m)").is_none()
+    {
+        h.get_by_role_and_label(Role::DisclosureTriangle, "Dimensions").click();
+        steps(h, 3);
+    }
+}
+
+#[test]
+fn dimensions_section_lists_the_types_dims() {
+    use cadcraft_engine::doc::lift::{DimField, dim_limits};
+    let mut h = harness_sized(vec2(1600.0, 2400.0));
+    for (t, name) in [(CraneType::AllTerrain, "all_terrain"), (CraneType::CrawlerLattice, "crawler_lattice"), (CraneType::MiniSpider, "mini_spider")]
+    {
+        place_selected(&mut h, json!({"type": name, "view": "elevation", "at": CRANE_AT}));
+        open_dimensions(&mut h);
+        let uses: Vec<DimField> = dim_limits(t).into_iter().map(|(f, _)| f).collect();
+        for f in DimField::ALL {
+            // A dimension with a Size row of its own (a carrier length) is edited there.
+            let field = h.query_by_role_and_label(Role::TextInput, f.label()).is_some();
+            if !uses.contains(&f) {
+                assert!(!field, "{t:?}: {} is not used by the type", f.label());
+            }
+        }
+        for f in [DimField::BoomPivotHeight, DimField::TailSwing] {
+            assert!(h.query_by_role_and_label(Role::TextInput, f.label()).is_some(), "{t:?}: no {} row", f.label());
+        }
+        let outriggers = h.query_by_role_and_label(Role::TextInput, DimField::OutriggerSpreadTrans.label()).is_some();
+        assert_eq!(outriggers, uses.contains(&DimField::OutriggerSpreadTrans), "{t:?}");
+    }
+    // Typing a dimension sets it through lift.set: one undo step, drawn as typed.
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    open_dimensions(&mut h);
+    let d0 = undo_depth(&h);
+    type_into(&mut h, "Boom pivot height (m)", "3.4");
+    assert_eq!(crane_params(&h, c).dims.and_then(|d| d.boom_pivot_height_m), Some(3.4));
+    assert_eq!(undo_depth(&h), d0 + 1);
+    let pivot = anchor(&mut h, c, "boomPivot");
+    let ground = anchor(&mut h, c, "slewCentre");
+    let k = cadcraft_engine::doc::lift::metres_scale(h.state().session.doc().unwrap().header.i64("INSUNITS", 0));
+    assert!(((pivot.y - ground.y) / k - 3.4).abs() < 1e-6, "the pivot is drawn 3.4 m up");
+}
+
+#[test]
+fn clamped_dim_is_shown_amber_with_the_reason() {
+    // Tall enough that the whole Lift section is painted.
+    let mut h = harness_sized(vec2(1600.0, 2400.0));
+    place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"dims": {"boomPivotHeightM": 50}}}));
+    steps(&mut h, 2);
+    let reason = "outside the drawable range, drawn at";
+    assert!(h.query_by_label_contains(reason).is_some(), "the reason is written, not only coloured");
+    let colours = text_colours(&h, reason);
+    let warn = cadcraft_ui_egui::theme::Tokens::get().warn;
+    assert!(colours.contains(&warn), "in the warning colour: {colours:?}");
+    // In range, no warning.
+    place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"dims": {"boomPivotHeightM": 3.0}}}));
+    open_dimensions(&mut h);
+    assert!(h.query_by_label_contains(reason).is_none());
 }

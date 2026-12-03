@@ -264,3 +264,36 @@ fn errors_are_capped() {
     let p = problems(&with(minimal(), "/cranes", Value::Array(cranes)));
     assert_eq!(p.len(), cadcraft_liftplan::MAX_PROBLEMS, "more than the cap were found, the cap is reported");
 }
+
+#[test]
+fn dims_follow_the_crane_type() {
+    // A dimension the type does not use is refused by name; one outside its drawable range names
+    // the range; a superlift size needs a superlift; the front and rear body come together.
+    let p = problems(&with(example(), "/cranes/0/dims/trackGaugeM", json!(7.0)));
+    assert_eq!(codes_at(&p, "/cranes/0/dims/trackGaugeM"), ["not_used_by_type"], "{p:#?}");
+    assert!(p.iter().any(|q| q.message.contains("trackGaugeM")));
+
+    let r = cadcraft_lift::dim_range(cadcraft_lift::CraneType::AllTerrain, cadcraft_lift::DimField::BoomPivotHeight);
+    let Some(r) = r else { panic!("an all-terrain has a boom pivot height") };
+    let p = problems(&with(example(), "/cranes/0/dims/boomPivotHeightM", json!(r.max * 10.0)));
+    let q: Vec<&Problem> = p.iter().filter(|q| q.pointer == "/cranes/0/dims/boomPivotHeightM").collect();
+    assert_eq!(q.iter().map(|q| q.code).collect::<Vec<_>>(), ["out_of_drawable_range"], "{p:#?}");
+    assert!(q[0].message.contains(&format!("{}", r.min)) && q[0].message.contains(&format!("{}", r.max)), "{}", q[0].message);
+
+    let p = problems(&with(tandem(), "/cranes/0/dims/superliftRadiusM", json!(15.0)));
+    assert_eq!(codes_at(&p, "/cranes/0/dims/superliftRadiusM"), ["needs_option"], "{p:#?}");
+    let v = with(with(tandem(), "/cranes/0/configuration/superlift", json!({"kind": "tray"})), "/cranes/0/dims/superliftRadiusM", json!(15.0));
+    assert!(problems(&v).is_empty());
+
+    let pnc = with(minimal(), "/cranes/0", json!({"id": "c1", "type": "pickAndCarry", "position": {"at": [0, 0]}, "dims": {"frontBodyM": 3.0}}));
+    let pnc = with(pnc, "/stages/0/cranes/0/pose", json!({"boomAngleDeg": 30}));
+    assert_eq!(codes_at(&problems(&pnc), "/cranes/0/dims"), ["missing_field"]);
+    assert!(problems(&with(pnc, "/cranes/0/dims/rearBodyM", json!(3.5))).is_empty());
+}
+
+#[test]
+fn file_dims_are_the_cad_dims() {
+    let names: Vec<&str> = cadcraft_liftplan::validate::DIMS.fields.iter().map(|f| f.name).collect();
+    let cad: Vec<&str> = cadcraft_lift::DimField::ALL.iter().map(|f| f.name()).collect();
+    assert_eq!(names, cad);
+}

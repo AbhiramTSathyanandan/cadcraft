@@ -13,8 +13,9 @@
 use cadcraft_geom::Vec2;
 
 use super::defaults::{self as d, PNC_LEN};
+use super::dims::given;
 use super::{AFrame, Frame, Hang, slabs_elevation, tail_swing};
-use crate::params::CraneParams;
+use crate::params::{CraneParams, DimField};
 use crate::prim::{Part, Piece, Prim, Sink};
 
 /// Lengths along the carrier scale with its length.
@@ -22,9 +23,20 @@ fn k(c: &CraneParams) -> f64 {
     c.chassis.length_m / PNC_LEN
 }
 
+/// The joint to the front end: the engineer's front body (given with the rear body, which
+/// together make the carrier length), or the class's share.
+pub(crate) fn front_body(c: &CraneParams) -> f64 {
+    given(c, DimField::FrontBody).map_or(d::PNC_JOINT_TO_FRONT * k(c), |v| v.min(c.chassis.length_m))
+}
+
+/// The boom foot pin on the rear body, from the joint: the engineer's, or the class's.
+pub(crate) fn pivot(c: &CraneParams) -> Vec2 {
+    Vec2::new(given(c, DimField::BoomPivotOffset).unwrap_or(d::PNC_PIVOT_X * k(c)), given(c, DimField::BoomPivotHeight).unwrap_or(d::PNC_PIVOT_H))
+}
+
 /// Front and rear ends along x, the joint at 0.
 fn ends(c: &CraneParams) -> (f64, f64) {
-    let front = d::PNC_JOINT_TO_FRONT * k(c);
+    let front = front_body(c);
     (front, front - c.chassis.length_m)
 }
 
@@ -52,7 +64,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
     let (_, rear) = ends(c);
     let o = Vec2::new(0.0, d::PNC_REAR_DECK);
     Frame {
-        pivot: Vec2::new(d::PNC_PIVOT_X * k(c), d::PNC_PIVOT_H),
+        pivot: pivot(c),
         boom_depth: d::PNC_BOOM_DEPTH,
         boom_base: d::PNC_BOOM_BASE,
         // It does not slew: the tail is the counterweight block's far corner from the joint.
@@ -93,8 +105,8 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
 
 /// The boom post on the rear body, carrying the boom foot.
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
-    let x = d::PNC_PIVOT_X * k(c);
-    s.part(Part::Superstructure).rect(Piece::House, x - d::PNC_POST_HALF, d::PNC_REAR_DECK, x + d::PNC_POST_HALF, d::PNC_PIVOT_H);
+    let p = pivot(c);
+    s.part(Part::Superstructure).rect(Piece::House, p.x - d::PNC_POST_HALF, d::PNC_REAR_DECK, p.x + d::PNC_POST_HALF, p.y);
 }
 
 pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
@@ -122,7 +134,7 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
 }
 
 pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
-    let x = d::PNC_PIVOT_X * k(c);
+    let x = pivot(c).x;
     let h = d::PNC_POST_HALF;
     s.part(Part::Superstructure).rect(Piece::House, x - h, -h, x + h, h);
 }

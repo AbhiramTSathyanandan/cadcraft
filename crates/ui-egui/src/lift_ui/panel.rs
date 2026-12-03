@@ -8,7 +8,10 @@
 //! section says so on the command line and the field shows the clamped value.
 
 use cadcraft_engine::doc::Handle;
-use cadcraft_engine::doc::lift::{CraneParams, JibKind, LiftKind, LiftParams, OutriggerPosition, RiggingKind, SiteKind, View, limits};
+use cadcraft_engine::doc::lift::{
+    CraneParams, CraneType, DimField, JibKind, LiftKind, LiftParams, OutriggerPosition, RiggingKind, SiteKind, View, clamped_dims, dim_range,
+    effective_dims, limits,
+};
 use egui::{Sense, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -126,7 +129,12 @@ fn crane_fields(c: &CraneParams, view: View, radius: f64) -> (Vec<Field>, Vec<Fi
     let crawler = open(l.track_gauge);
     let mut size = Vec::new();
     if open(l.chassis_length) {
-        let label = if crawler { "Track length (m)" } else { "Carrier length (m)" };
+        let label = match c.crane_type {
+            // A spider's length is its body's; its tracks are shorter (Dimensions).
+            CraneType::MiniSpider => "Body length (m)",
+            _ if crawler => "Track length (m)",
+            _ => "Carrier length (m)",
+        };
         size.push(Field::new(label, Unit::Metres, c.chassis.length_m, &["chassis", "lengthM"]));
     }
     if open(l.chassis_width) {
@@ -281,7 +289,75 @@ fn band(ui: &mut egui::Ui, title: &str) {
 /// What a field or control asked for, carried out after the rows are drawn.
 enum Act {
     Number(usize, String),
+    Dim(DimField, String),
     Run(&'static str, Value),
+}
+
+/// The engineer's dimensions that have a field of their own in Size or Counterweight (a carrier
+/// length is the chassis length): those rows edit them, so Dimensions lists the others.
+fn has_size_row(t: CraneType, f: DimField) -> bool {
+    match f {
+        DimField::TrackLength => t != CraneType::MiniSpider,
+        DimField::CarrierLength
+        | DimField::CarrierWidth
+        | DimField::Axles
+        | DimField::BodyLength
+        | DimField::TrackGauge
+        | DimField::TrackShoe
+        | DimField::MastHeight
+        | DimField::CounterJib
+        | DimField::SuperliftRadius
+        | DimField::SuperliftMast => true,
+        _ => false,
+    }
+}
+
+fn dim_unit(f: DimField) -> Unit {
+    match f.unit() {
+        "deg" => Unit::Degrees,
+        "" => Unit::Count,
+        _ => Unit::Metres,
+    }
+}
+
+/// The Dimensions section: the crane's own dimensions that have no other row, each editable
+/// (`lift.set {dims}`), and every dimension drawn at another value than asked, in the warning
+/// colour with the reason (never moved silently).
+fn dimensions(ui: &mut egui::Ui, h: Handle, c: &CraneParams, base: egui::Id) -> Option<Act> {
+    let mut act = None;
+    let clamped = clamped_dims(c);
+    let header = egui::CollapsingHeader::new(crate::tl!("Dimensions")).id_salt(("lift-dims", h)).default_open(!clamped.is_empty());
+    header.show(ui, |ui| {
+        for (f, v) in effective_dims(c) {
+            let field = Field { decimals: 2, ..Field::new(f.label(), dim_unit(f), v, &[]) };
+            if !has_size_row(c.crane_type, f) {
+                prop_row(ui, f.label(), |ui| {
+                    let id = base.with(("lift-dim", h, f.name()));
+                    if let Some(text) = edit_field(ui, id, field.shown(v)) {
+                        act = Some(Act::Dim(f, text));
+                    }
+                });
+            }
+            if let Some(d) = clamped.iter().find(|d| d.field == f) {
+                let why = match dim_range(c.crane_type, f) {
+                    Some(r) if !(r.min..=r.max).contains(&d.asked) => crate::tf!(
+                        "{field} {asked}: outside the drawable range, drawn at {value}",
+                        field = crate::i18n::t(field.name()),
+                        asked = field.with_unit(d.asked),
+                        value = field.with_unit(d.drawn)
+                    ),
+                    _ => crate::tf!(
+                        "{field} {asked}: further than the crane's own size allows, drawn at {value}",
+                        field = crate::i18n::t(field.name()),
+                        asked = field.with_unit(d.asked),
+                        value = field.with_unit(d.drawn)
+                    ),
+                };
+                ui.colored_label(Tokens::get().warn, why);
+            }
+        }
+    });
+    act
 }
 
 /// Draw the Lift section when exactly one selected object is a lift object.
@@ -413,6 +489,11 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
     {
         act = Some(Act::Run("lift.set", json!({ "handle": h.hex(), "params": { "counterweight": { "carbody": !c.counterweight.carbody } } })));
     }
+    if let Some(c) = &crane
+        && let Some(a) = dimensions(ui, h, c, base)
+    {
+        act = Some(a);
+    }
     if let LiftKind::Load(l) = &p.kind {
         prop_row(ui, "Label", |ui| {
             let id = base.with(("lift-label", h));
@@ -427,6 +508,15 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
         None => {}
         Some(Act::Run(cmd, params)) => {
             let _ = app.run(cmd, params);
+        }
+        Some(Act::Dim(f, text)) => {
+            let field = Field::new(f.label(), dim_unit(f), 0.0, &[]);
+            match parse(&text, field.unit) {
+                Some(v) => {
+                    let _ = app.run("lift.set", json!({ "handle": h.hex(), "params": { "dims": { f.name(): v } } }));
+                }
+                None => app.session.echo(refusal(&field)),
+            }
         }
         Some(Act::Number(i, text)) => {
             let Some(f) = all.get(i) else { return };

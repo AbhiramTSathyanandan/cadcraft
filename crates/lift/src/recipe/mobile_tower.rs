@@ -12,10 +12,11 @@
 use cadcraft_geom::Vec2;
 
 use super::defaults::{self as d, MT_LEN};
+use super::dims::given;
 use super::outriggers::{self, Style};
 use super::tower::lattice_mast;
 use super::{AFrame, Frame, Hang, slabs_elevation, tail_swing};
-use crate::params::CraneParams;
+use crate::params::{CraneParams, DimField};
 use crate::prim::{Part, Piece, Sink};
 
 /// Lengths along the carrier scale with its length.
@@ -24,8 +25,20 @@ fn k(c: &CraneParams) -> f64 {
 }
 
 /// Front and rear ends along x (slew centre at 0).
+/// The slew centre's distance behind the carrier front: the engineer's, or the class's.
+pub(crate) fn slew_from_front(c: &CraneParams) -> f64 {
+    given(c, DimField::SlewCentreFromFront).map_or(d::MT_SLEW_FROM_FRONT * k(c), |v| v.min(c.chassis.length_m))
+}
+
+/// The turntable's rear edge: the class's, or where its rear corner is the engineer's tail swing
+/// from the slew centre.
+fn house_rear(c: &CraneParams) -> f64 {
+    let hw = d::MT_HOUSE_HALF_W;
+    given(c, DimField::TailSwing).map_or(d::MT_HOUSE_REAR, |t| -(t * t - hw * hw).max(0.0).sqrt())
+}
+
 fn ends(c: &CraneParams) -> (f64, f64) {
-    let front = d::MT_SLEW_FROM_FRONT * k(c);
+    let front = slew_from_front(c);
     (front, front - c.chassis.length_m)
 }
 
@@ -51,8 +64,8 @@ fn tyre_r(c: &CraneParams) -> f64 {
 }
 
 pub(crate) fn style(c: &CraneParams) -> Style {
-    let x = d::MT_OR_LONG / 2.0 * k(c);
-    Style::Box { stations: [x, -x], full_span: d::MT_OR_TRANS }
+    let x = given(c, DimField::OutriggerSpreadLong).map_or(d::MT_OR_LONG / 2.0 * k(c), |s| s / 2.0);
+    Style::Box { stations: [x, -x], full_span: given(c, DimField::OutriggerSpreadTrans).unwrap_or(d::MT_OR_TRANS) }
 }
 
 /// The turntable's top, where the mast stands.
@@ -66,7 +79,7 @@ pub(crate) fn frame(c: &CraneParams) -> Frame {
         pivot: Vec2::new(0.0, c.chassis.mast_height_m),
         boom_depth: d::MT_JIB_DEPTH,
         boom_base: 0.0,
-        tail: tail_swing(d::MT_HOUSE_REAR, d::MT_HOUSE_HALF_W, None),
+        tail: tail_swing(house_rear(c), d::MT_HOUSE_HALF_W, None),
         aframe: AFrame { front_foot: o, back_foot: o, apex: o },
         hang: Hang::Trolley,
     }
@@ -102,7 +115,7 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
     let base = d::MT_DECK;
     let top = turntable_top();
-    s.part(Part::Superstructure).rect(Piece::House, d::MT_HOUSE_REAR, base, d::MT_HOUSE_FRONT, top);
+    s.part(Part::Superstructure).rect(Piece::House, house_rear(c), base, d::MT_HOUSE_FRONT, top);
     // The mast from the turntable to the jib pivot, folding at a hinge half way up.
     // The mast up to the jib root's underside (half the jib's depth below the pivot, square to the
     // luffed jib), capped across: the jib's root corner sits on the cap, at any luff.
@@ -113,7 +126,7 @@ pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
     lattice_mast(Vec2::new(0.0, top), h, d::MT_MAST_W, s);
     s.line(Piece::Mast, Vec2::new(-m, head), Vec2::new(m, head));
     s.circle(Piece::MastHinge, Vec2::new(d::MT_MAST_W / 2.0, top + h / 2.0), d::MT_HINGE_R);
-    slabs_elevation(s, c.counterweight.slabs, d::MT_CW_PER_BLOCK, d::MT_HOUSE_REAR, d::MT_CW_DEPTH, top, d::MT_CW_H);
+    slabs_elevation(s, c.counterweight.slabs, d::MT_CW_PER_BLOCK, house_rear(c), d::MT_CW_DEPTH, top, d::MT_CW_H);
 }
 
 pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
@@ -134,8 +147,8 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
 pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
     let hw = d::MT_HOUSE_HALF_W;
     let m = d::MT_MAST_W / 2.0;
-    s.part(Part::Superstructure).rect(Piece::House, d::MT_HOUSE_REAR, -hw, d::MT_HOUSE_FRONT, hw).rect(Piece::Mast, -m, -m, m, m);
+    s.part(Part::Superstructure).rect(Piece::House, house_rear(c), -hw, d::MT_HOUSE_FRONT, hw).rect(Piece::Mast, -m, -m, m, m);
     if c.counterweight.slabs > 0 {
-        s.part(Part::Counterweight).rect(Piece::Slab, d::MT_HOUSE_REAR, -hw + 0.1, d::MT_HOUSE_REAR + d::MT_CW_DEPTH, hw - 0.1);
+        s.part(Part::Counterweight).rect(Piece::Slab, house_rear(c), -hw + 0.1, house_rear(c) + d::MT_CW_DEPTH, hw - 0.1);
     }
 }
