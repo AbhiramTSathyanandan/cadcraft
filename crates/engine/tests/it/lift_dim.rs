@@ -35,14 +35,28 @@ fn dimension(s: &Session, h: &Value) -> Dimension {
     }
 }
 
-/// The value a dimension shows, in its style's units: the measurement times DIMLFAC for a length,
-/// in degrees for an angle.
+/// The style a dimension is drawn with: its style with its own overrides applied.
+fn effective(s: &Session, d: &Dimension) -> cadcraft_engine::doc::DimStyle {
+    s.doc().unwrap().dim_style(&d.style).cloned().unwrap_or_default().with_overrides(&d.overrides)
+}
+
+/// The value a dimension shows: its text when it carries one (a number and its unit), else the
+/// measurement times the effective DIMLFAC for a length, in degrees for an angle.
 fn shown(s: &Session, d: &Dimension) -> f64 {
-    let lfac = s.doc().unwrap().dim_style(&d.style).map_or(1.0, |st| st.linear_factor);
+    if !d.text.is_empty() {
+        return d.text.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(f64::NAN);
+    }
+    let st = effective(s, d);
     match d.kind {
         DimKind::Angular | DimKind::Angular3P => d.measurement.to_degrees(),
-        _ => d.measurement * lfac,
+        _ => d.measurement * st.linear_factor,
     }
+}
+
+/// A length dimension reads in metres with two decimals as drawn: its effective style.
+fn reads_metres(s: &Session, d: &Dimension) -> bool {
+    let st = effective(s, d);
+    !d.text.is_empty() || (st.post.contains("<>") && st.post.ends_with(" m") && st.decimals == 2)
 }
 
 fn kind_of(d: &Dimension) -> &'static str {
@@ -85,6 +99,9 @@ fn each_what_gives_its_dimension_and_value() {
         let d = dimension(&s, &r["handle"]);
         assert_eq!(kind_of(&d), kinds, "{what}: a {:?}", d.kind);
         assert!((shown(&s, &d) - want).abs() < 1e-6, "{what}: shows {} for {want}", shown(&s, &d));
+        if unit == "m" {
+            assert!(reads_metres(&s, &d), "{what}: does not read in metres: {:?}", effective(&s, &d).post);
+        }
         assert!((r["value"].as_f64().unwrap() - want).abs() < 1e-6, "{what}: reports {}", r["value"]);
         assert_eq!(r["unit"], json!(unit), "{what}");
         let e = s.doc().unwrap().entity(r["handle"].as_str().and_then(Handle::parse_hex).unwrap()).unwrap().clone();
@@ -189,7 +206,13 @@ fn dim_note_says_it_does_not_follow() {
     assert_eq!(asked, "Specify dimension line location");
     s.input(Input::Point(Vec2::new(-20_000.0, 10_000.0))).unwrap();
     assert!(s.running.is_none());
-    assert!(s.log[log..].join("\n").contains("do not follow"), "{:?}", &s.log[log..]);
+    let said = s.log[log..].join("\n");
+    assert!(said.contains("do not follow") && said.contains("Hook height dimension") && said.contains(" m"), "{said}");
+    s.start("lift.dim.boom_angle").unwrap();
+    s.input(Input::Pick(vec![c])).unwrap();
+    let log = s.log.len();
+    s.input(Input::Enter).unwrap();
+    assert!(s.log[log..].join("\n").contains("52.0°"), "{:?}", &s.log[log..]);
 }
 
 fn no_panic(s: &mut Session, id: &str, p: &Value) {
@@ -238,4 +261,123 @@ fn a_lift_dimension_stays_put_when_the_crane_changes() {
     s.execute("move", &json!({"handles": [c.hex()], "delta": [4000, 0]})).unwrap();
     let after = dimension(&s, &r["handle"]);
     assert_eq!((after.p13, after.p14, after.measurement), (before.p13, before.p14, before.measurement), "the dimension followed the crane");
+}
+
+fn real_io() {
+    use cadcraft_engine::cmd::file::{IoHooks, set_io, set_write_as};
+    set_io(IoHooks {
+        read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
+        write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
+        plot: None,
+    });
+    set_write_as(|d, name, o| {
+        cadcraft_io::write_with(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary }).map_err(|e| e.to_string())
+    });
+}
+
+/// A drawing opened from a file (as the ERP sends one back) carries its dimension variables in its
+/// header; a lift dimension still reads in metres, with the right value, as it is drawn.
+#[test]
+fn a_lift_dimension_in_a_reopened_drawing_reads_metres() {
+    for units in [4, 6] {
+        let mut s = Session::new();
+        s.doc_mut().unwrap().header.set_i64("INSUNITS", units);
+        let c = crane(&mut s, "elevation");
+        real_io();
+        let data = s.execute("document.bytes", &json!({"format": "dxf"})).unwrap()["data"].as_str().unwrap().to_string();
+        s.execute("open", &json!({"data": data, "name": "plan.dxf"})).unwrap();
+        let want = inspect(&mut s, c)["anchors"]["radiusM"].as_f64().unwrap();
+        for what in ["radius", "tailSwing"] {
+            let r = dim(&mut s, c, what);
+            let d = dimension(&s, &r["handle"]);
+            let want = if what == "radius" { want } else { r["value"].as_f64().unwrap() };
+            assert!((shown(&s, &d) - want).abs() < 1e-6, "{units} {what}: shows {} for {want}", shown(&s, &d));
+            assert!(reads_metres(&s, &d), "{units} {what}: reads {:?}", effective(&s, &d).post);
+            // As the dimension writes its value (the Properties palette shows the same text).
+            if d.text.is_empty() {
+                let st = effective(&s, &d);
+                let written = cadcraft_render::format_linear_value(d.measurement, &st);
+                assert_eq!(st.post.replace("<>", &written), format!("{want:.2} m"), "{units} {what}: written");
+            }
+        }
+    }
+    // A dimension variable the user set in the drawing does not reach a lift dimension.
+    let mut s = Session::new();
+    s.execute("setvar", &json!({"name": "DIMLFAC", "value": 1})).unwrap();
+    s.execute("setvar", &json!({"name": "DIMDEC", "value": 4})).unwrap();
+    let c = crane(&mut s, "elevation");
+    let want = inspect(&mut s, c)["anchors"]["radiusM"].as_f64().unwrap();
+    let r = dim(&mut s, c, "radius");
+    let d = dimension(&s, &r["handle"]);
+    assert!((shown(&s, &d) - want).abs() < 1e-6 && reads_metres(&s, &d), "after SETVAR: {} {:?}", shown(&s, &d), effective(&s, &d));
+}
+
+/// A "Craneye lift" style made for another unit or edited by hand is put right before it is used.
+#[test]
+fn a_stale_lift_style_is_put_right() {
+    let mut s = Session::new();
+    let c = crane(&mut s, "elevation");
+    dim(&mut s, c, "radius");
+    if let Some(st) = s.doc_mut().unwrap().dim_styles.iter_mut().find(|st| st.name == "Craneye lift") {
+        st.linear_factor = 1.0;
+        st.post = String::new();
+        st.decimals = 4;
+    }
+    let want = inspect(&mut s, c)["anchors"]["radiusM"].as_f64().unwrap();
+    let r = dim(&mut s, c, "radius");
+    let d = dimension(&s, &r["handle"]);
+    assert!((shown(&s, &d) - want).abs() < 1e-6 && reads_metres(&s, &d), "{} {:?}", shown(&s, &d), effective(&s, &d));
+}
+
+/// Turned and mirrored references dimension what lift.inspect reports.
+#[test]
+fn turned_and_mirrored_cranes_dimension_their_own_values() {
+    for (rotation, mirror) in [(30.0, false), (0.0, true), (200.0, true)] {
+        let mut s = Session::new();
+        let c = place(
+            &mut s,
+            json!({"type": "all_terrain", "view": "elevation", "at": [5000, 2000], "rotation": rotation, "params": {"boom": {"angleDeg": 52}, "jib": {"kind": "fixedFly", "lengthM": 12, "offsetDeg": 15}}}),
+        );
+        if mirror {
+            s.doc_mut()
+                .unwrap()
+                .modify_entity(c, |e| {
+                    if let EntityKind::Insert(i) = &mut e.kind {
+                        i.scale.x = -1.0;
+                    }
+                })
+                .unwrap();
+        }
+        let i = inspect(&mut s, c);
+        let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+        let a = &i["anchors"];
+        let boom_len = (pt(&a["boomTip"]) - pt(&a["boomPivot"])).len() / k;
+        for (what, want) in [
+            ("radius", a["radiusM"].as_f64().unwrap()),
+            ("boomLength", boom_len),
+            ("boomAngle", 52.0),
+            ("jibAngle", 15.0),
+            ("tailSwing", a["tailSwingM"].as_f64().unwrap()),
+        ] {
+            let r = dim(&mut s, c, what);
+            let d = dimension(&s, &r["handle"]);
+            assert!((shown(&s, &d) - want).abs() < 1e-6, "rot {rotation} mirror {mirror} {what}: {} vs {want}", shown(&s, &d));
+        }
+    }
+}
+
+#[test]
+fn a_stretched_reference_is_refused() {
+    let mut s = Session::new();
+    let c = crane(&mut s, "elevation");
+    s.doc_mut()
+        .unwrap()
+        .modify_entity(c, |e| {
+            if let EntityKind::Insert(i) = &mut e.kind {
+                i.scale.y = 3.0;
+            }
+        })
+        .unwrap();
+    let e = s.execute("lift.dim", &json!({"crane": c.hex(), "what": "radius"})).unwrap_err().to_string();
+    assert!(e.contains("stretched"), "{e}");
 }
