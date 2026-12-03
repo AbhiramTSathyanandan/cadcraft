@@ -34,6 +34,33 @@ pub fn rebrand(text: &str) -> &str {
     done
 }
 
+/// Names of things that carry the upstream name as an identifier (plot devices and the drafting
+/// font stored in drawings), left as they are wherever text is rebranded.
+const IDENTIFIERS: [&str; 5] = ["CADCraft PDF", "CADCraft PNG", "CADCraft SVG", "CADCraft Stroke", "CADCraft Nightly"];
+
+/// `text` built at run time (an engine or file message, a formatted label) with the upstream
+/// product name shown as [`APP_NAME`]; identifiers ([`IDENTIFIERS`]) are kept. Not cached, unlike
+/// [`rebrand`], since such text varies without bound.
+pub fn shown(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(UPSTREAM_NAME) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut rest = text;
+    while let Some(at) = rest.find(UPSTREAM_NAME) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if IDENTIFIERS.iter().any(|id| tail.starts_with(id)) {
+            out.push_str(UPSTREAM_NAME);
+        } else {
+            out.push_str(APP_NAME);
+        }
+        rest = &tail[UPSTREAM_NAME.len()..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 /// The caption the drawn title row shows: the product name, then the open drawing (or Start).
 pub fn title_row(subtitle: &str) -> String {
     format!("{APP_NAME}      {subtitle}")
@@ -85,6 +112,64 @@ mod tests {
         assert!(checked > 100, "the catalogues were not scanned ({checked} rows)");
         assert!(crate::i18n::tr("en", "About CADCraft").contains(APP_NAME));
         assert!(title_row("drawing.dwg").starts_with(APP_NAME));
+    }
+
+    /// Every string literal the app's UI sources hold that names the upstream product reaches the
+    /// screen through the rebranding (`tl!`, `tr`, `rebrand`, `shown`, or the status and command
+    /// line, which rebrand what they show), or is one of the kept names: identifiers stored in
+    /// drawings and profiles, the Nightly channel's own name, the credit line, log output, ids.
+    #[test]
+    fn every_product_name_the_ui_shows_is_rebranded() {
+        let root = repo_root();
+        let mut files = Vec::new();
+        for dir in ["crates/ui-egui/src", "apps/cadcraft/src", "apps/cadcraft-web/src"] {
+            walk(&root.join(dir), &mut files);
+        }
+        // Text on the line, or the line before (a call split over lines), that shows the literal rebranded.
+        let routed = ["tl!(", "tr(", "tr_menu(", "rebrand(", "shown(", "set_status(", "echo(", "open_failed(", "refuse("];
+        // Kept as they are, and why.
+        let kept = [
+            "eprintln!(",          // the terminal, not the UI
+            "log::",               // the log file
+            "Id::unique(",         // an egui id, never shown
+            "items.insert(",       // native menu labels, set through i18n::tr when shown
+            "(\"ui.",              // UI_COMMANDS labels, shown through i18n::tr
+            "CADCraftData",        // the portable profile folder's name
+            "Application Support", // profile folders
+            "display_name",        // the profile spec's folder identity
+            "STABLE_DIR_NAMES",    // profile folders
+            "CADCraft.app",        // the upstream bundle the profile code must not touch
+            "LocalAppData",        // profile folders
+            "join(\"CADCraft\")",  // profile folders
+            "// craneye: was",     // a note of what a line said before the fork changed it
+        ];
+        let mut offences = Vec::new();
+        for file in files.iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
+            let rel = file.strip_prefix(&root).unwrap_or(file).to_string_lossy().replace('\\', "/");
+            if rel.ends_with("brand.rs") || rel.ends_with("/tests.rs") || rel.contains("/tests/") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(file) else { continue };
+            let mut previous = "";
+            for (n, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("#[cfg(test)]") {
+                    break;
+                }
+                let code = line.trim_start();
+                let named =
+                    code.split('"').skip(1).step_by(2).any(|lit| lit.contains(UPSTREAM_NAME) && !IDENTIFIERS.iter().any(|id| lit.contains(id)));
+                if !code.starts_with("//") && named && !routed.iter().chain(kept.iter()).any(|r| line.contains(r) || previous.contains(r)) {
+                    offences.push(format!("{rel}:{}: {}", n + 1, code));
+                }
+                previous = line;
+            }
+        }
+        assert!(offences.is_empty(), "UI text that would show CADCraft:\n{}", offences.join("\n"));
+        // Messages from below the UI are shown rebranded, identifiers kept.
+        assert_eq!(shown("CADCraft can't change this yet; plot to CADCraft PDF"), "Craneye CAD can't change this yet; plot to CADCraft PDF");
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.set_status("This is a dynamic block; CADCraft keeps it");
+        assert!(app.status.as_ref().is_some_and(|(s, _)| s.contains(APP_NAME) && !s.contains(UPSTREAM_NAME)));
     }
 
     #[test]

@@ -836,7 +836,9 @@ impl CadApp {
     }
 
     pub fn set_status(&mut self, s: impl Into<String>) {
-        self.status = Some((s.into(), now_ms()));
+        // craneye: messages from below the UI (engine, io) name the product as upstream does.
+        let s: String = s.into();
+        self.status = Some((crate::brand::shown(&s).into_owned(), now_ms()));
     }
 
     /// Cancel queued/in-flight screenshots (host exit). Late callbacks write nothing.
@@ -944,9 +946,11 @@ impl CadApp {
     pub fn open_size_error(name: &str, len: u64) -> Option<String> {
         (len > Self::MAX_OPEN_BYTES).then(|| {
             format!(
-                "Open: {name} is {:.1} MB, larger than the {} MB CADCraft opens in the browser",
+                // craneye: product name
+                "Open: {name} is {:.1} MB, larger than the {} MB {} opens in the browser",
                 len as f64 / 1048576.0,
-                Self::MAX_OPEN_BYTES >> 20
+                Self::MAX_OPEN_BYTES >> 20,
+                crate::brand::APP_NAME
             )
         })
     }

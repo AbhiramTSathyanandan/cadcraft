@@ -221,7 +221,8 @@ fn hand_off(stream: &uds_windows::UnixStream, files: &[String]) -> std::io::Resu
     writer.write_all(request(files).as_bytes())?;
     let mut reply = String::new();
     std::io::BufReader::new(stream.take(16)).read_line(&mut reply)?;
-    if reply == "ok\n" { Ok(()) } else { Err(std::io::Error::other("the running CADCraft didn't confirm")) }
+    // craneye: product name
+    if reply == "ok\n" { Ok(()) } else { Err(std::io::Error::other(format!("the running {} didn't confirm", cadcraft_ui_egui::brand::APP_NAME))) }
 }
 
 /// Accept launches on a background thread for as long as the process runs.
