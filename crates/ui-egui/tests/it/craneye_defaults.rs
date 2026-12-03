@@ -106,3 +106,29 @@ fn the_units_drop_downs_have_names_of_their_own() {
         assert_eq!(h.query_all(combo).count(), 1, "{name}: one drop-down, and only one, has this name");
     }
 }
+
+/// The About window shows only what CADCraft is (name, version, description, the credit line
+/// the licence requires, the licence): no Contributors or Models tab (owner's request).
+#[test]
+fn the_about_window_has_no_contributors_or_models_tab() {
+    use egui_kittest::kittest::Queryable;
+    let mut a = app();
+    a.run("new", json!({})).unwrap();
+    a.ui.start_tab = false;
+    a.ui.dialog = Some("about".into());
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1200.0, 800.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            a,
+        );
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("MIT OR Apache-2.0").is_some(), "the About content is not shown");
+    for tab in ["Contributors", "Models"] {
+        assert!(h.query_by_label(tab).is_none(), "the About window still offers {tab}");
+    }
+}

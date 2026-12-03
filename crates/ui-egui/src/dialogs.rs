@@ -349,6 +349,9 @@ fn units(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 }
 
 /// About window with About, Contributors and Models tabs, version, licence and project links.
+/// craneye: whether the About window offers its Contributors and Models tabs (hidden in Craneye CAD).
+const SHOW_CREDIT_TABS: bool = false;
+
 fn about(ctx: &egui::Context, open: &mut bool) {
     let t = Tokens::get();
     let tab_id = egui::Id::unique("about_tab");
@@ -359,15 +362,20 @@ fn about(ctx: &egui::Context, open: &mut bool) {
         .collapsible(false)
         .show(ctx, |ui| {
             let mut tab = ui.data_mut(|d| d.get_temp::<u8>(tab_id)).unwrap_or(0);
-            ui.horizontal(|ui| {
-                for (i, l) in ["About", "Contributors", "Models"].iter().enumerate() {
-                    if ui.selectable_label(tab == i as u8, crate::i18n::t(l)).clicked() {
-                        tab = i as u8;
+            // craneye: the Contributors and Models tabs are hidden (owner's request); only the About content shows.
+            if SHOW_CREDIT_TABS {
+                ui.horizontal(|ui| {
+                    for (i, l) in ["About", "Contributors", "Models"].iter().enumerate() {
+                        if ui.selectable_label(tab == i as u8, crate::i18n::t(l)).clicked() {
+                            tab = i as u8;
+                        }
                     }
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(tab_id, tab));
-            ui.separator();
+                });
+                ui.data_mut(|d| d.insert_temp(tab_id, tab));
+                ui.separator();
+            } else {
+                tab = 0; // craneye
+            }
             match tab {
                 1 => crate::credits::contributors_ui(ui),
                 2 => crate::credits::models_ui(ui),

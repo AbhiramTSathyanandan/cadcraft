@@ -223,3 +223,4 @@ UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
 | `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.4) | "Lift Zone", "Swing zone", "Exclusion zone" under a `# craneye:` line at the end | Every command label must be in the Chinese catalog. |
 | `crates/engine/tests/it/main.rs` (Phase 5, Task 5.5) | `mod lift_dim;` | The tests of `lift.dim`, new file. |
 | `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.5) | The seven lift dimension labels under a `# craneye:` line at the end | Every command label must be in the Chinese catalog. |
+| `crates/ui-egui/src/dialogs.rs` (Phase 5) | `about`: the Contributors and Models tabs are hidden behind `SHOW_CREDIT_TABS = false`; only the About content shows. `credits.rs` and its `contributors_ui`/`models_ui` stay compiled | Owner's request: the About window shows what the application is, its version, the licence-required credit line and the licence. |
