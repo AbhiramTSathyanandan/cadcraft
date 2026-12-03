@@ -553,6 +553,23 @@ pub const NO_FILES: &[&str] = &[
     // craneye: lift.attach and lift.detach (cmd/lift/attach.rs); no file either.
     "lift.attach",
     "lift.detach",
+    // craneye: rigging, zones, lift dimensions, the title block and the underlay scale
+    // (cmd/lift/{rig,zone,dim,titleblock,underlay}.rs); each works on the drawing only.
+    "lift.rig",
+    "lift.zone",
+    "lift.zone.swing",
+    "lift.zone.exclusion",
+    "lift.dim",
+    "lift.dim.radius",
+    "lift.dim.boom_length",
+    "lift.dim.boom_angle",
+    "lift.dim.jib_angle",
+    "lift.dim.hook_height",
+    "lift.dim.tail_swing",
+    "lift.titleblock",
+    "lift.titleblock.a3",
+    "lift.titleblock.a1",
+    "lift.underlay.scale",
 ];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force everything may.
