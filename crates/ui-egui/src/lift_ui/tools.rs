@@ -11,7 +11,7 @@
 use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 
 use crate::icons::Icon;
-use crate::icons::lift_icons::LiftIcon;
+use crate::icons::lift_icons::{LiftIcon, ZoneKind};
 
 type Tool = (Icon, &'static str, &'static str);
 
@@ -109,6 +109,8 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (site(SiteKind::Fence), "lift.place.site.fence", "Fence"),
             (site(SiteKind::Road), "lift.place.site.road", "Road"),
             (site(SiteKind::GroundLine), "lift.place.site.ground_line", "Ground line"),
+            (part(LiftIcon::Zone(ZoneKind::Swing)), "lift.zone.swing", "Swing zone (does not follow later edits)"),
+            (part(LiftIcon::Zone(ZoneKind::Exclusion)), "lift.zone.exclusion", "Exclusion zone (does not follow later edits)"),
         ],
     ),
 ];

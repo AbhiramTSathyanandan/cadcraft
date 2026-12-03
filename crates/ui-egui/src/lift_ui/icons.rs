@@ -28,6 +28,15 @@ pub enum LiftIcon {
     SuperliftRemove,
     /// Rig a load: a hook, a two-leg sling and the load it carries.
     Rig,
+    /// A swing or exclusion zone around a crane in plan.
+    Zone(ZoneKind),
+}
+
+/// Which zone a zone tool draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ZoneKind {
+    Swing,
+    Exclusion,
 }
 
 /// Paint `icon` when it is a lift icon; anything else is left to the other painters.
@@ -478,6 +487,24 @@ fn crane_part(pen: &Pen<'_>, icon: LiftIcon, b: Color32, a: Color32) {
             pen.la(12.0, 6.5, 6.0, 13.5);
             pen.la(12.0, 6.5, 18.0, 13.5);
             pen.rect(3.0, 14.5, 18.0, 7.0, a);
+        }
+        LiftIcon::Zone(kind) => {
+            // A crane seen from above in the middle of its zone: a dashed ring for the swing
+            // zone, a solid ring with a bar for the exclusion zone.
+            pen.rect(9.5, 10.5, 5.0, 3.0, b);
+            pen.l(12.0, 12.0, 19.0, 7.0);
+            match kind {
+                ZoneKind::Swing => {
+                    for k in 0..8 {
+                        let a0 = k as f32 * 45.0;
+                        pen.arc(12.0, 12.0, 9.5, a0, a0 + 27.0, a);
+                    }
+                }
+                ZoneKind::Exclusion => {
+                    pen.arc(12.0, 12.0, 9.5, 0.0, 360.0, a);
+                    thick(pen, 5.0, 19.0, 19.0, 5.0, 1.0, a);
+                }
+            }
         }
         LiftIcon::Crane(_) | LiftIcon::Load(_) | LiftIcon::Rigging(_) | LiftIcon::Site(_) => {}
     }

@@ -1590,3 +1590,8 @@ menu	View	视图
 
 # craneye: Craneye CAD rigging a load (crates/engine/src/cmd/lift/rig.rs)
 	Rig a load	挂索吊物
+
+# craneye: Craneye CAD lift zones (crates/engine/src/cmd/lift/zone.rs)
+	Lift Zone	吊装区域
+	Swing zone	回转区域
+	Exclusion zone	禁入区域

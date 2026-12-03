@@ -19,6 +19,7 @@ mod parts;
 mod place;
 mod radius;
 mod rig;
+mod zone;
 
 pub use grip::lift_grips;
 
@@ -65,6 +66,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(radius::specs());
     v.extend(attach::specs());
     v.extend(rig::specs());
+    v.extend(zone::specs());
     v
 }
 

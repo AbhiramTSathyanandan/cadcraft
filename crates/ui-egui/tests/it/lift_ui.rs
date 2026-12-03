@@ -7,6 +7,7 @@ use cadcraft_engine::doc::lift::{CraneType, LiftKind};
 use cadcraft_engine::doc::{Drawing, Handle};
 use cadcraft_engine::geom::Vec2;
 use cadcraft_engine::prompt::Input;
+use cadcraft_ui_egui::icons::lift_icons::{LiftIcon, ZoneKind};
 use cadcraft_ui_egui::icons::{self, Icon};
 use cadcraft_ui_egui::lift_ui::tools::{LARGE_GAP, LARGE_INDENT, LARGE_SIZE, LIFT, group_icon, large_per_row};
 use cadcraft_ui_egui::{CadApp, Services};
@@ -238,6 +239,30 @@ fn rig_a_load_button_runs_lift_rig() {
     let s = &h.state().session;
     let prompt = s.running.as_ref().map(|r| r.machine.prompt(s).message);
     assert_eq!(prompt.as_deref(), Some("Select crane"));
+}
+
+#[test]
+fn zone_buttons_are_in_site_and_named() {
+    let site = LIFT
+        .iter()
+        .find(|(name, _, _)| *name == "Site")
+        .map(|(_, large, small)| large.iter().chain(small.iter()).copied().collect::<Vec<_>>())
+        .unwrap_or_default();
+    for (id, label) in [("lift.zone.swing", "Swing zone"), ("lift.zone.exclusion", "Exclusion zone")] {
+        let tool = site.iter().find(|(_, cmd, _)| *cmd == id).unwrap_or_else(|| panic!("{id} is not in Site"));
+        assert!(tool.2.starts_with(label) && tool.2.contains("does not follow"), "{id}: tooltip {:?}", tool.2);
+        let mut h = harness();
+        h.get_by_role_and_label(Role::Button, tool.2).click();
+        steps(&mut h, 3);
+        assert_eq!(running(&h).as_deref(), Some(id));
+        let s = &h.state().session;
+        assert_eq!(s.running.as_ref().map(|r| r.machine.prompt(s).message).as_deref(), Some("Select crane"));
+    }
+    assert_ne!(
+        painted(Icon::Lift(LiftIcon::Zone(ZoneKind::Swing))),
+        painted(Icon::Lift(LiftIcon::Zone(ZoneKind::Exclusion))),
+        "the two zone icons look alike"
+    );
 }
 
 // ---------- Task 3.2c: lift grips on the canvas ----------

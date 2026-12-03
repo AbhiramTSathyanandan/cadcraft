@@ -219,3 +219,5 @@ UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
 | `crates/engine/tests/it/main.rs` (Phase 5, Task 5.0) | `mod lift_objects;` | The command tests of loads, rigging and site objects (saved outlines, the drawn label, hostile params), new file. |
 | `crates/engine/tests/it/main.rs` (Phase 5, Task 5.2) | `mod lift_rig;` | The tests of `lift.rig` and the hook → rigging → load chain, new file. |
 | `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.2) | "Rig a load" under a `# craneye:` line at the end | `chinese_menus_and_commands_are_fully_translated` requires every command label in the Chinese catalog. |
+| `crates/engine/tests/it/main.rs` (Phase 5, Task 5.4) | `mod lift_zone;` | The tests of `lift.zone`, new file. |
+| `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, Task 5.4) | "Lift Zone", "Swing zone", "Exclusion zone" under a `# craneye:` line at the end | Every command label must be in the Chinese catalog. |
