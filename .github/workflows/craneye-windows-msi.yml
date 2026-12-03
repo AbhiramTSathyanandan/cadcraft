@@ -33,6 +33,9 @@ jobs:
       CRANEYE_STAGE: dev
       CARGO_BUILD_JOBS: 2
       DIST: dist/craneye
+      # The compiler the macOS test builds use (CRANEYE-PATCHES.md, Build facts), so both platforms
+      # build the same code the same way.
+      RUST_TOOLCHAIN: 1.99.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, as packaging-lint.yml
         with:
@@ -40,8 +43,9 @@ jobs:
       - name: Rust toolchain
         shell: pwsh
         run: |
-          rustup update stable --no-self-update
-          rustup target add x86_64-pc-windows-msvc
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --no-self-update
+          rustup default $env:RUST_TOOLCHAIN
+          rustup target add x86_64-pc-windows-msvc --toolchain $env:RUST_TOOLCHAIN
       - name: Install WiX 5.0.2 and its UI extension
         shell: pwsh
         run: |

@@ -30,6 +30,12 @@ class CraneyeWindowsPackaging(unittest.TestCase):
         self.assertNotIn("secrets.", text)
         self.assertRegex(text, r"(?m)^permissions:\s*\n\s+contents: read\s*$")
 
+    def test_workflow_pins_the_toolchain_the_mac_builds_use(self):
+        text = read(WORKFLOW)
+        self.assertIn("RUST_TOOLCHAIN: 1.99.0", text)
+        self.assertIn("rustup toolchain install $env:RUST_TOOLCHAIN", text)
+        self.assertNotIn("rustup update stable", text)
+
     def test_workflow_only_builds_never_publishes(self):
         text = read(WORKFLOW)
         for word in ("release", "publish", "gh-pages", "wrangler", "softprops", "id-token"):
