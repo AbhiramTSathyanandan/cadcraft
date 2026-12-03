@@ -295,6 +295,61 @@ fn lift_plan_group_has_dims_and_clearance() {
     assert_eq!(running(&h).as_deref(), Some(dims[0].1));
 }
 
+#[test]
+fn title_block_buttons_make_a_sheet_and_the_attribute_editor_edits_it() {
+    use cadcraft_engine::doc::{EntityKind, Space};
+    use cadcraft_ui_egui::{attedit, menus};
+    let group: Vec<_> = LIFT_PLAN.iter().flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect();
+    for (paper, id) in [("A3", "lift.titleblock.a3"), ("A1", "lift.titleblock.a1")] {
+        let tool = group.iter().find(|(_, cmd, _)| *cmd == id).unwrap_or_else(|| panic!("no {id} in Lift plan"));
+        assert_eq!(tool.2, format!("Title block {paper}"));
+        let mut h = harness();
+        h.get_by_role_and_label(Role::Button, tool.2).scroll_to_me();
+        steps(&mut h, 3);
+        h.get_by_role_and_label(Role::Button, tool.2).click();
+        steps(&mut h, 3);
+        let sheet = format!("Lift plan {paper}");
+        assert_eq!(h.state().session.layout_space(), Space::Paper(sheet.clone()), "{id}: the sheet is not current");
+        let block = h
+            .state()
+            .session
+            .doc()
+            .unwrap()
+            .layout(&sheet)
+            .unwrap()
+            .entities
+            .iter()
+            .find(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.starts_with("CRANEYE_TITLE_")))
+            .map(|e| e.handle)
+            .expect("the title block");
+        let app = h.state_mut();
+        app.session.set_selection(vec![block]);
+        menus::activate(app, "attedit");
+        assert_eq!(app.ui.dialog.as_deref(), Some("attedit"));
+        let rows: Vec<_> = app.attedit.rows.iter().map(|r| (r.tag.clone(), r.prompt.clone(), r.value.clone())).collect();
+        let want = [
+            ("PROJECT", "Project"),
+            ("CLIENT", "Client"),
+            ("TITLE", "Title"),
+            ("DRAWING_NO", "Drawing no."),
+            ("REVISION", "Revision"),
+            ("SCALE", "Scale"),
+            ("SHEET", "Sheet"),
+            ("DATE", "Date"),
+            ("DRAWN_BY", "Drawn by"),
+            ("CHECKED_BY", "Checked by"),
+            ("APPROVED_BY", "Approved by"),
+        ];
+        assert_eq!(rows, want.map(|(t, p)| (t.to_string(), p.to_string(), String::new())), "{id}: every field, empty");
+        app.attedit.rows[0].typed = "Pier 4".into();
+        assert!(attedit::apply(app));
+        match &app.session.doc().unwrap().entity(block).unwrap().kind {
+            EntityKind::Insert(i) => assert_eq!(i.attribs[0].text.value, "Pier 4"),
+            k => panic!("{k:?}"),
+        }
+    }
+}
+
 // ---------- Task 3.2c: lift grips on the canvas ----------
 
 fn place_selected(h: &mut Harness<'_, CadApp>, p: serde_json::Value) -> Handle {

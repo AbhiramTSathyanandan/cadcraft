@@ -34,6 +34,10 @@ pub enum LiftIcon {
     Dim(DimWhat),
     /// A clearance: an aligned dimension between two points.
     Clearance,
+    /// A sheet with its frame and title box at the lower right: A3 (false) or the larger A1.
+    TitleBlock(bool),
+    /// A site plan brought in under the drawing.
+    Underlay,
 }
 
 /// What a lift dimension tool measures.
@@ -571,6 +575,21 @@ fn crane_part(pen: &Pen<'_>, icon: LiftIcon, b: Color32, a: Color32) {
             pen.rect(2.0, 12.0, 5.0, 9.0, b);
             pen.rect(17.0, 6.0, 5.0, 15.0, b);
             dim_line(pen, 7.0, 9.0, 17.0, 9.0, a);
+        }
+        LiftIcon::TitleBlock(large) => {
+            // The sheet's frame, the title box at its lower right and the box's mark; the A1
+            // sheet is drawn larger than the A3 one.
+            let (x, y, w, h) = if large { (1.0, 3.0, 22.0, 18.0) } else { (4.0, 7.0, 16.0, 11.0) };
+            pen.rect(x, y, w, h, b);
+            pen.rect(x + w - 9.0, y + h - 4.5, 9.0, 4.5, b);
+            pen.fill_rect(x + w - 8.0, y + h - 3.5, 2.0, 2.0, a);
+        }
+        LiftIcon::Underlay => {
+            // A plan's outlines on a sheet, and the two points it is scaled between.
+            pen.rect(2.0, 4.0, 20.0, 16.0, b);
+            pen.l(5.0, 16.0, 11.0, 8.0);
+            pen.l(11.0, 8.0, 19.0, 12.0);
+            dim_line(pen, 5.0, 18.0, 19.0, 18.0, a);
         }
         LiftIcon::Crane(_) | LiftIcon::Load(_) | LiftIcon::Rigging(_) | LiftIcon::Site(_) => {}
     }

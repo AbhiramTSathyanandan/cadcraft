@@ -106,6 +106,7 @@ mod lift_dim; // craneye: lift.dim lift dimensions
 mod lift_grips; // craneye: the lift grip edit, lift.grip and lift.grips
 mod lift_objects; // craneye: loads, rigging and site objects: saved outlines, the label, hostile params
 mod lift_rig; // craneye: lift.rig and the hook → rigging → load chain
+mod lift_titleblock; // craneye: lift.titleblock, the Craneye A3 and A1 title block
 mod lift_tools; // craneye: lift.place.<kind> tool commands and their prompts
 mod lift_zone; // craneye: lift.zone swing and exclusion zones
 mod lisp_corpus;

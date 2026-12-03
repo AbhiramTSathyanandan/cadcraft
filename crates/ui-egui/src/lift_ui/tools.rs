@@ -118,7 +118,7 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
     ),
 ];
 
-/// The lift plan group (lift dimensions and Clearance), drawn after the drafting groups at the
+/// The lift plan group (lift dimensions, Clearance and the title blocks), drawn after the drafting groups at the
 /// end of the Drafting tool set, so the drafting tools stay within its first screen.
 pub const LIFT_PLAN: &[(&str, &[Tool], &[Tool])] = &[(
     "Lift plan",
@@ -131,6 +131,8 @@ pub const LIFT_PLAN: &[(&str, &[Tool], &[Tool])] = &[(
         (part(LiftIcon::Dim(DimWhat::HookHeight)), "lift.dim.hook_height", "Hook height dimension (does not follow later edits)"),
         (part(LiftIcon::Dim(DimWhat::TailSwing)), "lift.dim.tail_swing", "Tail swing dimension (does not follow later edits)"),
         (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
+        (part(LiftIcon::TitleBlock(false)), "lift.titleblock.a3", "Title block A3"),
+        (part(LiftIcon::TitleBlock(true)), "lift.titleblock.a1", "Title block A1"),
     ],
 )];
 
