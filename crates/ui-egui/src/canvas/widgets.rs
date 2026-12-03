@@ -80,8 +80,9 @@ pub(super) fn draw_viewcube(app: &mut CadApp, ui: &mut egui::Ui, rect: Rect) {
     // UCS pill: the current UCS's name and a down chevron, drawn as lines rather than a "⌄"
     // glyph that a UI font may lack (it showed as a box, #1541).
     let pill = l.pill;
-    p.rect_filled(pill, 8.0, Color32::from_rgb(0x48, 0x50, 0x5c));
-    let ink = Tokens::DARK.canvas_ink;
+    let o = crate::viewcube::overlay(Tokens::get().canvas); // craneye: colours for the drawing area under it
+    p.rect_filled(pill, 8.0, o.pill); // craneye
+    let ink = o.pill_text; // craneye
     let label = p.layout_no_wrap(ucs_pill_text(app), crate::theme::small(), ink);
     let (gap, chevron) = (4.0, 6.0);
     let left = pill.center().x - (label.size().x + gap + chevron) / 2.0;

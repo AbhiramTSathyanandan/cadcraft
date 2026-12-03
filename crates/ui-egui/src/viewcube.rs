@@ -77,27 +77,78 @@ impl Part {
     }
 }
 
+/// craneye: the colours of the ViewCube and the UCS pill, for the drawing area under them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overlay {
+    pub ring: Color32,
+    pub ring_hover: Color32,
+    pub outer: Color32,
+    pub letters: Color32,
+    pub face: Color32,
+    pub face_hover: Color32,
+    pub face_edge: Color32,
+    pub top: Color32,
+    pub pill: Color32,
+    pub pill_text: Color32,
+}
+
+/// craneye: the overlay colours for a drawing area of colour `canvas`: upstream's on a dark one
+/// (unchanged), a light set with dark letters on a light one (the Light theme's white drawing
+/// area, or a light colour the user chose).
+pub fn overlay(canvas: Color32) -> Overlay {
+    let rgb = Color32::from_rgb;
+    if crate::theme::luminance(canvas) > 0.5 {
+        let ink = rgb(0x2f, 0x36, 0x3d);
+        Overlay {
+            ring: rgb(0xd5, 0xda, 0xdd),
+            ring_hover: rgb(0xc3, 0xcb, 0xd0),
+            outer: rgb(0xae, 0xb6, 0xbb),
+            letters: ink,
+            face: rgb(0xe8, 0xeb, 0xed),
+            face_hover: rgb(0xdc, 0xe1, 0xe4),
+            face_edge: rgb(0x9a, 0xa3, 0xa9),
+            top: ink,
+            pill: rgb(0xe3, 0xe7, 0xea),
+            pill_text: ink,
+        }
+    } else {
+        Overlay {
+            ring: rgb(0x48, 0x50, 0x5c),
+            ring_hover: rgb(0x5c, 0x67, 0x7c),
+            outer: rgb(0x5c, 0x65, 0x72),
+            letters: rgb(0xc8, 0xcc, 0xd2),
+            face: rgb(0x9a, 0x9e, 0xa4),
+            face_hover: rgb(0xb8, 0xbc, 0xc2),
+            face_edge: rgb(0x6c, 0x70, 0x76),
+            top: rgb(0x50, 0x54, 0x5a),
+            pill: rgb(0x48, 0x50, 0x5c),
+            pill_text: Tokens::DARK.canvas_ink,
+        }
+    }
+}
+
 /// Paint the ViewCube's ring, compass letters, Top face and Home button, and handle the pointer.
 /// The canvas paints the WCS pill itself; this returns the pointer's part for its highlight.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, l: &Layout) {
     let resp = ui.interact(l.bounds, ui.scope_id().with("viewcube"), Sense::click_and_drag());
     let part = resp.hover_pos().and_then(|p| l.part_at(p));
     let p = ui.painter_at(l.bounds.union(l.pill));
-    let ring_col = if part == Some(Part::Ring) { Color32::from_rgb(0x5c, 0x67, 0x7c) } else { Color32::from_rgb(0x48, 0x50, 0x5c) };
+    let o = overlay(Tokens::get().canvas); // craneye: colours for the drawing area under it
+    let ring_col = if part == Some(Part::Ring) { o.ring_hover } else { o.ring }; // craneye
     p.circle_stroke(l.center, l.ring, Stroke::new(9.0, ring_col));
-    p.circle_stroke(l.center, l.ring + 4.5, Stroke::new(1.0, Color32::from_rgb(0x5c, 0x65, 0x72)));
+    p.circle_stroke(l.center, l.ring + 4.5, Stroke::new(1.0, o.outer)); // craneye
     let f = egui::FontId::proportional(17.0);
-    let lc = Color32::from_rgb(0xc8, 0xcc, 0xd2);
+    let lc = o.letters; // craneye
     let c = l.center;
     let ring = l.ring;
     p.text(c + vec2(0.0, -ring - 1.0), egui::Align2::CENTER_CENTER, crate::tl!("N"), f.clone(), lc);
     p.text(c + vec2(0.0, ring + 1.0), egui::Align2::CENTER_CENTER, crate::tl!("S"), f.clone(), lc);
     p.text(c + vec2(ring + 1.0, 0.0), egui::Align2::CENTER_CENTER, crate::tl!("E"), f.clone(), lc);
     p.text(c + vec2(-ring - 1.0, 0.0), egui::Align2::CENTER_CENTER, crate::tl!("W"), f, lc);
-    let face_col = if part == Some(Part::Face) { Color32::from_rgb(0xb8, 0xbc, 0xc2) } else { Color32::from_rgb(0x9a, 0x9e, 0xa4) };
+    let face_col = if part == Some(Part::Face) { o.face_hover } else { o.face }; // craneye
     p.rect_filled(l.face, 2.0, face_col);
-    p.rect_stroke(l.face, 2.0, Stroke::new(1.0, Color32::from_rgb(0x6c, 0x70, 0x76)), egui::StrokeKind::Inside);
-    p.text(c, egui::Align2::CENTER_CENTER, crate::tl!("TOP"), egui::FontId::proportional(13.0), Color32::from_rgb(0x50, 0x54, 0x5a));
+    p.rect_stroke(l.face, 2.0, Stroke::new(1.0, o.face_edge), egui::StrokeKind::Inside); // craneye
+    p.text(c, egui::Align2::CENTER_CENTER, crate::tl!("TOP"), egui::FontId::proportional(13.0), o.top); // craneye
     paint_home(&p, l.home, part == Some(Part::Home));
 
     let resp = match part {
@@ -316,6 +367,55 @@ fn menu_action(app: &mut CadApp, id: &str, params: serde_json::Value) {
 mod tests {
     use super::*;
     use cadcraft_engine::Session;
+
+    // craneye: WCAG contrast ratio.
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let lin = |c: u8| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let l = |c: Color32| 0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b());
+        let (hi, lo) = (l(a).max(l(b)), l(a).min(l(b)));
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// craneye: on a light drawing area the compass letters, the Top label and the UCS pill's text
+    /// read (4.5:1 on what they sit on); on a dark one the overlay is upstream's, unchanged.
+    #[test]
+    fn overlay_reads_on_light_and_is_unchanged_on_dark() {
+        for canvas in [Tokens::LIGHT.canvas, Color32::from_rgb(0xf0, 0xf0, 0xe8)] {
+            let o = overlay(canvas);
+            for (what, fg, bg) in [
+                ("letters on the ring", o.letters, o.ring),
+                ("letters on the drawing area", o.letters, canvas),
+                ("Top on the face", o.top, o.face),
+                ("Top on the hovered face", o.top, o.face_hover),
+                ("pill text on the pill", o.pill_text, o.pill),
+            ] {
+                assert!(contrast(fg, bg) >= 4.5, "{canvas:?} {what}: {:.2}", contrast(fg, bg));
+            }
+            assert!(contrast(o.ring, o.letters) >= 3.0);
+        }
+        let rgb = Color32::from_rgb;
+        for canvas in [Tokens::DARK.canvas, rgb(0x10, 0x10, 0x10)] {
+            assert_eq!(
+                overlay(canvas),
+                Overlay {
+                    ring: rgb(0x48, 0x50, 0x5c),
+                    ring_hover: rgb(0x5c, 0x67, 0x7c),
+                    outer: rgb(0x5c, 0x65, 0x72),
+                    letters: rgb(0xc8, 0xcc, 0xd2),
+                    face: rgb(0x9a, 0x9e, 0xa4),
+                    face_hover: rgb(0xb8, 0xbc, 0xc2),
+                    face_edge: rgb(0x6c, 0x70, 0x76),
+                    top: rgb(0x50, 0x54, 0x5a),
+                    pill: rgb(0x48, 0x50, 0x5c),
+                    pill_text: rgb(0xa3, 0xaa, 0xb4),
+                },
+                "a dark drawing area keeps upstream's overlay"
+            );
+        }
+    }
 
     /// The app with the sample drawing, laid out once in a 1400×900 window.
     fn app_and_ctx() -> (CadApp, egui::Context) {
