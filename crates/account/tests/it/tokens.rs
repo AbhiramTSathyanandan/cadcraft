@@ -95,13 +95,11 @@ fn tokens_never_written_to_prefs_or_logs() {
         body: Some(Secret::new(format!(r#"{{"email":"a@b.test","password":"{PASSWORD}"}}"#))),
     };
     assert_clean("Request", &format!("{req:?}"));
-    let res = UreqHttp::new().send(req).unwrap();
-    assert_eq!(res.status, 200);
+    assert!(UreqHttp::new().send(req).is_err(), "plain http is refused");
 
     let lines = capture.0.lock().unwrap().join("\n");
     // The transport's trace hex dump is what `log_allowed` keeps out.
     assert!(!cadcraft_account::log_allowed("ureq_proto::util", log::Level::Trace));
-    assert!(lines.contains("/auth/v1/token"), "the transport logged its request line: {lines}");
     assert_clean("the log", &lines);
 
     // No eframe: the crate cannot write to the app's preference storage.

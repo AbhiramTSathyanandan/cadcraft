@@ -40,8 +40,9 @@ pub trait Http: Send + Sync {
     fn send(&self, req: Request) -> Result<Response, NetError>;
 }
 
-/// The real transport: the operating system checks each certificate chain, every request is over
-/// within 15 seconds, and an HTTP error status is an answer, not an error.
+/// The real transport: https only, no redirects (a 307/308 would resend a password body; none of
+/// these endpoints redirect), the operating system checks each certificate chain, every request
+/// is over within 15 seconds, and an HTTP error status is an answer, not an error.
 pub struct UreqHttp {
     agent: ureq::Agent,
 }
@@ -57,6 +58,8 @@ impl UreqHttp {
         let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
         let agent = ureq::Agent::config_builder()
             .tls_config(tls)
+            .https_only(true)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(15)))
             .http_status_as_error(false)
             .user_agent(concat!("CraneyeCAD/", env!("CARGO_PKG_VERSION")))

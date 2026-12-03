@@ -117,3 +117,26 @@ fn hostile_bodies_never_panic() {
         }
     }
 }
+
+/// A local server that answers one request with 200 and a token body, over plain HTTP.
+fn plain_http_server() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut s, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = tokens_body("at", "rt");
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    format!("http://{addr}/auth/v1/token?grant_type=password")
+}
+
+#[test]
+fn the_real_transport_never_speaks_plain_http() {
+    use cadcraft_account::{Http, Request, UreqHttp};
+    let req = Request { method: Method::Post, url: plain_http_server(), headers: Vec::new(), body: Some(Secret::new("{}".into())) };
+    assert!(UreqHttp::new().send(req).is_err(), "a password or token could go out unencrypted");
+}
