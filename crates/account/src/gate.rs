@@ -4,10 +4,13 @@
 //! - Online, the saved refresh token is traded for a new one (saved at once, before any other
 //!   call: Supabase rotates it, and losing the new one would sign the person out), then whoami
 //!   says who and which workspace.
-//! - Offline (no answer, or a "try later" status), a session checked online within the last 30
-//!   days still opens. A clock earlier than that check asks for sign-in.
+//! - Offline (no answer, or a "try later" status), the editor opens only on the access token the
+//!   project issued at the last online check, verified against the stage's baked signing keys
+//!   (`offline`), for a desktop role in a workspace, issued within the last 30 days. A clock
+//!   earlier than its issue time asks for sign-in. What the keychain item says by itself (a time,
+//!   an account) is never trusted, so a hand-made or edited item does not open the editor.
 //! - A refused refresh token or a 401 (for example after "sign out everywhere") asks for sign-in;
-//!   a suspended membership or a refused account blocks with the server's message. Both remove
+//!   a suspended membership or a refused account blocks with the app's own message. Both remove
 //!   the stored session, so the account cannot be reopened offline afterwards.
 
 use std::sync::Arc;
@@ -17,6 +20,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use crate::api::{self, ApiError, WhoAmI};
 use crate::config::StageConfig;
 use crate::http::{Http, Method, Request};
+use crate::offline::{self, Offline};
 use crate::plan;
 use crate::secret::Secret;
 use crate::store::{Saved, TokenStore};
@@ -57,6 +61,8 @@ pub enum NeedReason {
     OfflineTooLong,
     ClockMovedBack,
     KeychainUnavailable(String),
+    /// The saved sign-in was signed with a key this build does not know: connect once.
+    KeysChanged,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +145,7 @@ fn saved_from(tokens: &Tokens, who: &WhoAmI, now: DateTime<Utc>) -> Saved {
         email: who.email.clone(),
         tenant_name: who.tenant_name.clone(),
         verified_at: now,
+        access: Some(tokens.access.clone()),
     }
 }
 
@@ -153,9 +160,32 @@ fn online_account(who: &WhoAmI, now: DateTime<Utc>, tokens: Tokens) -> Account {
     }
 }
 
-/// The offline decision for a session last checked at `saved.verified_at`.
-fn offline(now: DateTime<Utc>, saved: &Saved, access: Option<Secret>) -> Gate {
-    let since = now.signed_duration_since(saved.verified_at);
+/// The offline decision: only on the saved access token, verified against the stage's baked
+/// signing keys, for a desktop role in a workspace, issued between 0 and 30 days ago. Nothing else
+/// in the keychain item counts (`verified_at` there is advisory). A token that fails, or a
+/// refused account, removes the stored session.
+fn offline(now: DateTime<Utc>, saved: &Saved, deps: &Deps) -> Gate {
+    let Some(token) = &saved.access else { return Gate::NeedSignIn(NeedReason::NotSignedIn) };
+    let keys = offline::Keys::parse(&deps.cfg.supabase_jwks);
+    let issuer = format!("{}/auth/v1", deps.cfg.supabase_url.trim_end_matches('/'));
+    let issued_at = match offline::check(token.expose(), &keys, &issuer) {
+        Offline::Valid { issued_at } => issued_at,
+        Offline::UnknownKey => return Gate::NeedSignIn(NeedReason::KeysChanged),
+        Offline::Invalid => {
+            log::warn!("the stored Craneye sign-in is not one the project signed; it was removed");
+            clear(deps);
+            return Gate::NeedSignIn(NeedReason::NotSignedIn);
+        }
+        refused @ (Offline::FieldCrew | Offline::NoWorkspace | Offline::RoleNotAllowed) => {
+            clear(deps);
+            return Gate::Blocked(match refused {
+                Offline::FieldCrew => BlockReason::FieldCrew,
+                Offline::NoWorkspace => BlockReason::NoWorkspace,
+                _ => BlockReason::NotAllowed("role".to_string()),
+            });
+        }
+    };
+    let since = now.signed_duration_since(issued_at);
     if since < TimeDelta::zero() {
         return Gate::NeedSignIn(NeedReason::ClockMovedBack);
     }
@@ -166,10 +196,10 @@ fn offline(now: DateTime<Utc>, saved: &Saved, access: Option<Secret>) -> Gate {
     Gate::Allow(Account {
         email: saved.email.clone(),
         tenant_name: saved.tenant_name.clone(),
-        verified_at: saved.verified_at,
+        verified_at: issued_at,
         online: false,
         offline_days_left: Some(left),
-        access,
+        access: Some(token.clone()),
     })
 }
 
@@ -186,10 +216,11 @@ pub fn gate(now: DateTime<Utc>, deps: &Deps) -> Gate {
             clear(deps);
             return Gate::NeedSignIn(NeedReason::Revoked);
         }
-        Err(AuthError::Unreachable) => return offline(now, &saved, None),
+        Err(AuthError::Unreachable) => return offline(now, &saved, deps),
     };
-    // The old refresh token is spent: keep the new one before anything else can fail.
-    let saved = Saved { refresh: tokens.refresh.clone(), ..saved };
+    // The old refresh token is spent: keep the new one (and the fresh access token, which the
+    // project just signed) before anything else can fail.
+    let saved = Saved { refresh: tokens.refresh.clone(), access: Some(tokens.access.clone()), ..saved };
     if let Err(e) = deps.store.save(&saved) {
         return Gate::NeedSignIn(NeedReason::KeychainUnavailable(e));
     }
@@ -200,7 +231,7 @@ pub fn gate(now: DateTime<Utc>, deps: &Deps) -> Gate {
             }
             Gate::Allow(online_account(&who, now, tokens))
         }
-        Verdict::Unreachable => offline(now, &saved, Some(tokens.access)),
+        Verdict::Unreachable => offline(now, &saved, deps),
         Verdict::Revoked => {
             clear(deps);
             Gate::NeedSignIn(NeedReason::Revoked)

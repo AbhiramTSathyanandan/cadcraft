@@ -32,8 +32,12 @@ pub struct Saved {
     pub user_id: String,
     pub email: String,
     pub tenant_name: String,
-    /// When the account was last checked online.
+    /// When the account was last checked online. Advisory only (shown, never trusted): offline
+    /// use is decided by `access` alone (see `offline`).
     pub verified_at: DateTime<Utc>,
+    /// The access token from the last successful online check, kept in a keychain entry of its own
+    /// (`session-access`) so each entry stays under Windows Credential Manager's size limit.
+    pub access: Option<Secret>,
 }
 
 pub trait TokenStore: Send + Sync {
@@ -82,7 +86,7 @@ pub fn decode(text: &str) -> Option<Saved> {
         return None;
     }
     let verified_at = DateTime::parse_from_rfc3339(&stored.verified_at).ok()?.with_timezone(&Utc);
-    Some(Saved { refresh, user_id: stored.user_id, email: stored.email, tenant_name: stored.tenant_name, verified_at })
+    Some(Saved { refresh, user_id: stored.user_id, email: stored.email, tenant_name: stored.tenant_name, verified_at, access: None })
 }
 
 /// The platform keychain, one entry per stage.
@@ -102,7 +106,7 @@ impl Keychain {
         Keychain { service: stage.keychain_service(), user }
     }
 
-    fn entry(&self) -> Result<keyring_core::Entry, String> {
+    fn entry_for(&self, user: &str) -> Result<keyring_core::Entry, String> {
         // Installs the platform store on the first call, once per process.
         if let Err(e) = keyring::Entry::store_status() {
             return Err(e.to_string());
@@ -110,10 +114,26 @@ impl Keychain {
         #[cfg(target_os = "windows")]
         {
             let modifiers = std::collections::HashMap::from([("persistence", "Local")]);
-            keyring_core::Entry::new_with_modifiers(self.service, self.user, &modifiers).map_err(|e| e.to_string())
+            keyring_core::Entry::new_with_modifiers(self.service, user, &modifiers).map_err(|e| e.to_string())
         }
         #[cfg(not(target_os = "windows"))]
-        keyring_core::Entry::new(self.service, self.user).map_err(|e| e.to_string())
+        keyring_core::Entry::new(self.service, user).map_err(|e| e.to_string())
+    }
+
+    fn entry(&self) -> Result<keyring_core::Entry, String> {
+        self.entry_for(self.user)
+    }
+
+    /// The entry holding the access token.
+    fn access_entry(&self) -> Result<keyring_core::Entry, String> {
+        self.entry_for(&format!("{}-access", self.user))
+    }
+}
+
+fn remove(entry: &keyring_core::Entry) -> Result<(), String> {
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -126,7 +146,14 @@ impl TokenStore for Keychain {
             Err(e) => return Err(e.to_string()),
         };
         match decode(text.expose()) {
-            Some(saved) => Ok(Some(saved)),
+            Some(mut saved) => {
+                saved.access = match self.access_entry()?.get_password() {
+                    Ok(token) => Some(Secret::new(token)),
+                    Err(keyring::Error::NoEntry) => None,
+                    Err(e) => return Err(e.to_string()),
+                };
+                Ok(Some(saved))
+            }
             None => {
                 log::warn!("the stored Craneye session could not be read; it was removed");
                 self.clear()?;
@@ -136,15 +163,19 @@ impl TokenStore for Keychain {
     }
 
     fn save(&self, saved: &Saved) -> Result<(), String> {
+        // The token first: a session saved without its matching token would only ask for sign-in
+        // offline, never allow more.
+        match &saved.access {
+            Some(token) => self.access_entry()?.set_password(token.expose()).map_err(|e| e.to_string())?,
+            None => remove(&self.access_entry()?)?,
+        }
         let text = Secret::new(encode(saved));
         self.entry()?.set_password(text.expose()).map_err(|e| e.to_string())
     }
 
     fn clear(&self) -> Result<(), String> {
-        match self.entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+        remove(&self.entry()?)?;
+        remove(&self.access_entry()?)
     }
 }
 
@@ -152,6 +183,7 @@ impl TokenStore for Keychain {
 #[derive(Default)]
 pub struct MemoryStore {
     text: Mutex<Option<String>>,
+    access: Mutex<Option<String>>,
     unavailable: bool,
 }
 
@@ -181,15 +213,19 @@ impl TokenStore for MemoryStore {
     fn load(&self) -> Result<Option<Saved>, String> {
         self.check()?;
         let mut text = self.text.lock().map_err(|e| e.to_string())?;
-        let saved = text.as_deref().and_then(decode);
+        let mut saved = text.as_deref().and_then(decode);
         if saved.is_none() {
             *text = None;
+        }
+        if let Some(s) = &mut saved {
+            s.access = self.access.lock().map_err(|e| e.to_string())?.clone().map(Secret::new);
         }
         Ok(saved)
     }
 
     fn save(&self, saved: &Saved) -> Result<(), String> {
         self.check()?;
+        *self.access.lock().map_err(|e| e.to_string())? = saved.access.as_ref().map(|t| t.expose().to_string());
         *self.text.lock().map_err(|e| e.to_string())? = Some(encode(saved));
         Ok(())
     }
@@ -197,6 +233,7 @@ impl TokenStore for MemoryStore {
     fn clear(&self) -> Result<(), String> {
         self.check()?;
         *self.text.lock().map_err(|e| e.to_string())? = None;
+        *self.access.lock().map_err(|e| e.to_string())? = None;
         Ok(())
     }
 }

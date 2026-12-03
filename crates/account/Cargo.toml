@@ -22,3 +22,11 @@ zeroize = { version = "1", features = ["alloc"] }
 # craft-libs suite-account uses it: `keyring` installs the platform store, `keyring-core` reads it.
 keyring = "4.2"
 keyring-core = "1"
+# Offline use is checked against the project's ES256 signing keys (baked per stage): RustCrypto's
+# P-256 ECDSA verifier and the base64url decoding JWTs use.
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+base64 = "0.22"
+
+[dev-dependencies]
+# Tests sign their own tokens with a key made in the test; never a real token.
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }

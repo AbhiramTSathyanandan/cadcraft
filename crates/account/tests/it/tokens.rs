@@ -85,8 +85,9 @@ fn tokens_never_written_to_prefs_or_logs() {
     let deps = Deps { cfg: cfg(), http: Arc::new(FakeHttp::new(answers)), store: store.clone() };
     let account = sign_in_password(now, &deps, "a@b.test", &Secret::new(PASSWORD.into())).unwrap();
     let online = gate(now, &deps);
-    let offline_gate = gate(now + TimeDelta::hours(1), &deps);
     let saved = store.load().unwrap().unwrap();
+    // ACCESS is not a signed token, so this offline check also removes the session.
+    let offline_gate = gate(now + TimeDelta::hours(1), &deps);
     for (what, text) in [("Account", format!("{account:?}")), ("Gate", format!("{online:?} {offline_gate:?}")), ("Saved", format!("{saved:?}"))] {
         assert_clean(what, &text);
     }

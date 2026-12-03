@@ -13,6 +13,7 @@ pub mod api;
 pub mod config;
 pub mod gate;
 pub mod http;
+pub mod offline;
 pub mod plan;
 pub mod secret;
 pub mod store;

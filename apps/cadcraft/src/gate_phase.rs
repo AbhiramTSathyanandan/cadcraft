@@ -55,6 +55,9 @@ pub(crate) fn message(notice: &Notice) -> Option<String> {
         Notice::Need(NeedReason::ClockMovedBack) => {
             tl!("Your computer's clock is earlier than your last sign-in. Check the date and time, then sign in again.").to_string()
         }
+        Notice::Need(NeedReason::KeysChanged) => {
+            tl!("Craneye CAD needs to connect to the internet once to check your sign-in. Connect, then sign in again.").to_string()
+        }
         Notice::Need(NeedReason::KeychainUnavailable(detail)) | Notice::SignInFailed(SignInError::Keychain(detail)) => keychain(detail),
         Notice::Blocked(reason) | Notice::SignInFailed(SignInError::Blocked(reason)) => match reason {
             // The app's own words: the server's text is for the log (it is written for the web app).
@@ -137,6 +140,7 @@ mod tests {
             Notice::Blocked(BlockReason::FieldCrew),
             Notice::Blocked(BlockReason::NoWorkspace),
             Notice::CheckFailed,
+            Notice::Need(NeedReason::KeysChanged),
         ];
         let texts: Vec<String> = notices.iter().map(|n| message(n).unwrap_or_default()).collect();
         for (i, t) in texts.iter().enumerate() {

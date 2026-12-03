@@ -392,8 +392,14 @@ mod tests {
     fn sign_out_request_locks_and_clears_the_session() {
         let now = crate::stage::now();
         let store = Arc::new(MemoryStore::new());
-        let saved =
-            Saved { refresh: Secret::new("r".into()), user_id: "u".into(), email: "a@b.test".into(), tenant_name: "Acme".into(), verified_at: now };
+        let saved = Saved {
+            refresh: Secret::new("r".into()),
+            user_id: "u".into(),
+            email: "a@b.test".into(),
+            tenant_name: "Acme".into(),
+            verified_at: now,
+            access: None,
+        };
         store.save(&saved).unwrap();
         let deps = Deps { cfg: crate::stage::config(), http: Arc::new(Offline), store: store.clone() };
         let mut gk = Gatekeeper::new();

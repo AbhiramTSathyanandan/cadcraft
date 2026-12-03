@@ -6,14 +6,22 @@ use cadcraft_account::store::{MemoryStore, Saved, TokenStore, decode, encode};
 use cadcraft_account::{BlockReason, Deps, Gate, Method, NeedReason, Secret, SignInError, gate, sign_in_password, sign_out};
 use chrono::{DateTime, TimeDelta, Utc};
 
-use crate::fake::{FakeHttp, api_error, cfg, offline, reply, tokens_body, whoami_body};
+use crate::fake::{FakeHttp, api_error, cfg, office, offline, reply, signing_key, token, tokens_body, whoami_body};
 
 fn t0() -> DateTime<Utc> {
     DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z").unwrap().with_timezone(&Utc)
 }
 
+/// A session last checked online at `verified_at`: its access token was issued then.
 fn saved(verified_at: DateTime<Utc>) -> Saved {
-    Saved { refresh: Secret::new("r1".into()), user_id: "u-1".into(), email: "a@b.test".into(), tenant_name: "Acme Lifting".into(), verified_at }
+    Saved {
+        refresh: Secret::new("r1".into()),
+        user_id: "u-1".into(),
+        email: "a@b.test".into(),
+        tenant_name: "Acme Lifting".into(),
+        verified_at,
+        access: Some(Secret::new(token(&signing_key(), verified_at.timestamp(), office()))),
+    }
 }
 
 /// A store holding `session` (or nothing), and the deps over `answers`.
@@ -29,8 +37,9 @@ fn setup(
     (Deps { cfg: cfg(), http: http.clone(), store: store.clone() }, http, store)
 }
 
+/// Supabase's answer to a refresh: a new refresh token and an access token issued at `t0`.
 fn ok_refresh(refresh: &str) -> Result<cadcraft_account::Response, cadcraft_account::NetError> {
-    reply(200, &tokens_body("at", refresh))
+    reply(200, &tokens_body(&token(&signing_key(), t0().timestamp(), office()), refresh))
 }
 
 #[test]
@@ -207,6 +216,7 @@ fn saved_session_fits_windows_credential_limit() {
         email: format!("{}@b.test", "e".repeat(247)),
         tenant_name: "T".repeat(500),
         verified_at: t0(),
+        access: None,
     };
     let text = encode(&s);
     assert!(text.len() < 2560, "{} bytes", text.len());
