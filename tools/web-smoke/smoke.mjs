@@ -819,19 +819,59 @@ async function main() {
     if (process.env.SMOKE_OPEN_DXF) {
       await check("a drawing saved by an earlier build opens with the same entities and saves again", async () => {
         const old = fs.readFileSync(process.env.SMOKE_OPEN_DXF, "utf8");
-        const section = old.split(/\n\s*ENTITIES\s*\r?\n/)[1] || "";
-        const body = section.split(/\n\s*ENDSEC\s*\r?\n/)[0];
-        const kinds = (("\n" + body).match(/\n\s*0\s*\r?\n([A-Z_]+)\s*\r?\n/g) || []).map((s) => s.trim().split(/\s+/).pop()).sort();
-        assert(kinds.length > 0, "the saved drawing has no entities to compare");
+        // What the file holds per space: model space (ENTITIES without 67=1) and all layouts (the
+        // *Paper_Space blocks and ENTITIES with 67=1). Sub-entities (attributes, vertices, SEQEND)
+        // belong to their owner; a layout's viewports are compared apart (the overall paper
+        // viewport is not an object in the editor); LWPOLYLINE and POLYLINE are one kind here,
+        // since a 2D POLYLINE opens as a lightweight one.
+        const SUB = new Set(["ATTRIB", "SEQEND", "VERTEX", "ENDBLK", "BLOCK"]);
+        const kindOf = (k) => (k === "LWPOLYLINE" ? "POLYLINE" : k);
+        const pairs = old.split(/\r?\n/);
+        const fileModel = {}, filePaper = {};
+        const bump = (m, k) => { m[k] = (m[k] || 0) + 1; };
+        let section = null, block = null, cur = null;
+        const flush = () => { if (!cur || SUB.has(cur.type)) return; const space = block === null ? (cur.paper ? filePaper : fileModel) : /^\*paper_space/i.test(block) ? filePaper : null; if (space && cur.type !== "VIEWPORT") bump(space, kindOf(cur.type)); };
+        for (let i = 0; i + 1 < pairs.length; i += 2) {
+          const code = pairs[i].trim(), val = pairs[i + 1].trim();
+          if (code === "0") {
+            flush();
+            cur = null;
+            if (val === "SECTION") { section = "?"; continue; }
+            if (val === "ENDSEC") { section = null; continue; }
+            if (section === "BLOCKS" && val === "BLOCK") { block = "?"; continue; }
+            if (section === "BLOCKS" && val === "ENDBLK") { block = null; continue; }
+            if (section === "ENTITIES" || (section === "BLOCKS" && block !== null)) cur = { type: val, paper: false };
+          } else if (code === "2" && section === "?") section = val;
+          else if (code === "2" && section === "BLOCKS" && block === "?") block = val;
+          else if (code === "67" && cur && val === "1") cur.paper = true;
+        }
+        if (section === null) flush();
+        // Outside a *Paper_Space block, block definitions are not compared (only spaces).
+        const total = (m) => Object.values(m).reduce((a, b) => a + b, 0);
+        assert(total(fileModel) > 0, "the saved drawing has no entities to compare");
+        const NAMES = { "Block Reference": "INSERT", "Polyline": "POLYLINE", "3D Polyline": "POLYLINE", "Polyface Mesh": "POLYLINE", "2D Solid": "SOLID", "3D Face": "3DFACE", "Multileader": "MULTILEADER", "Raster Image": "IMAGE", "Attribute Definition": "ATTDEF" };
+        const editorCounts = (counts) => { const m = {}; for (const [k, n] of Object.entries(counts || {})) { const d = NAMES[k] || k.toUpperCase().replace(/\s+/g, ""); if (d !== "VIEWPORT") m[d] = (m[d] || 0) + n; } return m; };
+        const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
         await ev(`__open('old.dxf', ${JSON.stringify(old)}); true`, false);
-        let got = [];
+        // Every entity of the space counts (drawing.inspect's counts are not limited, its list is).
+        let model = {};
         for (let i = 0; i < 200; i++) {
-          const r = await ev(`__cmd('drawing.inspect', {entities: true, limit: 500})`);
-          got = ((r.ok && r.result.entities) || []).map((e) => e.type.toUpperCase().replace("BLOCK REFERENCE", "INSERT")).sort();
-          if (got.length === kinds.length) break;
+          await ev(`__cmd('engine.execute', {command: 'layout.set', params: {name: 'Model'}})`);
+          const r = await ev(`__cmd('drawing.inspect', {entities: false})`);
+          model = editorCounts(r.ok && r.result.counts);
+          if (total(model) === total(fileModel)) break;
           await sleep(150);
         }
-        assert(JSON.stringify(got) === JSON.stringify(kinds), `file has ${kinds.join(",")}; editor shows ${got.join(",")}`);
+        assert(same(model, fileModel), `model space: the file has ${JSON.stringify(fileModel)}; the editor shows ${JSON.stringify(model)}`);
+        const layouts = await ev(`__cmd('engine.execute', {command: 'layout.list', params: {}})`);
+        const paper = {};
+        for (const l of (layouts.ok && layouts.result) || []) {
+          await ev(`__cmd('engine.execute', ${JSON.stringify({ command: "layout.set", params: { name: l.name } })})`);
+          const r = await ev(`__cmd('drawing.inspect', {entities: false})`);
+          for (const [k, n] of Object.entries(editorCounts(r.ok && r.result.counts))) paper[k] = (paper[k] || 0) + n;
+        }
+        await ev(`__cmd('engine.execute', {command: 'layout.set', params: {name: 'Model'}})`);
+        assert(same(paper, filePaper), `layouts: the file has ${JSON.stringify(filePaper)}; the editor shows ${JSON.stringify(paper)}`);
         const r = await ev(`__cmd('engine.execute', {command: 'document.bytes', params: {format: 'dxf'}}, 60000)`);
         assert(r.ok === true && b64ToText(r.result.data).includes("ENTITIES"), JSON.stringify(r).slice(0, 300));
         // A crane an earlier build saved must still be a crane: lift.inspect answers for its reference.
@@ -845,7 +885,7 @@ async function main() {
           }
           assert(lifts > 0, `the file carries LIFT data but none of its ${refs.length} block references answers lift.inspect`);
         }
-        return `${kinds.length} entities: ${[...new Set(kinds)].join(", ")}`;
+        return `model ${total(model)} entities (${Object.keys(model).join(", ")}), layouts ${total(paper)}`;
       });
     }
   }
