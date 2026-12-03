@@ -139,6 +139,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.noop", "", &[], None),
     // craneye: Site ▸ Site plan underlay: picks a site plan file (lift_ui::underlay).
     ("lift.underlay", "Site Plan Underlay", &[], None),
+    ("lift.underlay.image", "Site Plan Image", &[], None),
+    ("lift.underlay.xref", "Site Plan Reference", &[], None),
     ("ui.quit", "Quit CADCraft", &[], Some("Cmd+Q")),
 ];
 

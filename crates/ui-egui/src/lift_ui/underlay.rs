@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 
 use crate::{CadApp, Pick};
 
-/// The UI command.
+/// The UI command, and its two desktop forms the Site tools also offer (an image, a reference).
 pub const UNDERLAY: &str = "lift.underlay";
+pub const UNDERLAY_IMAGE: &str = "lift.underlay.image";
+pub const UNDERLAY_XREF: &str = "lift.underlay.xref";
 
 /// Why the web refuses an image or a reference (Open question 6).
 pub const WEB_REFUSAL: &str =
@@ -82,15 +84,19 @@ pub fn desktop_command(name: &str, kind: Option<Kind>) -> Result<&'static str, S
 
 /// Route `lift.underlay`; `None` for any other id.
 pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
-    if id != UNDERLAY {
-        return None;
-    }
-    let kind = match Kind::parse(params.get("kind").unwrap_or(&Value::Null)) {
-        Ok(k) => k,
-        Err(e) => return Some(Err(e)),
+    let kind = match id {
+        UNDERLAY => match Kind::parse(params.get("kind").unwrap_or(&Value::Null)) {
+            Ok(k) => k,
+            Err(e) => return Some(Err(e)),
+        },
+        UNDERLAY_IMAGE => Some(Kind::Image),
+        UNDERLAY_XREF => Some(Kind::Xref),
+        _ => return None,
     };
     if app.services.no_file_system {
         if matches!(kind, Some(Kind::Image | Kind::Xref)) {
+            // Said on the command line too: a button's error is not shown otherwise.
+            app.session.echo(WEB_REFUSAL);
             return Some(Err(WEB_REFUSAL.into()));
         }
         return Some(match &app.services.pick_into {
@@ -119,8 +125,8 @@ pub fn bring_in_bytes(app: &mut CadApp, name: &str, bytes: &[u8]) -> Result<Valu
     Ok(r)
 }
 
-/// Start `lift.underlay.scale` on the objects a command brought in (`handles`, or its one
-/// `handle`); when it brought none in, say so.
+/// Show the objects a command brought in (`handles`, or its one `handle`), so the two points can
+/// be picked on them, then start `lift.underlay.scale` on them; when it brought none in, say so.
 pub fn scale_next(app: &mut CadApp, result: &Value) {
     let mut hs: Vec<Handle> =
         result["handles"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).collect()).unwrap_or_default();
@@ -130,6 +136,10 @@ pub fn scale_next(app: &mut CadApp, result: &Value) {
     if hs.is_empty() {
         app.session.echo("Nothing was brought in to scale.".to_string());
         return;
+    }
+    let hexes: Vec<String> = hs.iter().map(|h| h.hex()).collect();
+    if let Err(e) = app.run("zoom.object", json!({ "handles": hexes })) {
+        app.session.echo(format!("Site plan underlay: {e}"));
     }
     app.session.set_selection(hs);
     app.start("lift.underlay.scale");

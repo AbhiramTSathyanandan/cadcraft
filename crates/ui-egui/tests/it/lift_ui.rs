@@ -96,8 +96,8 @@ fn every_tool_id_resolves_to_a_registered_command() {
     let tools = tools();
     assert!(!tools.is_empty());
     for (_, id, tip) in tools {
-        // Site plan underlay picks a file: a UI command (its own test below).
-        if id == cadcraft_ui_egui::lift_ui::underlay::UNDERLAY {
+        // The site plan underlay tools pick a file: UI commands (their own test below).
+        if cadcraft_ui_egui::menus::is_ui_command(id) {
             continue;
         }
         let spec = cadcraft_engine::find_command(id).unwrap_or_else(|| panic!("{tip}: `{id}` is not a command"));
@@ -365,6 +365,9 @@ fn site_plan_underlay_button_is_in_site() {
         LIFT.iter().filter(|(name, _, _)| *name == "Site").flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect();
     let tool = site.iter().find(|(_, cmd, _)| *cmd == "lift.underlay").expect("no Site plan underlay in Site");
     assert_eq!(tool.2, "Site plan underlay");
+    for (id, tip) in [("lift.underlay.image", "Site plan image (desktop only)"), ("lift.underlay.xref", "Site plan reference (desktop only)")] {
+        assert!(site.iter().any(|(_, cmd, t)| *cmd == id && *t == tip), "no {tip} in Site");
+    }
     // On the web the button asks the browser for a PDF or DXF/DWG to bring into this drawing.
     let services = Services {
         no_file_system: true,
@@ -391,6 +394,12 @@ fn site_plan_underlay_button_is_in_site() {
         let e = h.state_mut().run("lift.underlay", json!({"kind": kind})).expect_err(kind);
         assert_eq!(e.to_string(), WEB_REFUSAL);
     }
+    // The image and reference buttons say why on the web.
+    for tip in ["Site plan image (desktop only)", "Site plan reference (desktop only)"] {
+        h.get_by_role_and_label(Role::Button, tip).click();
+        steps(&mut h, 3);
+        assert!(h.state().session.log.iter().any(|l| l.contains(WEB_REFUSAL)), "{tip}: the reason was not given");
+    }
     assert_eq!(PICKS.load(Ordering::SeqCst), 1);
 }
 
@@ -414,8 +423,12 @@ fn an_underlay_routes_by_its_file_type() {
 #[test]
 fn what_an_underlay_brought_in_is_scaled_next() {
     let mut app = CadApp::new(Session::new(), Services::default());
-    let r = app.run("line", json!({"points": [[0, 0], [10, 0]]})).unwrap();
+    // Brought in far from where the view is.
+    let r = app.run("line", json!({"points": [[500000, 500000], [500010, 500000]]})).unwrap();
     cadcraft_ui_egui::lift_ui::underlay::scale_next(&mut app, &json!({"handles": r["handles"]}));
+    let v = app.run("view.get", json!({})).unwrap();
+    let (cx, cy, vh) = (v["center"][0].as_f64().unwrap(), v["center"][1].as_f64().unwrap(), v["height"].as_f64().unwrap());
+    assert!((cx - 500005.0).abs() < 10.0 && (cy - 500000.0).abs() < 10.0 && vh < 100.0, "the view does not show what came in: {v}");
     let s = &app.session;
     assert_eq!(
         s.running.as_ref().map(|r| r.machine.prompt(s).message).as_deref(),

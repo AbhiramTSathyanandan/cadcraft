@@ -119,26 +119,24 @@ impl Inbox {
         // `File.size` is a whole number of bytes; anything else counts as too large.
         let size = file.size();
         let len = if size.is_finite() && size >= 0.0 { size as u64 } else { u64::MAX };
+        // craneye: a site plan's failures name the underlay, and go to the underlay queue.
+        let (what, done): (&str, fn(&Inbox, Upload)) = if into { ("Site plan underlay", Inbox::push_into) } else { ("Open", Inbox::push) };
         if let Some(e) = CadApp::open_size_error(&name, len) {
-            return self.push(Err(e));
+            return done(self, Err(if into { e.replacen("Open", what, 1) } else { e }));
         }
         let reading = self.reading.get();
         if reading.saturating_add(len) > MAX_READING_BYTES {
-            return self.push(Err(format!("Open: {name} was not read: the files being read together are too large; open it on its own")));
+            return done(self, Err(format!("{what}: {name} was not read: the files being read together are too large; open it on its own")));
         }
         self.reading.set(reading.saturating_add(len));
         let inbox = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let r = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
                 Ok(buf) => Ok((name, js_sys::Uint8Array::new(&buf).to_vec())),
-                Err(e) => Err(format!("Open: could not read {name}: {}", js_error(e))),
+                Err(e) => Err(format!("{what}: could not read {name}: {}", js_error(e))),
             };
             inbox.reading.set(inbox.reading.get().saturating_sub(len));
-            if into {
-                inbox.push_into(r);
-            } else {
-                inbox.push(r);
-            }
+            done(&inbox, r);
         });
     }
 
