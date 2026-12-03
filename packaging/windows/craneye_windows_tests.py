@@ -74,5 +74,13 @@ class CraneyeWindowsPackaging(unittest.TestCase):
         self.assertRegex(read(os.path.join(HERE, "package.ps1")), r"cargo build --release --locked -p cadcraft --target")
 
 
+    def test_the_portable_zip_names_craneye_cad(self):
+        # The notes a tester reads in the portable zip name the product, not the upstream app.
+        for line in read(os.path.join(HERE, "package.ps1")).splitlines():
+            if "portable.txt" in line and "Set-Content" in line:
+                self.assertIn("Craneye CAD portable mode", line)
+                self.assertNotIn("'CADCraft portable mode", line)
+
+
 if __name__ == "__main__":
     unittest.main()
