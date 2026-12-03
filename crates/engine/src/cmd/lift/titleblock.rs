@@ -289,6 +289,10 @@ fn build(s: &mut Session, paper: Paper, existing: Option<String>, name: &str, va
             }
         }
     })?;
+    // Show the whole sheet, frame and title box at once, with a little room around the paper.
+    let (w, h) = paper.size();
+    let m = 0.03 * w.max(h);
+    command(s, "zoom", json!({ "mode": "window", "p1": [-m, -m], "p2": [w + m, h + m] }))?;
     let mut r = json!({ "handle": ins.hex(), "layout": name, "block": block });
     if let Some(v) = viewport_scale {
         r["viewportScale"] = json!(v);

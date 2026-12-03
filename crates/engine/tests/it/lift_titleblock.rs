@@ -448,3 +448,21 @@ fn a_title_block_is_one_undo_step() {
     assert_eq!(after, before, "one undo takes back the sheet, its block and the switch to it");
     assert!(s.doc().unwrap().layout("Lift plan A3").is_none());
 }
+
+#[test]
+fn the_sheet_is_shown_whole() {
+    let mut s = Session::new();
+    s.execute("line", &json!({"points": [[0, 0], [50000, 20000]]})).unwrap();
+    s.execute("zoom", &json!({"mode": "extents"})).unwrap();
+    titleblock(&mut s, json!({}));
+    let v = s.execute("view.get", &json!({})).unwrap();
+    let (cx, cy, h) = (v["center"][0].as_f64().unwrap(), v["center"][1].as_f64().unwrap(), v["height"].as_f64().unwrap());
+    let aspect = v["viewportPx"][0].as_f64().unwrap_or(1.0) / v["viewportPx"][1].as_f64().unwrap_or(1.0).max(1.0);
+    let w = h * aspect;
+    // The whole sheet (420 x 297 mm) is in view, and fills it (not a speck in it).
+    assert!(
+        cx - w / 2.0 <= 0.0 && cx + w / 2.0 >= 420.0 && cy - h / 2.0 <= 0.0 && cy + h / 2.0 >= 297.0,
+        "the view ({cx}, {cy}) {w} x {h} misses the sheet"
+    );
+    assert!(h < 297.0 * 2.0 || w < 420.0 * 2.0, "the sheet is small in the view: {w} x {h}");
+}

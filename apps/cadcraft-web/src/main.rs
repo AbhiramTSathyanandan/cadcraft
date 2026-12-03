@@ -82,6 +82,14 @@ mod web {
                 self.1.take_dropped(ui.ctx());
             }
             self.0.ui(ui);
+            // craneye: the page says "Loading" until the app has laid out and drawn its first
+            // frame, so nothing looks ready to click before the app can take the click (a press
+            // that arrives before the first layout has no widget to land on and is lost).
+            if (1..=2).contains(&self.0.ui_frames)
+                && let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(LOADING_ID))
+            {
+                el.remove();
+            }
         }
     }
 
@@ -235,7 +243,8 @@ mod web {
             }
             if let Some(el) = document.get_element_by_id(LOADING_ID) {
                 match result {
-                    Ok(()) => el.remove(),
+                    // craneye: removed by the first drawn frame instead (`Shell::ui`).
+                    Ok(()) => {}
                     Err(e) => {
                         el.set_inner_html(&format!(
                             // craneye: product name (was "CADCraft failed to start")
