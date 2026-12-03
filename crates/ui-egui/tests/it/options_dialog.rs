@@ -156,7 +156,7 @@ fn model_background_reaches_the_drawing_area_tokens() {
         out.textures_delta.clear();
     };
     frame(&mut a);
-    assert_eq!(Tokens::get().canvas, Tokens::DARK.canvas);
+    assert_eq!(Tokens::get().canvas, Tokens::LIGHT.canvas); // craneye: the default Light theme's drawing area (was DARK's)
     a.run("options", json!({"modelBackground": "#ffffff", "paperBackground": "#202020"})).unwrap();
     frame(&mut a);
     let t = Tokens::get();
