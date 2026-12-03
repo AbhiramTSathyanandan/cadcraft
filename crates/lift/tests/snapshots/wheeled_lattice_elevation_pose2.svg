@@ -32,7 +32,7 @@
 <polygon data-piece="Slab" points="949.03,527.90 921.03,527.90 921.03,520.40 949.03,520.40"/>
 </g>
 <g data-part="superstructure">
-<line data-piece="AFrame" x1="883.03" y1="528.40" x2="911.23" y2="458.40"/>
+<line data-piece="AFrame" x1="905.03" y1="528.40" x2="911.23" y2="458.40"/>
 <line data-piece="AFrame" x1="921.03" y1="528.40" x2="911.23" y2="458.40"/>
 </g>
 <g data-part="boom">

@@ -34,9 +34,9 @@
 <path data-piece="Slab" d="M 944.22,132.00 A 84.00 84.00 0 0 0 944.22,76.00"/>
 </g>
 <g data-part="superstructure">
-<line data-piece="AFrame" x1="883.03" y1="124.00" x2="911.23" y2="124.00"/>
+<line data-piece="AFrame" x1="905.03" y1="124.00" x2="911.23" y2="124.00"/>
 <line data-piece="AFrame" x1="921.03" y1="124.00" x2="911.23" y2="124.00"/>
-<line data-piece="AFrame" x1="883.03" y1="84.00" x2="911.23" y2="84.00"/>
+<line data-piece="AFrame" x1="905.03" y1="84.00" x2="911.23" y2="84.00"/>
 <line data-piece="AFrame" x1="921.03" y1="84.00" x2="911.23" y2="84.00"/>
 <line data-piece="AFrame" x1="911.23" y1="84.00" x2="911.23" y2="124.00"/>
 </g>

@@ -179,9 +179,12 @@ pub const CRAWLER_AFRAME_FOOT: f64 = -0.5;
 
 // ── carrier lattice rig: the sheet draws no mast on a wheeled crane ──
 
-/// Craneye: A-frame apex height above the carrier house base, and front leg foot.
+/// Craneye: A-frame apex height above the carrier house base, and front leg foot. The foot stands
+/// behind the boom's foot (pivot x -1.4 less half the 0.9 m boom depth, and a margin), so the front
+/// leg stays clear of the boom at every angle up to 88° (it crossed the boom from about 80° when it
+/// stood at -0.9, ahead of the pivot).
 pub const CARRIER_AFRAME_H: f64 = 4.6;
-pub const CARRIER_AFRAME_FOOT: f64 = -0.9;
+pub const CARRIER_AFRAME_FOOT: f64 = -2.0;
 
 // ── plan view, from Plan in LiftPlanSheet.tsx (lines 955-1100) ──
 

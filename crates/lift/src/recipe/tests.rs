@@ -2829,57 +2829,79 @@ fn a_leg_shorter_than_its_reach_is_reported() {
     }
 }
 
-/// Whether `q` lies strictly inside the closed polygon `poly` (even-odd).
-fn inside(q: Vec2, poly: &[Vec2]) -> bool {
-    let mut c = false;
-    for (i, a) in poly.iter().enumerate() {
-        let b = poly[(i + 1) % poly.len()];
-        if (a.y > q.y) != (b.y > q.y) && q.x < a.x + (b.x - a.x) * (q.y - a.y) / (b.y - a.y) {
-            c = !c;
+/// The straight segments a primitive draws (a polyline's edges, closing it when closed).
+fn segments(p: &Prim) -> Vec<(Vec2, Vec2)> {
+    match p {
+        Prim::Line { a, b, .. } => vec![(*a, *b)],
+        Prim::Polyline { pts, closed, .. } => {
+            let mut s: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+            if *closed && pts.len() > 2 {
+                s.push((pts[pts.len() - 1], pts[0]));
+            }
+            s
         }
+        _ => Vec::new(),
     }
-    c
 }
 
-/// At its steepest (88° for the types the ERP solves) a boom does not lean into what stands in its
-/// own plane behind and below it: no point of the boom above its foot lies inside the house, the
-/// A-frame or the counterweight. (The operator's cab and the carrier's driver cab sit beside the
-/// boom, so in elevation the boom passes in front of them at every angle, as in any side view.)
+/// Where segments `a`–`b` and `c`–`d` cross (strictly inside both).
+fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
+    let (r, s) = (b - a, d - c);
+    let den = r.x * s.y - r.y * s.x;
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let q = c - a;
+    let (u, v) = ((q.x * s.y - q.y * s.x) / den, (q.x * r.y - q.y * r.x) / den);
+    (u > 1e-9 && u < 1.0 - 1e-9 && v > 1e-9 && v < 1.0 - 1e-9).then(|| a + r * u)
+}
+
+/// At every angle up to its steepest (88° for the types the ERP solves) a boom does not draw
+/// through what stands in its own plane: beyond its foot, no boom line crosses a line of the
+/// A-frame, nor (from 45° up) an edge of the house or the counterweight. (The operator's cab and the
+/// carrier's driver cab sit beside the boom, so in elevation the boom passes in front of them at
+/// every angle, as in any side view.)
+/// The length of boom from its pivot that sits in the house, metres.
+const FOOT_M: f64 = 1.5;
+
 #[test]
 fn a_boom_at_its_steepest_does_not_cross_its_own_crane() {
     use Piece::*;
     for t in CraneType::ALL {
         let max = crate::limits::limits(t).boom_angle.max;
-        for slew in [0.0, 180.0] {
-            let p = crane(t, View::Elevation, |c| {
-                c.slew_deg = slew;
-                c.boom.angle_deg = max;
-            })
-            .clamped();
-            let a = anchors(&p);
-            let prims = build(&p);
-            let bodies: Vec<(Piece, Vec<Vec2>)> = prims
-                .iter()
-                .filter_map(|q| match q {
-                    Prim::Polyline { pts, closed: true, piece, .. } if matches!(piece, House | AFrame | Slab | CarbodyWeight) => {
-                        Some((*piece, pts.clone()))
-                    }
-                    _ => None,
+        let mut angles: Vec<f64> = (0..).map(|i| f64::from(i) * 10.0).take_while(|a| *a < max).collect();
+        angles.push(max);
+        for ang in angles {
+            for slew in [0.0, 180.0] {
+                let p = crane(t, View::Elevation, |c| {
+                    c.slew_deg = slew;
+                    c.boom.angle_deg = ang;
                 })
-                .collect();
-            for q in prims.iter().filter(|q| matches!(q.piece(), BoomSection | Chord | Lacing | BoomHead)) {
-                for v in outline(q) {
-                    // The foot sits in the house by design; above it the boom stands clear.
-                    if v.y <= a.boom_pivot.y + 0.5 {
-                        continue;
-                    }
-                    for (piece, poly) in &bodies {
-                        assert!(
-                            !inside(v, poly),
-                            "{t:?} at {max}° slew {slew}: the boom ({:?}) crosses the {piece:?} at {v:?}; pivot {:?}; body {poly:?}",
-                            q.piece(),
-                            a.boom_pivot
-                        );
+                .clamped();
+                let a = anchors(&p);
+                let prims = build(&p);
+                let bodies: Vec<(Piece, (Vec2, Vec2))> = prims
+                    .iter()
+                    // The A-frame at every angle; the house and the counterweight once the boom is up
+                    // (a boom lowered to the horizontal rests over the house front, as it does on the
+                    // real crane).
+                    .filter(|q| q.piece() == AFrame || (ang >= 45.0 && matches!(q.piece(), House | Slab | CarbodyWeight)))
+                    .flat_map(|q| segments(q).into_iter().map(move |s| (q.piece(), s)))
+                    .collect();
+                for q in prims.iter().filter(|q| matches!(q.piece(), BoomSection | Chord | Lacing | BoomHead)) {
+                    for (b0, b1) in segments(q) {
+                        for (piece, (c0, c1)) in &bodies {
+                            if let Some(x) = crossing(b0, b1, *c0, *c1) {
+                                // The foot is pinned in the house by design (its first 1.5 m); beyond it
+                                // the boom stands clear.
+                                assert!(
+                                    x.dist(a.boom_pivot) <= FOOT_M,
+                                    "{t:?} at {ang}° slew {slew}: the boom ({:?}) crosses the {piece:?} at {x:?} (foot {:?})",
+                                    q.piece(),
+                                    a.boom_pivot
+                                );
+                            }
+                        }
                     }
                 }
             }
