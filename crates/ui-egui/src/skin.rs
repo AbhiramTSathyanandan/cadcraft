@@ -1,6 +1,6 @@
-//! craneye: the Craneye design on top of upstream's theme: dark chrome with dark-teal pill
-//! controls, white rounded cards on a pale workspace, a light selected pill with an orange dot,
-//! and the orange main action. Colours come from [`Tokens`]; upstream panels reach this module
+//! craneye: the Craneye design on top of upstream's theme: chrome with pill controls (dark teal
+//! in Dark, light in Light), white rounded cards on a pale workspace in Light, a selected pill
+//! with a green dot, and the orange main action. Colours come from [`Tokens`]; upstream panels reach this module
 //! through small `craneye:` hooks (listed in CRANEYE-PATCHES.md).
 
 use std::sync::{Arc, OnceLock};
@@ -19,7 +19,7 @@ pub const SEMIBOLD: &str = "craneye-semibold";
 /// The family of the bold weight (large titles and figures).
 pub const BOLD: &str = "craneye-bold";
 
-/// Run `f` with [`Tokens::get`] reading the dark chrome's palette.
+/// Run `f` with [`Tokens::get`] reading the chrome's palette.
 pub fn on_bar<R>(f: impl FnOnce() -> R) -> R {
     theme::with_surface(Surface::Bar, f)
 }
@@ -44,7 +44,7 @@ fn bar() -> crate::theme::Craneye {
     Tokens::of(theme::active()).craneye
 }
 
-/// Give `ui` (and the widgets in it) the chrome's look: light text on dark-teal pills. Popups
+/// Give `ui` (and the widgets in it) the chrome's look: its text on its pills. Popups
 /// opened from it keep the cards' look.
 pub fn bar_style(ui: &mut egui::Ui) {
     let c = bar();

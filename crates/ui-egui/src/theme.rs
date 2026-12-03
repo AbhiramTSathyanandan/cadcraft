@@ -3,8 +3,8 @@
 //!
 //! Two palettes: [`Tokens::DARK`] (the original look) and [`Tokens::LIGHT`]. The interface theme
 //! changes the chrome (title and tool bar, menus, palettes, tabs, command line, status bar,
-//! dialogs); the drawing area keeps its model-space colours in both, as drawing colours are not
-//! part of the interface theme. [`Tokens::get`] returns the palette of the theme in use, which
+//! dialogs); craneye: Light also has a light drawing area (Dark keeps the dark one), and a
+//! drawing-area colour the user sets wins in both. [`Tokens::get`] returns the palette of the theme in use, which
 //! [`CadApp::logic`](crate::CadApp::logic) resolves once per frame from the user's [`ThemePref`].
 
 use std::cell::Cell;
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 pub enum ThemePref {
     /// Follow the operating system's light/dark appearance, live.
     System,
-    /// craneye: the Craneye design (dark chrome, light cards) and the default; upstream defaults
-    /// to Dark.
+    /// craneye: the Craneye light design (light chrome, white cards, a light drawing area) and the
+    /// default; upstream defaults to Dark.
     #[default]
     Light,
     Dark,
@@ -129,15 +129,15 @@ pub struct Tokens {
     pub cta: Color32,
     // craneye: text and icons drawn on top of an `accent` fill.
     pub accent_fg: Color32,
-    // craneye: the Craneye design's roles (see `crate::skin`). `bar*` is the dark chrome
-    // (title and tool bar, menu bar, tabs, status bar, Tool Sets) in both themes.
+    // craneye: the Craneye design's roles (see `crate::skin`). `bar*` is the chrome (title and
+    // tool bar, menu bar, tabs, status bar, Tool Sets): dark teal in Dark, light in Light.
     pub craneye: Craneye,
 }
 
 /// craneye: the roles of the Craneye design that upstream's tokens have no field for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Craneye {
-    /// The dark chrome's background.
+    /// The chrome's background.
     pub bar: Color32,
     /// The glow the chrome fades into (the bottom of the design's sidebar, the header band).
     pub bar_glow: Color32,
@@ -257,12 +257,22 @@ impl Tokens {
         },
     };
 
-    /// White cards with dark text (craneye: under the dark chrome of `craneye.bar*`). The drawing-area colours (canvas, grid, axes, selection,
-    /// grips, snap markers, selection windows) are the same as [`Tokens::DARK`]'s.
+    /// White cards with dark text (craneye: under light chrome, `craneye.bar*`), and a light drawing
+    /// area: white model space with the grid, axes, crosshair and drawn-on lines of
+    /// [`Tokens::with_model_background`] for it. Selection, grips, snap markers, selection windows
+    /// and paper are [`Tokens::DARK`]'s.
     pub const LIGHT: Tokens = Tokens {
-        // craneye: the Craneye design: white cards on a pale workspace; the chrome (`craneye.bar*`)
-        // is dark in both themes. Green #0D5065 is the interactive colour and secondary text is a
-        // neutral grey (owner rulings over Figma's #0A86A1 links and #5E777C captions).
+        // craneye: the Craneye light design (Figma Fmyt03DWVeMcOhihcow7es light frames, owner
+        // ruling 2026-12-03): light chrome, white cards on a pale workspace, a light drawing area.
+        // Green #0D5065 is the interactive colour and secondary text is a neutral grey (owner
+        // rulings over Figma's #0A86A1 links and #5E777C captions).
+        canvas: Color32::WHITE,
+        grid_minor: Color32::from_rgb(0xf2, 0xf2, 0xf2),
+        grid_major: Color32::from_rgb(0xe3, 0xe3, 0xe3),
+        axis_x: Color32::from_rgb(0xf1, 0xc1, 0xc1),
+        axis_y: Color32::from_rgb(0xc1, 0xe7, 0xc6),
+        canvas_ink: Color32::from_rgb(0x47, 0x50, 0x5c),
+        crosshair: Color32::from_rgb(0x20, 0x20, 0x20),
         chrome: Color32::WHITE,
         chrome_dark: Color32::from_rgb(0xe9, 0xf1, 0xf4), // 29:4414
         panel: Color32::WHITE,                            // 49:3889
@@ -298,6 +308,22 @@ impl Tokens {
             pressed_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
             field_edge: Color32::from_rgb(0x6f, 0x86, 0x8c), // derived: grey-green between brand #86A7B2 and #3D7384, 3.8:1 on white
             focus_edge: Color32::from_rgb(0x0d, 0x50, 0x65), // the accent green
+            // The light chrome: white bars with dark text and icons, green details, the selected
+            // item a light grey pill (derived from the light frames' sidebar and brand greys).
+            bar: Color32::WHITE,
+            bar_glow: Color32::from_rgb(0xf5, 0xf5, 0xf5), // brand grey #F5F5F5
+            bar_control: Color32::from_rgb(0xf2, 0xf4, 0xf5),
+            bar_nav: Color32::WHITE,
+            bar_control_hover: Color32::from_rgb(0xe6, 0xeb, 0xec),
+            bar_text: Color32::from_rgb(0x0d, 0x12, 0x14),
+            bar_text_dim: Color32::from_rgb(0x5e, 0x62, 0x64),
+            bar_accent: Color32::from_rgb(0x0d, 0x50, 0x65),
+            pill_top: Color32::from_rgb(0xf2, 0xf5, 0xf6),
+            pill_bottom: Color32::from_rgb(0xe3, 0xe9, 0xeb),
+            pill: Color32::from_rgb(0xe8, 0xed, 0xee),
+            pill_text: Color32::from_rgb(0x0d, 0x12, 0x14),
+            pill_accent: Color32::from_rgb(0x0d, 0x50, 0x65),
+            bar_keyword: Color32::from_rgb(0x0d, 0x50, 0x65),
             ..Tokens::DARK.craneye
         },
         ..Tokens::DARK
@@ -365,8 +391,8 @@ pub fn with_surface<R>(surface: Surface, f: impl FnOnce() -> R) -> R {
 }
 
 impl Tokens {
-    /// craneye: these tokens as seen by code painting on `surface`. The chrome and the selected
-    /// pill look the same in both themes; the drawing-area colours never change.
+    /// craneye: these tokens as seen by code painting on `surface`: the chrome (`bar*`) and the
+    /// selected pill of this palette; the drawing-area colours never change.
     pub fn on(self, surface: Surface) -> Tokens {
         let c = self.craneye;
         match surface {
@@ -397,9 +423,10 @@ impl Tokens {
                 cmd_keyword_hover: c.bar_control_hover,
                 list_bg: c.bar,
                 list_row: c.bar_control,
-                warn: Tokens::DARK.warn,
-                // Dark text on the light `bar_accent`; the pressed look is the selected group's.
-                accent_fg: c.pill_text,
+                // The amber that reads on this chrome: Dark's on dark chrome, Light's on light.
+                warn: if luminance(c.bar) > 0.5 { Tokens::LIGHT.warn } else { Tokens::DARK.warn },
+                // Text on the `bar_accent` fill: dark on Dark's light accent, white on Light's green.
+                accent_fg: if luminance(c.bar_accent) > 0.5 { c.pill_text } else { Color32::WHITE },
                 craneye: Craneye { pressed_fg: c.pill_text, ..c },
                 ..self
             },
@@ -1197,6 +1224,10 @@ mod tests {
         let (hi, lo) = (l(a).max(l(b)), l(a).min(l(b)));
         (hi + 0.05) / (lo + 0.05)
     }
+    /// FNV-1a of `s`: a short fingerprint of a palette's Debug text.
+    fn fnv(s: &str) -> u64 {
+        s.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    }
     fn hue(c: egui::Color32) -> f64 {
         let (r, g, b) = (f64::from(c.r()), f64::from(c.g()), f64::from(c.b()));
         let (max, min) = (r.max(g).max(b), r.min(g).min(b));
@@ -1214,7 +1245,7 @@ mod tests {
         h * 60.0
     }
 
-    /// Every palette a surface of either theme paints with: the content (cards), the dark chrome
+    /// Every palette a surface of either theme paints with: the content (cards), the chrome
     /// and the selected pill on it.
     fn views() -> Vec<(String, super::Tokens)> {
         use super::{Surface, Tokens};
@@ -1287,19 +1318,29 @@ mod tests {
         }
     }
 
+    /// Light is light all over (owner ruling 2026-12-03, the Figma light frames): light chrome
+    /// with dark text and the green accent, white cards on a pale workspace, and a light drawing
+    /// area. Dark keeps its dark chrome and dark cards.
     #[test]
-    fn chrome_is_dark_and_cards_are_light_in_the_light_theme() {
-        use super::{Tokens, luminance};
-        let c = Tokens::LIGHT.craneye;
-        assert!(luminance(c.bar) < 0.10, "chrome {}", luminance(c.bar));
-        assert!(luminance(c.card) > 0.90, "card {}", luminance(c.card));
+    fn light_theme_is_light_all_over() {
+        use super::{Surface, Tokens, luminance};
+        let t = Tokens::LIGHT;
+        let c = t.craneye;
+        let bar = t.on(Surface::Bar);
+        for (what, col) in [("chrome", c.bar), ("chrome as painted", bar.chrome), ("chrome panel", bar.panel), ("card", c.card)] {
+            assert!(luminance(col) > 0.85, "{what} {}", luminance(col));
+        }
+        assert!(luminance(bar.text) < 0.15 && luminance(bar.icon) < 0.15, "chrome text and icons are dark");
+        assert_eq!(bar.accent, egui::Color32::from_rgb(0x0d, 0x50, 0x65), "green is the chrome's interactive colour");
+        // The selected item is a light grey pill on the light chrome, not a white one on white.
+        assert!(luminance(c.pill) < luminance(c.bar) && luminance(c.pill) > 0.75, "pill {}", luminance(c.pill));
         let w = luminance(c.workspace);
-        assert!(w > 0.80 && w < luminance(c.card) && w > luminance(c.bar), "workspace {w}");
-        // The cards are what the docked palettes and dialogs paint.
-        assert_eq!(Tokens::LIGHT.panel, c.card);
-        // The dark theme keeps the same chrome and darkens the cards.
-        assert_eq!(Tokens::DARK.craneye.bar, c.bar);
-        assert!(luminance(Tokens::DARK.craneye.card) < 0.2);
+        assert!(w > 0.80 && w < luminance(c.card), "workspace {w}");
+        assert_eq!(t.panel, c.card, "the cards are what the docked palettes and dialogs paint");
+        assert!(luminance(t.canvas) > 0.85, "the drawing area is light");
+        let d = Tokens::DARK.craneye;
+        assert!(luminance(d.bar) < 0.10 && luminance(d.card) < 0.2, "Dark keeps dark chrome and dark cards");
+        assert!(luminance(Tokens::DARK.canvas) < 0.3, "Dark keeps its dark drawing area");
     }
 
     #[test]
@@ -1384,6 +1425,19 @@ mod tests {
         assert_eq!(Tokens::get(), before, "the chrome palette must not stick after a panic");
     }
 
+    /// The Dark theme is exactly as it was before the Light theme went fully light (owner ruling
+    /// 2026-12-03): its palette, its chrome and the selected pill on it, by fingerprint.
+    #[test]
+    fn dark_palette_and_dark_chrome_are_unchanged() {
+        use super::{Surface, Tokens};
+        for (s, want) in
+            [(Surface::Content, 0xfa01_7710_5d75_5f3f_u64), (Surface::Bar, 0xdd46_e4e3_b3d1_11da), (Surface::Pill, 0xef52_1689_b7c9_d7ec)]
+        {
+            let now = format!("{:?}", Tokens::DARK.on(s));
+            assert_eq!(fnv(&now), want, "the Dark {s:?} palette changed: {now}");
+        }
+    }
+
     #[test]
     fn default_theme_is_the_craneye_light_look() {
         assert_eq!(super::ThemePref::default(), super::ThemePref::Light);
@@ -1409,10 +1463,61 @@ mod tests {
         }
     }
 
-    /// The drawing area keeps upstream's colours (commit 0f7940a9) in both themes and on every
-    /// surface: model space, grid, axes, selection, grips, snap markers, crosshair and paper.
+    /// The drawing area: Dark keeps upstream's colours (commit 0f7940a9) on every surface; Light
+    /// has a light model space with the grid, axes, crosshair and lines drawn on it made for that
+    /// background ([`super::Tokens::with_model_background`]), and keeps upstream's selection,
+    /// grip, snap, compare and window colours and its paper. A colour the user set wins.
     #[test]
-    fn canvas_colours_are_untouched() {
+    fn canvas_colours_are_upstreams_in_dark_and_light_in_light() {
+        use super::{Canvas, Tokens};
+        let l = Tokens::LIGHT;
+        let made = Tokens::DARK.with_model_background(l.canvas);
+        for (name, t) in views().into_iter().filter(|(n, _)| n.starts_with("light")) {
+            assert_eq!(
+                [t.canvas, t.grid_minor, t.grid_major, t.axis_x, t.axis_y, t.canvas_ink, t.crosshair],
+                [made.canvas, made.grid_minor, made.grid_major, made.axis_x, made.axis_y, made.canvas_ink, made.crosshair],
+                "{name}"
+            );
+            assert_eq!(
+                [
+                    t.selection,
+                    t.hover,
+                    t.grip,
+                    t.grip_hot,
+                    t.grip_dyn,
+                    t.snap,
+                    t.compare_this,
+                    t.compare_other,
+                    t.compare_area,
+                    t.window_stroke,
+                    t.crossing_stroke,
+                    t.paper
+                ],
+                [
+                    Tokens::DARK.selection,
+                    Tokens::DARK.hover,
+                    Tokens::DARK.grip,
+                    Tokens::DARK.grip_hot,
+                    Tokens::DARK.grip_dyn,
+                    Tokens::DARK.snap,
+                    Tokens::DARK.compare_this,
+                    Tokens::DARK.compare_other,
+                    Tokens::DARK.compare_area,
+                    Tokens::DARK.window_stroke,
+                    Tokens::DARK.crossing_stroke,
+                    Tokens::DARK.paper
+                ],
+                "{name}"
+            );
+            assert!(contrast(t.canvas_ink, t.canvas) >= 4.5 && contrast(t.crosshair, t.canvas) >= 4.5, "{name}: ink on the light drawing area");
+        }
+        // The user's own drawing-area colour wins over the theme's.
+        let mine = egui::Color32::from_rgb(0x22, 0x28, 0x2f);
+        assert_eq!(Canvas { model: Some(mine), ..Canvas::default() }.over(l).canvas, mine);
+        canvas_colours_are_untouched_in_dark();
+    }
+
+    fn canvas_colours_are_untouched_in_dark() {
         use egui::Color32;
         let rgb = Color32::from_rgb;
         let upstream = [
@@ -1436,7 +1541,7 @@ mod tests {
             rgb(0xe8, 0xe8, 0xe8),
             Color32::WHITE,
         ];
-        for (name, t) in views() {
+        for (name, t) in views().into_iter().filter(|(n, _)| n.starts_with("dark")) {
             let now = [
                 t.canvas,
                 t.grid_minor,

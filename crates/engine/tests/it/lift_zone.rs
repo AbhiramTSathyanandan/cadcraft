@@ -321,3 +321,61 @@ fn hostile_zone_params_never_panic() {
         }
     }
 }
+
+/// The ring is amber (swing) or red (exclusion), never the brand's orange; its label is drawn in
+/// ink (colour 7: black on a light drawing area or paper, white on a dark one); a dashed swing
+/// ring's dashes are a couple of metres long whatever the drawing's units.
+#[test]
+fn zone_colours_label_ink_and_dashes() {
+    use cadcraft_engine::doc::color::Color;
+    for units in [4, 6] {
+        let mut s = Session::new();
+        s.doc_mut().unwrap().header.set_i64("INSUNITS", units);
+        s.execute("linetype", &json!({"load": "DASHED"})).unwrap();
+        let crane = place(&mut s, json!({"type": "all_terrain", "view": "plan", "at": [0, 0]}));
+        zone(&mut s, crane, "swing", 1.0);
+        zone(&mut s, crane, "exclusion", 1.0);
+        for (kind, ring) in [("swing", Color::Index(40)), ("exclusion", Color::Index(1))] {
+            for e in zone_entities(&s, crane, kind) {
+                match &e.kind {
+                    EntityKind::Circle(_) => assert_eq!(e.common.color, ring, "{kind} ring"),
+                    EntityKind::Text(_) => assert_eq!(e.common.color, Color::Index(7), "{kind} label is not in ink"),
+                    k => panic!("{k:?}"),
+                }
+            }
+        }
+        let d = s.doc().unwrap();
+        let ring = zone_entities(&s, crane, "swing").into_iter().find(|e| matches!(e.kind, EntityKind::Circle(_))).unwrap();
+        assert_eq!(ring.common.linetype, "DASHED");
+        let cycle = d.linetype("DASHED").unwrap().pattern_length() * ring.common.ltscale * d.header.f64("LTSCALE", 1.0);
+        let metres = cycle / k(&s);
+        assert!((0.5..=5.0).contains(&metres), "{units}: a dash cycle is {metres} m");
+    }
+}
+
+#[test]
+fn zones_centre_on_mirrored_and_turned_plan_cranes() {
+    for (rotation, mirror) in [(35.0, true), (270.0, false), (270.0, true)] {
+        let mut s = Session::new();
+        let crane = place(&mut s, json!({"type": "crawler_lattice", "view": "plan", "at": [8000, -2000], "rotation": rotation}));
+        if mirror {
+            s.doc_mut()
+                .unwrap()
+                .modify_entity(crane, |e| {
+                    if let EntityKind::Insert(i) = &mut e.kind {
+                        i.scale.x = -1.0;
+                    }
+                })
+                .unwrap();
+        }
+        let a = inspect(&mut s, crane)["anchors"].clone();
+        for kind in ["swing", "exclusion"] {
+            let r = zone(&mut s, crane, kind, 1.0)["radiusM"].as_f64().unwrap();
+            let (c, cr) = circle(&s, crane, kind);
+            assert!((c - pt(&a["slewCentre"])).len() < 1e-6, "{rotation} {mirror} {kind}: centre");
+            assert!((cr - r * k(&s)).abs() < 1e-6 * k(&s), "{rotation} {mirror} {kind}: radius");
+        }
+        let want = reach(&mut s, crane) + 1.0;
+        assert!((zone(&mut s, crane, "exclusion", 1.0)["radiusM"].as_f64().unwrap() - want).abs() < 1e-6, "{rotation} {mirror}: exclusion reach");
+    }
+}

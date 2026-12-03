@@ -7,6 +7,7 @@
 //! - exclusion zone: the farthest the hook, the boom tip or the jib tip reaches from the slew
 //!   centre, plus a margin, red (ACI 1).
 //!
+//! Labels are drawn in ink (colour 7) so they read on light and dark drawing areas and on paper.
 //! Orange is the brand's action colour and is never used in a drawing. Both entities carry
 //! `CRANEYE` xdata `1000 LIFTZONE, 1005 <crane>, 1000 swing|exclusion`, so running the same kind
 //! on the same crane again replaces them in one undo step. A zone is drawn once: it does not
@@ -28,6 +29,8 @@ const MARK: &str = "LIFTZONE";
 pub(crate) const LAYER: &str = "LIFT-ZONES";
 /// A zone's margin when none is given, metres.
 const MARGIN_DEF: f64 = 1.0;
+/// A dashed swing ring's dash cycle, metres in the model.
+const DASH_CYCLE_M: f64 = 2.0;
 /// A zone label's height, metres in the model (2.5 mm at 1:200).
 const TEXT_M: f64 = 0.5;
 /// What every form of the command says.
@@ -185,7 +188,16 @@ fn draw(s: &mut Session, crane: Handle, kind: Kind, margin: f64) -> Result<Value
     let tags =
         [RawTag { code: 1000, value: MARK.into() }, RawTag { code: 1005, value: crane.hex() }, RawTag { code: 1000, value: kind.word().into() }];
     set_xdata_app(&mut common.xdata, APP, Some(&tags));
-    let text_common = Common { linetype: "ByLayer".into(), ..common.clone() };
+    // A dashed ring's dash cycle is about 2 m whatever the drawing's units.
+    if let Some(lt) = d.linetype("DASHED").filter(|_| dashed) {
+        let cycle = lt.pattern_length() * d.header.f64("LTSCALE", 1.0);
+        if cycle.is_finite() && cycle > 0.0 {
+            common.ltscale = DASH_CYCLE_M * frame.k * sx / cycle;
+        }
+    }
+    // The label in ink (colour 7: black on a light drawing area or paper, white on a dark one),
+    // so it reads wherever it is drawn or printed; the ring keeps the zone's colour.
+    let text_common = Common { linetype: "ByLayer".into(), color: Color::Index(7), ltscale: 1.0, ..common.clone() };
     let top = Vec3::new(centre.x, centre.y + radius, 0.0);
     let text = Text {
         insert: top,

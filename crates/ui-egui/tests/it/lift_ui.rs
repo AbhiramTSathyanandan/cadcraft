@@ -9,7 +9,7 @@ use cadcraft_engine::geom::Vec2;
 use cadcraft_engine::prompt::Input;
 use cadcraft_ui_egui::icons::lift_icons::{LiftIcon, ZoneKind};
 use cadcraft_ui_egui::icons::{self, Icon};
-use cadcraft_ui_egui::lift_ui::tools::{LARGE_GAP, LARGE_INDENT, LARGE_SIZE, LIFT, group_icon, large_per_row};
+use cadcraft_ui_egui::lift_ui::tools::{LARGE_GAP, LARGE_INDENT, LARGE_SIZE, LIFT, LIFT_PLAN, group_icon, large_per_row};
 use cadcraft_ui_egui::{CadApp, Services};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
@@ -71,7 +71,7 @@ fn running(h: &Harness<'_, CadApp>) -> Option<String> {
 
 /// Every (icon, command id, tooltip) of the lift groups.
 fn tools() -> Vec<(Icon, &'static str, &'static str)> {
-    LIFT.iter().flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect()
+    LIFT.iter().chain(LIFT_PLAN).flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect()
 }
 
 /// What `icon` paints into a 40-pixel square, as a comparable description of its shapes: what a
@@ -104,7 +104,7 @@ fn every_tool_id_resolves_to_a_registered_command() {
 #[test]
 fn every_group_has_an_icon() {
     let mut drawings: Vec<(String, String)> = Vec::new();
-    for (name, _, _) in LIFT {
+    for (name, _, _) in LIFT.iter().chain(LIFT_PLAN) {
         let icon = group_icon(name).unwrap_or_else(|| panic!("group {name} has no icon"));
         assert!(!painted(icon).is_empty(), "the icon of group {name} paints nothing");
     }
@@ -267,7 +267,7 @@ fn zone_buttons_are_in_site_and_named() {
 
 #[test]
 fn lift_plan_group_has_dims_and_clearance() {
-    let group = LIFT
+    let group = LIFT_PLAN
         .iter()
         .find(|(name, _, _)| *name == "Lift plan")
         .map(|(_, large, small)| large.iter().chain(small.iter()).copied().collect::<Vec<_>>())
@@ -280,11 +280,16 @@ fn lift_plan_group_has_dims_and_clearance() {
     let clearance = group.iter().find(|(_, cmd, _)| *cmd == "dimaligned").unwrap_or_else(|| panic!("no Clearance button"));
     assert!(clearance.2.starts_with("Clearance"), "{:?}", clearance.2);
     assert!(group_icon("Lift plan").is_some());
+    // The group comes last in the Drafting tool set: scrolled to, as a user would.
     let mut h = harness();
+    h.get_by_role_and_label(Role::Button, clearance.2).scroll_to_me();
+    steps(&mut h, 3);
     h.get_by_role_and_label(Role::Button, clearance.2).click();
     steps(&mut h, 3);
     assert_eq!(running(&h).as_deref(), Some("dimaligned"));
     let mut h = harness();
+    h.get_by_role_and_label(Role::Button, dims[0].2).scroll_to_me();
+    steps(&mut h, 3);
     h.get_by_role_and_label(Role::Button, dims[0].2).click();
     steps(&mut h, 3);
     assert_eq!(running(&h).as_deref(), Some(dims[0].1));

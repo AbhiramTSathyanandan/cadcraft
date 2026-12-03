@@ -96,9 +96,10 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     let mut v = vec![CommandSpec::new(DIM, "Lift Dimension", run_dim).params(
         "{crane, what: radius|boomLength|boomAngle|jibAngle|hookHeight|tailSwing, at?: [x, y] (the dimension line's place; default \
          beside what it measures)} → {handle, what, value, unit: m|°, note}. An ordinary dimension on layer LIFT-DIMS in style \
-         Craneye lift (metres whatever the drawing's units); a reference scaled other than 1 gets its value as text. Radius and \
-         tail swing in both views; the rest in elevation; jib angle (the offset from the boom line) needs a jib; boom angle is \
-         refused on a tower. Lift dimensions do not follow later edits to the crane",
+         Craneye lift (metres whatever the drawing's units; the drawing's own dimension variables do not apply); a reference \
+         scaled other than 1 gets its value as text, a stretched one is refused. Radius and tail swing in both views; the rest \
+         in elevation; jib angle (the offset from the boom line) needs a jib; boom angle is refused on a crane whose jib is \
+         fixed horizontal (a tower). Lift dimensions do not follow later edits to the crane",
     )];
     v.extend([spec::<0>(), spec::<1>(), spec::<2>(), spec::<3>(), spec::<4>(), spec::<5>()].into_iter().flatten());
     v
@@ -298,10 +299,17 @@ fn plan(p: &LiftParams, what: What) -> Result<Plan> {
     })
 }
 
-/// The `Craneye lift` dimension style, made from the current style the first time.
+/// The `Craneye lift` dimension style, made from the current style the first time; a copy made
+/// for other drawing units or edited by hand is put right (its metres, suffix and decimals).
 fn ensure_style(s: &mut Session, k: f64) -> Result<()> {
     let d = s.doc_mut()?;
-    if d.dim_style(STYLE).is_some() {
+    if let Some(st) = d.dim_styles.iter_mut().find(|st| st.name.eq_ignore_ascii_case(STYLE)) {
+        if (st.linear_factor - 1.0 / k).abs() > 1e-12 * (1.0 / k).max(1.0) || st.post != "<> m" || st.decimals != 2 || st.zero_suppression != 0 {
+            st.linear_factor = 1.0 / k;
+            st.post = "<> m".into();
+            st.decimals = 2;
+            st.zero_suppression = 0;
+        }
         return Ok(());
     }
     let current = d.header.str("DIMSTYLE", "Standard");
@@ -345,6 +353,10 @@ fn build(s: &mut Session, crane: Handle, what: What, at: Option<Vec2>) -> Result
         return Err(bad(DIM, "the crane is not in the current space"));
     }
     let frame = WorldFrame::of(d, crane).ok_or_else(|| bad(DIM, "the crane is not a block reference"))?;
+    let (sx, sy) = (frame.scale.x.abs(), frame.scale.y.abs());
+    if !(sx.is_finite() && sx > 0.0 && (sx - sy).abs() <= 1e-9 * sx.max(1.0)) {
+        return Err(bad(DIM, "the crane's reference is stretched (its X and Y scales differ), so its dimensions would not measure the crane"));
+    }
     let unit_scale = (frame.scale.x.abs() - 1.0).abs() < 1e-9 && (frame.scale.y.abs() - 1.0).abs() < 1e-9;
     let w = |v: Vec2| frame.to_world(v);
     let (p1, p2, at_w) = (w(plan.p1), w(plan.p2), at.unwrap_or_else(|| w(plan.at)));
@@ -382,6 +394,9 @@ fn build(s: &mut Session, crane: Handle, what: What, at: Option<Vec2>) -> Result
             e.common.layer = LAYER.into();
             if let EntityKind::Dimension(dm) = &mut e.kind {
                 dm.text = text.clone();
+                // The `Craneye lift` style alone governs it: no dimension variable of the drawing
+                // (a file's header, a SETVAR) reaches it as an override.
+                dm.overrides.clear();
                 // Not associative: a lift dimension does not follow the crane.
                 dm.assoc.clear();
             }
@@ -437,12 +452,10 @@ impl Interactive for DimM {
         };
         match make(s, crane, self.what, at) {
             Ok(r) => {
-                s.echo(format!(
-                    "{} {}{}. {NOTE}",
-                    self.what.word(),
-                    r["value"].as_f64().map(|v| format!("{v:.2}")).unwrap_or_default(),
-                    r["unit"].as_str().map(|u| format!(" {u}")).unwrap_or_default()
-                ));
+                let value = r["value"].as_f64().unwrap_or(f64::NAN);
+                let shown = if r["unit"] == "°" { format!("{value:.1}°") } else { format!("{value:.2} m") };
+                let label = TOOLS.iter().find(|(_, _, w)| *w == self.what).map_or(self.what.word(), |(_, l, _)| *l);
+                s.echo(format!("{label}: {shown}. {NOTE}"));
                 Ok(Step::Done)
             }
             Err(EngineError::BadParams { msg, .. }) => {

@@ -1235,7 +1235,7 @@ impl CadApp {
         control::begin_frame(ui.ctx());
         skin::note_windows(ui.ctx()); // craneye: new dialogs open centred (see centre_new_windows)
         let t = theme::Tokens::get();
-        // craneye: the bars are the design's dark chrome (`skin::on_bar`).
+        // craneye: the bars are the design's chrome (`skin::on_bar`).
         skin::on_bar(|| chrome::title_and_toolbar(self, ui));
         if self.ui.in_window_menu {
             skin::on_bar(|| menus::menu_bar(self, ui));

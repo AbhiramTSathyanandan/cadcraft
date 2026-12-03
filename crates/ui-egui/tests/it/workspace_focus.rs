@@ -346,7 +346,8 @@ fn tab_stays_with_a_command_started_and_steered_with_the_mouse() {
 
 /// Focuses the text box showing `value` with Tab.
 fn tab_to_field(h: &mut Harness<'_, CadApp>, value: &str) {
-    for _ in 0..200 {
+    // craneye: 400 (was 200): the lift tool groups put more buttons before the Properties fields.
+    for _ in 0..400 {
         let field = |node: &egui_kittest::Node<'_>| node.is_focused() && node.value().as_deref() == Some(value);
         if h.query_all_by_role(Role::TextInput).any(|node| field(&node)) {
             return;

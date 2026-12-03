@@ -7,6 +7,9 @@
 //!
 //! Booms and jibs and Counterweights act on one crane (the selected one, or one picked). Attach
 //! and Detach join Rigging and Loads with their commands (Task 3.4).
+//!
+//! The lift plan group (lift dimensions and Clearance, [`LIFT_PLAN`]) is the exception: it comes
+//! after the drafting groups, at the end of the Drafting tool set.
 
 use cadcraft_doc::lift::{CraneType, JibKind, LoadShape, RiggingKind, SiteKind, SuperliftKind};
 
@@ -113,20 +116,23 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (part(LiftIcon::Zone(ZoneKind::Exclusion)), "lift.zone.exclusion", "Exclusion zone (does not follow later edits)"),
         ],
     ),
-    (
-        "Lift plan",
-        &[],
-        &[
-            (part(LiftIcon::Dim(DimWhat::Radius)), "lift.dim.radius", "Radius dimension (does not follow later edits)"),
-            (part(LiftIcon::Dim(DimWhat::BoomLength)), "lift.dim.boom_length", "Boom length dimension (does not follow later edits)"),
-            (part(LiftIcon::Dim(DimWhat::BoomAngle)), "lift.dim.boom_angle", "Boom angle dimension (does not follow later edits)"),
-            (part(LiftIcon::Dim(DimWhat::JibAngle)), "lift.dim.jib_angle", "Jib angle dimension (does not follow later edits)"),
-            (part(LiftIcon::Dim(DimWhat::HookHeight)), "lift.dim.hook_height", "Hook height dimension (does not follow later edits)"),
-            (part(LiftIcon::Dim(DimWhat::TailSwing)), "lift.dim.tail_swing", "Tail swing dimension (does not follow later edits)"),
-            (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
-        ],
-    ),
 ];
+
+/// The lift plan group (lift dimensions and Clearance), drawn after the drafting groups at the
+/// end of the Drafting tool set, so the drafting tools stay within its first screen.
+pub const LIFT_PLAN: &[(&str, &[Tool], &[Tool])] = &[(
+    "Lift plan",
+    &[],
+    &[
+        (part(LiftIcon::Dim(DimWhat::Radius)), "lift.dim.radius", "Radius dimension (does not follow later edits)"),
+        (part(LiftIcon::Dim(DimWhat::BoomLength)), "lift.dim.boom_length", "Boom length dimension (does not follow later edits)"),
+        (part(LiftIcon::Dim(DimWhat::BoomAngle)), "lift.dim.boom_angle", "Boom angle dimension (does not follow later edits)"),
+        (part(LiftIcon::Dim(DimWhat::JibAngle)), "lift.dim.jib_angle", "Jib angle dimension (does not follow later edits)"),
+        (part(LiftIcon::Dim(DimWhat::HookHeight)), "lift.dim.hook_height", "Hook height dimension (does not follow later edits)"),
+        (part(LiftIcon::Dim(DimWhat::TailSwing)), "lift.dim.tail_swing", "Tail swing dimension (does not follow later edits)"),
+        (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
+    ],
+)];
 
 /// The icon on a lift group's header (a representative member); `None` for every other group,
 /// whose header stays as it was.

@@ -666,13 +666,32 @@ async function main() {
       const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
       const c = await run("lift.place", { type: "all_terrain", view: "elevation", at: [3200, 0] });
       assert(c.ok === true, JSON.stringify(c).slice(0, 300));
-      const radius = (await run("lift.inspect", { handle: c.result.handle })).result.anchors.radiusM;
+      // As the ERP sends a drawing back: saved, then opened from its DXF (its header carries its own
+      // dimension variables, which must not reach a lift dimension).
+      const saved = await run("document.bytes", { format: "dxf" });
+      await ev(`__open('dims.dxf', ${JSON.stringify(b64ToText(saved.result.data))}); true`, false);
+      let radius = null;
+      for (let i = 0; i < 200 && radius === null; i++) {
+        const r = await run("lift.inspect", { handle: c.result.handle });
+        if (r.ok === true) radius = r.result.anchors.radiusM;
+        else await sleep(150);
+      }
+      assert(radius !== null, "the crane did not come back from the DXF");
       const d = await run("lift.dim", { crane: c.result.handle, what: "radius" });
       assert(d.ok === true && d.result.handle, JSON.stringify(d).slice(0, 300));
       assert(d.result.unit === "m" && Math.abs(d.result.value - radius) < 1e-6, `value ${d.result.value} ${d.result.unit}, radiusM ${radius}`);
-      const ents = await run("entities", { layer: "LIFT-DIMS", limit: 1000 });
-      assert(ents.ok === true && (ents.result.entities || []).some((e) => e.handle === d.result.handle), `the dimension ${d.result.handle} is not in the drawing`);
-      return `radius ${d.result.value.toFixed(2)} m`;
+      // The dimension as it is drawn: its own measurement, in the "Craneye lift" style, with none of
+      // the drawing's dimension variables overriding it (they would turn metres into millimetres).
+      const props = await run("properties", { handles: [d.result.handle] });
+      assert(props.ok === true, JSON.stringify(props).slice(0, 300));
+      const text = JSON.stringify(props.result);
+      const meas = Number((text.match(/"measurement":(-?[\d.e+-]+)/) || [])[1]);
+      const units = Number((await run("getvar", { name: "INSUNITS" })).result.value);
+      const perMetre = { 1: 1 / 0.0254, 2: 1 / 0.3048, 5: 100, 6: 1 }[units] || 1000;
+      assert(Math.abs(meas / perMetre - radius) < 1e-6, `the dimension measures ${meas} drawing units (${meas / perMetre} m), radiusM ${radius}`);
+      assert(text.includes('"style":"Craneye lift"'), `the dimension is not in the Craneye lift style: ${text.slice(0, 300)}`);
+      assert(!/"overrides":\{"/.test(text), `the dimension carries overrides of the drawing's dimension variables: ${(text.match(/"overrides":\{[^}]*\}/) || [])[0]}`);
+      return `radius ${radius.toFixed(2)} m, measured ${meas} drawing units, no overrides`;
     });
 
     // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked

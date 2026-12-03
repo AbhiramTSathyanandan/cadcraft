@@ -53,7 +53,7 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
     let title_h = if app.integrated_titlebar { MAC_TITLE_BAR } else { 0.0 };
     let tb_h = if app.ui.show_toolbar { 34.0 } else { 0.0 };
     egui::Panel::top("cc_title_toolbar").exact_size(title_h + tb_h).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
-        crate::skin::bar_style(ui); // craneye: dark chrome
+        crate::skin::bar_style(ui); // craneye: the chrome
         let r = ui.max_rect();
         if title_h > 0.0 {
             // The window's title bar: its free area moves the window and follows the system's double-click setting.
@@ -161,7 +161,7 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
 pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::top("cc_file_tabs").exact_size(26.0).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
-        crate::skin::bar_style(ui); // craneye: dark chrome
+        crate::skin::bar_style(ui); // craneye: the chrome
         let r = ui.max_rect();
         crate::skin::glow(ui.painter(), r); // craneye: the header's teal glow
         let mut x = r.left() + 4.0;
@@ -312,7 +312,7 @@ fn draw_status_toggles(
 pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::bottom("cc_status").exact_size(26.0).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
-        crate::skin::bar_style(ui); // craneye: dark chrome
+        crate::skin::bar_style(ui); // craneye: the chrome
         let r = ui.max_rect();
         let p = ui.painter().clone();
         let mut x = r.left() + 8.0;
@@ -511,7 +511,7 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     let r = ui.max_rect();
     let p = ui.painter().clone();
     let left = Rect::from_min_size(r.min, vec2(300.0, r.height()));
-    // craneye: the left column is the dark chrome (with the design's glow), the rest the workspace.
+    // craneye: the left column is the chrome (with the design's glow), the rest the workspace.
     let b = crate::skin::on_bar(Tokens::get);
     crate::skin::sidebar(&p, left);
     p.rect_filled(Rect::from_min_max(pos2(left.right(), r.top()), r.max), 0.0, t.craneye.workspace);

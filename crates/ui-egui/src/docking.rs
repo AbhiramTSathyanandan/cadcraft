@@ -676,7 +676,7 @@ impl DockPanels<Panel> for Panels<'_> {
             match panel {
                 // The drawing is its group's `group_view`.
                 Panel::Canvas => {}
-                // craneye: Tool Sets is part of the dark chrome.
+                // craneye: Tool Sets is part of the chrome.
                 Panel::ToolSets => crate::skin::on_bar(|| {
                     crate::skin::bar_style(ui);
                     crate::palettes::toolsets(app, ui)
