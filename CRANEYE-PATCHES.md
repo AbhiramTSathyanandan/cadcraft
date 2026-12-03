@@ -169,6 +169,7 @@ Phase 3 (posing and the tool sections).
 | `crates/ui-egui/src/menus.rs` | `shortcuts` returns at once while `input_locked` | No shortcut, clipboard command or function key behind the lock panel. |
 | `crates/ui-egui/tests/it/main.rs` | `mod host_lock;` | Register the lock test. |
 | `apps/cadcraft/src/native_menu.rs` | While locked only About (and Quit, handled before) run from the macOS menu bar | Menu commands do nothing behind the lock panel. |
+| `apps/cadcraft/src/main.rs` | `services()` sets `pick_into: None` | The site-plan underlay's web-only picker (lift-core added the field; the desktop picks a path). |
 | `apps/cadcraft/src/renderer.rs` | `#[derive(Clone)]` on `Started` | The seed keeps it until the editor is built. |
 | `apps/cadcraft/src/logging.rs` | `enabled` also requires `cadcraft_account::log_allowed` | The HTTP/TLS crates hex-dump request bytes (tokens, passwords) at trace level; never written to the log. |
 | `apps/cadcraft/Cargo.toml` | `cadcraft-account` dependency; dev-dependency `egui_kittest` | The sign-in gate; the sign-in screen's tests. |
