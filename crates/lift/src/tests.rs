@@ -291,7 +291,7 @@ fn every_type_obeys_the_addendum_table() {
             outriggers: all_o,
             slabs_cap: None,
             carbody: false,
-            max_angle: 85.0,
+            max_angle: 88.0,
         },
         Rule {
             t: RoughTerrain,
@@ -321,7 +321,7 @@ fn every_type_obeys_the_addendum_table() {
             outriggers: &[O::None],
             slabs_cap: None,
             carbody: true,
-            max_angle: 85.0,
+            max_angle: 88.0,
         },
         Rule {
             t: CrawlerTelescopic,
@@ -331,7 +331,7 @@ fn every_type_obeys_the_addendum_table() {
             outriggers: &[O::None],
             slabs_cap: None,
             carbody: false,
-            max_angle: 85.0,
+            max_angle: 88.0,
         },
         Rule {
             t: WheeledLattice,
@@ -341,7 +341,7 @@ fn every_type_obeys_the_addendum_table() {
             outriggers: all_o,
             slabs_cap: None,
             carbody: false,
-            max_angle: 85.0,
+            max_angle: 88.0,
         },
         Rule { t: Tower, axles: (0, 0), jibs: &[], superlift: false, outriggers: &[O::None], slabs_cap: None, carbody: false, max_angle: 0.0 },
         Rule { t: MobileTower, axles: (3, 6), jibs: &[], superlift: false, outriggers: all_o, slabs_cap: None, carbody: false, max_angle: 30.0 },
@@ -399,5 +399,26 @@ fn every_type_obeys_the_addendum_table() {
             }
         }
         assert_eq!(c(with_crane(t, |c| c.counterweight.carbody = true)).counterweight.carbody, r.carbody, "{t:?} carbody");
+    }
+}
+
+/// The ERP solves a boom up to 88° (owner ruling 2026-12-03): a steep lattice pose it sends, such
+/// as 86.13° on a 126 m crawler lattice boom, is kept exactly; past 88° it is held at 88°.
+#[test]
+fn a_steep_boom_the_erp_solves_is_kept_and_past_88_degrees_clamps() {
+    use CraneType::*;
+    for t in [AllTerrain, CrawlerTelescopic, CrawlerLattice, WheeledLattice] {
+        let at = |deg: f64, len: f64| {
+            let p = with_crane(t, |c| {
+                c.boom.length_m = len;
+                c.boom.angle_deg = deg;
+            })
+            .clamped();
+            crane(&p).boom.angle_deg
+        };
+        let len = limits(t).boom_length.max.min(126.0);
+        assert_eq!(at(86.13, len), 86.13, "{t:?}: 86.13° was not kept");
+        assert_eq!(at(88.0, len), 88.0, "{t:?}: 88° was not kept");
+        assert_eq!(at(88.01, len), 88.0, "{t:?}: 88.01° was not held at 88°");
     }
 }

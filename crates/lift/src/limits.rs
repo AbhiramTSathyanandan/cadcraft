@@ -144,6 +144,12 @@ fn base() -> Limits {
     }
 }
 
+/// The steepest boom the ERP's lift planner solves (owner ruling 2026-12-03), for the types it
+/// maps: all-terrain, crawler telescopic, crawler lattice and wheeled lattice. A pose the ERP sends
+/// up to this angle is kept exactly. The other types keep 85° (rough-terrain and truck-mounted
+/// telescopic booms, the mini spider), or their own lower luffing limits.
+pub const ERP_MAX_BOOM_ANGLE: f64 = 88.0;
+
 /// The limits of `t`.
 pub fn limits(t: CraneType) -> Limits {
     let b = base();
@@ -170,6 +176,7 @@ pub fn limits(t: CraneType) -> Limits {
             superlift_radius: Range::fixed(0.0),
             outriggers: ALL_OUTRIGGERS,
             pad: Range::new(0.4, 1.5, 0.6),
+            boom_angle: Range::new(0.0, ERP_MAX_BOOM_ANGLE, 60.0),
             ..b
         },
         CraneType::RoughTerrain => Limits {
@@ -208,7 +215,7 @@ pub fn limits(t: CraneType) -> Limits {
             track_gauge: Range::new(3.0, 12.0, 7.0),
             track_shoe: Range::new(0.6, 2.5, 1.2),
             boom_length: Range::new(10.0, 200.0, 60.0),
-            boom_angle: Range::new(0.0, 85.0, 75.0),
+            boom_angle: Range::new(0.0, ERP_MAX_BOOM_ANGLE, 75.0),
             jib_kinds: &[FixedFly, Luffing],
             jib_length: jib,
             jib_offset: offset,
@@ -227,6 +234,7 @@ pub fn limits(t: CraneType) -> Limits {
             track_shoe: Range::new(0.5, 1.5, 1.2),
             boom_length: Range::new(6.0, 60.0, 25.0),
             boom_sections: Steps::new(2, 8, 4),
+            boom_angle: Range::new(0.0, ERP_MAX_BOOM_ANGLE, 60.0),
             jib_kinds: &[SwingAway],
             jib_length: Range::new(4.0, 25.0, 7.0),
             jib_offset: offset,
@@ -238,7 +246,7 @@ pub fn limits(t: CraneType) -> Limits {
             chassis_width: Range::new(2.5, 4.0, 2.55),
             axles: Steps::new(4, 9, 5),
             boom_length: Range::new(10.0, 150.0, 50.0),
-            boom_angle: Range::new(0.0, 85.0, 70.0),
+            boom_angle: Range::new(0.0, ERP_MAX_BOOM_ANGLE, 70.0),
             jib_kinds: &[FixedFly, Luffing],
             jib_length: jib,
             jib_offset: offset,

@@ -305,7 +305,9 @@ fn radius_beyond_boom_length_is_refused_with_a_message() {
 #[test]
 fn radius_below_the_minimum_is_refused() {
     let mut s = Session::new();
-    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    // An 80 m boom: at the steepest angle (88°) its hook still stands off the slew centre (the
+    // default 40 m boom brings it over the centre, so nothing lies below its reach).
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0], "params": {"boom": {"lengthM": 80}}}));
     let p0 = crane(&s, h);
     let reach = cadcraft_engine::doc::lift::grips::angle_for_radius(&p0, 0.001).unwrap_err();
     assert!(reach.min_m > 0.01, "this crane reaches down to {} m", reach.min_m);
