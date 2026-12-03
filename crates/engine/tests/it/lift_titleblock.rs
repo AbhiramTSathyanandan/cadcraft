@@ -358,3 +358,93 @@ fn hostile_titleblock_params_never_panic() {
     let h = handle(&titleblock(&mut s, json!({"values": {"TITLE": "a\nb\tc"}})));
     assert_eq!(attribute(&s, h, "TITLE"), "a b c");
 }
+
+/// The viewports of a layout as (lower left, upper right, view centre, view height, width, height).
+fn viewports(s: &Session, layout: &str) -> Vec<(Vec2, Vec2, Vec2, f64, f64, f64)> {
+    s.doc()
+        .unwrap()
+        .layout(layout)
+        .unwrap()
+        .entities
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Viewport(v) => {
+                let half = Vec2::new(v.width / 2.0, v.height / 2.0);
+                Some((v.center.xy() - half, v.center.xy() + half, v.view_center, v.view_height, v.width, v.height))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_viewport_made_for_another_page_is_moved_into_the_drawing_area() {
+    let mut s = Session::new();
+    s.execute("line", &json!({"points": [[-5000, -2000], [60000, 25000]]})).unwrap();
+    // A layout made with its own viewport, for the page it had before the title block.
+    s.execute("layout.new", &json!({"name": "Sheet 7"})).unwrap();
+    s.execute("layout.set", &json!({"name": "Sheet 7"})).unwrap();
+    let r = titleblock(&mut s, json!({"paper": "A1"}));
+    let b = block(&s, "CRANEYE_TITLE_A1");
+    let tbox = rects(&b).into_iter().find(|r| near((r.1 - r.0).x, 180.0)).unwrap();
+    let vps = viewports(&s, "Sheet 7");
+    assert_eq!(vps.len(), 1, "the layout's viewport is reused, not doubled");
+    let (lo, hi, c, vh, w, h) = vps[0];
+    assert!(lo.x >= 20.0 && lo.y >= tbox.1.y && hi.x <= 841.0 - 10.0 && hi.y <= 594.0 - 10.0, "{lo:?}..{hi:?} is not in the drawing area ({r})");
+    assert!(w > 700.0 && h > 400.0, "the viewport fills the drawing area: {w} x {h}");
+    let half = Vec2::new(vh * w / h / 2.0, vh / 2.0);
+    assert!(c.x - half.x <= -5000.0 && c.y - half.y <= -2000.0 && c.x + half.x >= 60000.0 && c.y + half.y >= 25000.0, "the view misses the model");
+}
+
+#[test]
+fn a_one_to_n_scale_value_sets_the_viewport_scale() {
+    for (insunits, per_metre) in [(4, 1000.0), (6, 1.0)] {
+        let mut s = Session::new();
+        s.execute("setvar", &json!({"name": "INSUNITS", "value": insunits})).unwrap();
+        s.execute("line", &json!({"points": [[0, 0], [10, 0]]})).unwrap();
+        let r = titleblock(&mut s, json!({"values": {"SCALE": "1:200"}}));
+        let (_, _, _, vh, _, h) = viewports(&s, "Lift plan A3")[0];
+        // 1:200 — a paper millimetre is 200 real millimetres.
+        let want = 1000.0 / (200.0 * per_metre);
+        assert!((h / vh - want).abs() < 1e-9 * want, "INSUNITS {insunits}: viewport scale {} is not 1:200 ({want})", h / vh);
+        assert!((r["viewportScale"].as_f64().unwrap() - want).abs() < 1e-9 * want);
+        // Any other text leaves the viewport showing the model's extents.
+        let mut s = Session::new();
+        s.execute("line", &json!({"points": [[0, 0], [10, 0]]})).unwrap();
+        let r = titleblock(&mut s, json!({"values": {"SCALE": "NTS"}}));
+        assert!(r.get("viewportScale").is_none());
+    }
+}
+
+#[test]
+fn values_are_stored_as_typed() {
+    let mut s = Session::new();
+    let typed = r"%%c 100% C:\x \U+00B0";
+    let h = handle(&titleblock(&mut s, json!({"values": {"PROJECT": typed}})));
+    assert_eq!(attribute(&s, h, "PROJECT"), typed, "a title block value is an ordinary attribute value");
+}
+
+#[test]
+fn a_long_value_is_narrowed_to_its_cell() {
+    let mut s = Session::new();
+    let long = "Lift of the forty-tonne pump skid over the existing pipe rack at Pier 4, east side";
+    let h = handle(&titleblock(&mut s, json!({"values": {"TITLE": long, "REVISION": "A"}})));
+    let ins = insert(&s, h);
+    let t = &ins.attribs.iter().find(|a| a.tag == "TITLE").unwrap().text;
+    let width = long.chars().count() as f64 * t.height * cadcraft_engine::doc::lift::TEXT_CHAR_W * t.width_factor;
+    assert!(t.width_factor < 1.0 && width <= 180.0, "the title runs {width} mm in a 180 mm cell");
+    let r = &ins.attribs.iter().find(|a| a.tag == "REVISION").unwrap().text;
+    assert_eq!(r.width_factor, 1.0, "a value that fits keeps its width");
+}
+
+#[test]
+fn a_title_block_is_one_undo_step() {
+    let mut s = Session::new();
+    s.execute("line", &json!({"points": [[0, 0], [10, 0]]})).unwrap();
+    let before = (s.doc().unwrap().layouts.len(), s.doc().unwrap().blocks.len(), s.layout_space());
+    titleblock(&mut s, json!({"values": {"PROJECT": "Pier 4"}}));
+    s.undo().unwrap();
+    let after = (s.doc().unwrap().layouts.len(), s.doc().unwrap().blocks.len(), s.layout_space());
+    assert_eq!(after, before, "one undo takes back the sheet, its block and the switch to it");
+    assert!(s.doc().unwrap().layout("Lift plan A3").is_none());
+}

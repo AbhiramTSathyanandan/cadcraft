@@ -1,7 +1,9 @@
 //! The Craneye mark (the hexagon C) as three closed outlines, for the title block.
 //!
 //! Source: `assets/brand-craneye/craneye-mark.svg` (the designer's own path data; Craneye's
-//! trademark). Its three paths are straight segments only; their coordinates are copied here in
+//! trademark). Like that file, this path data is not open source and is not covered by the
+//! repository's licence; see `assets/brand-craneye/README.md` and the brand exception in
+//! `ATTRIBUTION.md`. Its three paths are straight segments only; their coordinates are copied here in
 //! the SVG's own units (y down) and turned into drawing coordinates by [`outlines`].
 
 use cadcraft_geom::Vec2;

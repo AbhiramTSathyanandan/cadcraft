@@ -14,18 +14,23 @@
 //!
 //! Where it goes: the layout `layout` names (made when missing), else the current layout, else
 //! (in Model) `Lift plan A3` / `Lift plan A1`, made when missing. Its page setup is set to the
-//! paper, landscape, in millimetres at 1:1 with the layout as the plot area; a layout without a
-//! viewport gets one over the drawing area above the title box, zoomed to the model's extents,
-//! on layer `LIFT-VIEWPORT`, which does not plot (its border would print beside the frame).
+//! paper, landscape, in millimetres at 1:1 with the layout as the plot area. The sheet's viewport
+//! covers the drawing area above the title box, on layer `LIFT-VIEWPORT`, which does not plot (its
+//! border would print beside the frame): a viewport already there is kept; a layout's single
+//! viewport elsewhere (made for another page) is moved there; otherwise one is added. It shows the
+//! model's extents, or the scale a `SCALE` value of "1:N" states.
 //! The layout is made current. A layout that already has a Craneye title block is refused, and
 //! the refusal names it, so values typed into it are never lost. `values` fill attributes at
 //! insert through INSERT's own attribute values; afterwards ATTEDIT and the Attribute Editor edit
-//! them unchanged.
+//! them unchanged. Values are stored as typed, like any attribute's (ruling 2026-12-03: %%c and
+//! \U+ codes show as their symbols, as in any title block), and a value too long for its cell is
+//! narrowed (width factor) at insert so it stays in the cell.
 
 use cadcraft_color::{Color, Rgb};
+use cadcraft_doc::lift::TEXT_CHAR_W;
 use cadcraft_doc::lift::text_literal;
 use cadcraft_doc::{Attrib, Block, Common, Entity, EntityKind, HAlign, Handle, Hatch, HatchLoop, Line, Lineweight, LwPolyline, Space, Text, VAlign};
-use cadcraft_geom::{PolyVertex, Vec2};
+use cadcraft_geom::{Bounds2, PolyVertex, Vec2};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -121,7 +126,10 @@ pub(super) fn specs() -> Vec<CommandSpec> {
              when missing), values?: {TAG: text}} → {handle, layout, block}. The Craneye title block (fields PROJECT, CLIENT, TITLE, \
              DRAWING_NO, REVISION, SCALE, SHEET, DATE, DRAWN_BY, CHECKED_BY, APPROVED_BY, all empty unless given) on layer LIFT-TITLE; the \
              layout's page setup becomes the paper, landscape, mm, 1:1, and a layout without a viewport gets one; the layout is made \
-             current. A layout that already has one is refused. Edit the fields with ATTEDIT or the Attribute Editor",
+             current. A layout that already has one is refused. Values are stored as typed, like any attribute's (%%c, %%d and \\U+ codes \
+             show as their symbols); a value too long for its cell is narrowed to fit. A SCALE value \"1:N\" sets the new viewport to that \
+             scale (→ viewportScale, paper mm per drawing unit); otherwise it shows the model's extents. Edit the fields with ATTEDIT or \
+             the Attribute Editor",
         ),
         CommandSpec::new("lift.titleblock.a3", "Title block A3", |s, _| make(s, Paper::A3, None, &Map::new()))
             .params("→ {handle, layout, block}: lift.titleblock {paper: \"A3\"}")
@@ -267,30 +275,7 @@ fn build(s: &mut Session, paper: Paper, existing: Option<String>, name: &str, va
             "plotArea": "layout", "scale": 1, "scaleToFit": false,
         }),
     )?;
-    let (w, h) = paper.size();
-    let has_viewport = s.doc()?.layout(&name).is_some_and(|l| l.entities.iter().any(|e| matches!(e.kind, EntityKind::Viewport(_))));
-    if !has_viewport {
-        // The drawing area: inside the frame, above the title box.
-        let gap = 2.0;
-        let r = command(
-            s,
-            "mview",
-            json!({
-                "layout": name,
-                "p1": [TB_LEFT + gap, TB_MARGIN + TB_HEIGHT + gap],
-                "p2": [w - TB_MARGIN - gap, h - TB_MARGIN - gap],
-            }),
-        )?;
-        let d = s.doc_mut()?;
-        if d.ensure_layer(VIEWPORT_LAYER)
-            && let Some(l) = d.layer_mut(VIEWPORT_LAYER)
-        {
-            l.plot = false;
-        }
-        for h in r["viewports"].as_array().into_iter().flatten().filter_map(|v| v.as_str().and_then(Handle::parse_hex)) {
-            d.modify_entity(h, |e| e.common.layer = VIEWPORT_LAYER.into())?;
-        }
-    }
+    let viewport_scale = place_viewport(s, paper, &name, values)?;
     command(s, "layout.set", json!({ "name": name }))?;
     let block = ensure_block(s, paper)?;
     let ins = crate::cmd::blocks::insert(s, &block, Vec2::ZERO, 1.0, 0.0, values)?;
@@ -298,8 +283,108 @@ fn build(s: &mut Session, paper: Paper, existing: Option<String>, name: &str, va
     s.doc_mut()?.modify_entity(ins, |e| {
         e.common.layer = LAYER.into();
         e.common.color = INK;
+        if let EntityKind::Insert(i) = &mut e.kind {
+            for a in &mut i.attribs {
+                squeeze(a);
+            }
+        }
     })?;
-    Ok(json!({ "handle": ins.hex(), "layout": name, "block": block }))
+    let mut r = json!({ "handle": ins.hex(), "layout": name, "block": block });
+    if let Some(v) = viewport_scale {
+        r["viewportScale"] = json!(v);
+    }
+    Ok(r)
+}
+
+/// Narrow a value too long for its cell (a smaller width factor), as a load's label is fitted, so
+/// it stays in the cell. Values edited later keep the width factor they were given here.
+fn squeeze(a: &mut Attrib) {
+    let Some(f) = FIELDS.iter().find(|f| f.tag == a.tag) else { return };
+    let room = f.cell[2] - 2.0 * TB_PAD;
+    let chars = a.text.value.chars().count() as f64;
+    let need = chars * a.text.height * TEXT_CHAR_W;
+    if need > room && need.is_finite() && room > 0.0 {
+        a.text.width_factor = (room / need).max(1e-3);
+    }
+}
+
+/// The scale a `SCALE` value states as "1:N" (or "1 : N"), in paper millimetres per drawing unit
+/// for a drawing of `per_metre` units per metre; `None` for any other text.
+fn stated_scale(value: &str, per_metre: f64) -> Option<f64> {
+    let (a, b) = value.split_once(':')?;
+    let (a, n) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
+    let s = 1000.0 * a / (n * per_metre);
+    (a > 0.0 && n > 0.0 && s.is_finite() && s > 0.0).then_some(s)
+}
+
+/// Give the sheet its viewport over the drawing area (inside the frame, above the title box), on
+/// the non-plotting viewport layer, showing the model's extents, or at the scale the `SCALE` value
+/// states (1:N). A layout that already has a viewport inside that area keeps its viewports as they
+/// are; one with a single viewport elsewhere (made for another page) has it moved there; otherwise
+/// a viewport is added. Returns the scale the viewport was set to, paper mm per drawing unit.
+fn place_viewport(s: &mut Session, paper: Paper, name: &str, values: &Map<String, Value>) -> Result<Option<f64>> {
+    let (w, h) = paper.size();
+    let gap = 2.0;
+    let area = Bounds2::new(Vec2::new(TB_LEFT + gap, TB_MARGIN + TB_HEIGHT + gap), Vec2::new(w - TB_MARGIN - gap, h - TB_MARGIN - gap));
+    let d = s.doc()?;
+    let l = d.layout(name).ok_or_else(|| bad(CMD, format!("no layout \"{name}\"")))?;
+    let vps: Vec<(Handle, Bounds2)> = l
+        .entities
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Viewport(v) => {
+                let half = Vec2::new(v.width / 2.0, v.height / 2.0);
+                Some((e.handle, Bounds2::new(v.center.xy() - half, v.center.xy() + half)))
+            }
+            _ => None,
+        })
+        .collect();
+    let within =
+        |r: &Bounds2| r.min.x >= area.min.x - 1e-6 && r.min.y >= area.min.y - 1e-6 && r.max.x <= area.max.x + 1e-6 && r.max.y <= area.max.y + 1e-6;
+    if vps.iter().any(|(_, r)| within(r)) {
+        return Ok(None);
+    }
+    let target = match vps.as_slice() {
+        [(h, _)] => *h,
+        _ => {
+            let r = command(s, "mview", json!({ "layout": name, "p1": [area.min.x, area.min.y], "p2": [area.max.x, area.max.y] }))?;
+            r["viewports"]
+                .get(0)
+                .and_then(Value::as_str)
+                .and_then(Handle::parse_hex)
+                .ok_or_else(|| EngineError::Other("mview made no viewport".into()))?
+        }
+    };
+    let d = s.doc()?;
+    let mut ext = d.extents(&Space::Model);
+    if ext.is_empty() {
+        ext = Bounds2::new(Vec2::ZERO, Vec2::new(12.0, 9.0));
+    }
+    let per_metre = cadcraft_doc::lift::metres_scale(d.header.i64("INSUNITS", 0));
+    let scale = values.get("SCALE").and_then(Value::as_str).and_then(|v| stated_scale(v, per_metre));
+    let (vw, vh) = (area.width(), area.height());
+    let view_height = match scale {
+        Some(sc) => vh / sc,
+        None => (ext.height().max(ext.width() * vh / vw) * 1.02).max(1e-9),
+    };
+    let centre = if ext.center().is_finite() { ext.center() } else { Vec2::ZERO };
+    let d = s.doc_mut()?;
+    if d.ensure_layer(VIEWPORT_LAYER)
+        && let Some(l) = d.layer_mut(VIEWPORT_LAYER)
+    {
+        l.plot = false;
+    }
+    d.modify_entity(target, |e| {
+        e.common.layer = VIEWPORT_LAYER.into();
+        if let EntityKind::Viewport(v) = &mut e.kind {
+            v.center = area.center().to3(0.0);
+            v.width = vw;
+            v.height = vh;
+            v.view_center = centre;
+            v.view_height = view_height;
+        }
+    })?;
+    Ok(scale)
 }
 
 /// The block definition for `paper`, made when the drawing has none (an existing one, perhaps
