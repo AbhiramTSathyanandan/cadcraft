@@ -183,7 +183,7 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // craneye: the lift groups lead the Drafting tool set (Phase 3 ruling 1)
                 let groups: Vec<&(&str, &[Tool], &[Tool])> = if app.ui.toolset_tab == "Drafting" {
-                    crate::lift_ui::tools::LIFT.iter().chain(DRAFTING).collect()
+                    crate::lift_ui::tools::LIFT.iter().chain(DRAFTING).chain(crate::lift_ui::tools::LIFT_PLAN).collect() // craneye: and the lift plan group last
                 } else {
                     MODELING.iter().collect()
                 };
@@ -343,7 +343,7 @@ fn swatch(p: &egui::Painter, r: Rect, c: Color) {
 pub fn toolsets_strip(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::left("cc_toolsets_strip").exact_size(22.0).resizable(false).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
-        crate::skin::bar_style(ui); // craneye: dark chrome
+        crate::skin::bar_style(ui); // craneye: the chrome
         let r = ui.max_rect();
         let resp = ui.interact(r, ui.scope_id().with("ts_expand"), Sense::click());
         icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.top() + 14.0), vec2(14.0, 14.0)), Icon::ChevronRight, false);
