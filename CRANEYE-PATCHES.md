@@ -245,3 +245,4 @@ UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
 | `ATTRIBUTION.md` (Phase 5, pair D r1) | The brand exception also names `crates/engine/src/cmd/lift/brand_mark.rs` | The mark's path data is copied there for the title block; it is not covered by the repository's licence. |
 | `crates/ui-egui/src/i18n/zh.tsv` (Phase 5, pair D r1) | "Site Plan Image", "Site Plan Reference" | Every command label must be in the Chinese catalog. |
 | `apps/cadcraft-web/src/main.rs` (Phase 5, after Deploy D) | "Loading" is removed by the first drawn frame (`Shell::ui`), not when the runner starts | A press that arrives before the app's first layout has no widget to land on and was lost while the page already looked ready. |
+| `apps/cadcraft/src/main.rs` (Phase 5, Task 5.7) | `services()` sets `pick_into: None` | The desktop picks a site plan by path; only the web has the into-this-drawing picker. Without the field the desktop app did not compile. |

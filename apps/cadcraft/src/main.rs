@@ -219,6 +219,8 @@ fn services() -> Services {
         pick_pgp: Some(Box::new(|dir: Option<&str>| {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
+        // craneye: the desktop picks a site plan by path (lift_ui::underlay); no web picker.
+        pick_into: None,
         // Set in `main` once the Nightly session record exists.
         at_exit: None,
     }
