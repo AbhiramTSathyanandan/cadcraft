@@ -19,6 +19,12 @@ pub const UPDATES_ENABLED: bool = false;
 /// The upstream product name as it appears in the English source strings.
 const UPSTREAM_NAME: &str = "CADCraft";
 
+/// About's second line: the upstream version Craneye CAD is built on (ruling 5). The one place the
+/// UI names the upstream product on purpose, besides the credit line.
+pub fn upstream_version_line() -> String {
+    format!("{UPSTREAM_NAME} {}", env!("CARGO_PKG_VERSION"))
+}
+
 /// `text` with the upstream product name shown as [`APP_NAME`]. Every UI string goes through
 /// `i18n::tr`, so this one hook rebrands the English strings and every translated catalogue
 /// without editing them (the catalogue keys stay upstream's, so merges stay clean). Strings that

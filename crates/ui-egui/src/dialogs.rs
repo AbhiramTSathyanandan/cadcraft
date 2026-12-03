@@ -384,7 +384,7 @@ fn about(ctx: &egui::Context, open: &mut bool) {
                     ui.heading(crate::os_window::drawn_name());
                     // craneye: Craneye CAD's own version, with the CADCraft version it is built on beneath it.
                     ui.label(crate::tf!("Version {version}", version = crate::brand::VERSION));
-                    ui.label(RichText::new(format!("CADCraft {}", env!("CARGO_PKG_VERSION"))).color(t.text_dim));
+                    ui.label(RichText::new(crate::brand::upstream_version_line()).color(t.text_dim));
                     ui.label(crate::tl!("Computer-aided design and drafting: an open-source, clean-room CAD application written in pure Rust."));
                     ui.add_space(6.0);
                     // craneye: upstream's team credit, site and Discord links are replaced by the licence-required credit line.
