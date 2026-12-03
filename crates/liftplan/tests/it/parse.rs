@@ -234,7 +234,19 @@ fn zones_and_dimensions_name_a_crane_in_their_stage() {
 
 #[test]
 fn figure_text_is_kept_exactly() {
-    for text in ["وزن ١٨٫٦ طن", "approx. 40 t 🏗️", "1e400", "NaN", "  padded  ", "line\nbreak", "-0", "18,6 t"] {
+    for text in [
+        "وزن ١٨٫٦ طن",
+        "approx. 40 t 🏗️",
+        "1e400",
+        "NaN",
+        "  padded  ",
+        "line\nbreak",
+        "-0",
+        "18,6 t",
+        "31.0\u{202E} t",
+        "a\u{2066}b\u{2069}c\u{202A}d",
+        "x\u{2028}y\u{2029}z",
+    ] {
         let v = with(example(), "/loads/0/weight/text", json!(text));
         let plan = match parse(v.to_string().as_bytes()) {
             Ok(p) => p,
@@ -243,7 +255,10 @@ fn figure_text_is_kept_exactly() {
         let fig = plan.loads.first().and_then(|l| l.weight.as_ref());
         assert_eq!(fig.map(|f| f.text.as_str()), Some(text), "kept for read-back as typed");
         let drawn = fig.map(|f| f.drawn_text()).unwrap_or_default();
-        assert!(!drawn.chars().any(char::is_control), "{drawn:?}");
+        // Nothing that breaks or reorders the line survives: control characters, bidi overrides and
+        // isolates, line and paragraph separators all draw as spaces.
+        let reorders = |c: char| c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}');
+        assert!(!drawn.chars().any(reorders), "{drawn:?}");
         assert_eq!(drawn.chars().count(), text.chars().count(), "only control characters change: {drawn:?}");
     }
     // Empty and over-long text are refused.
@@ -296,4 +311,36 @@ fn file_dims_are_the_cad_dims() {
     let names: Vec<&str> = cadcraft_liftplan::validate::DIMS.fields.iter().map(|f| f.name).collect();
     let cad: Vec<&str> = cadcraft_lift::DimField::ALL.iter().map(|f| f.name()).collect();
     assert_eq!(names, cad);
+}
+
+#[test]
+fn whole_numbers_may_be_written_with_a_zero_fraction() {
+    // The published schema says "integer", which JSON Schema meets with 4.0 too.
+    let v =
+        with(with(with(example(), "/version", json!(1.0)), "/cranes/0/dims/axles", json!(5.0)), "/cranes/0/configuration/boom/sections", json!(5.0));
+    let plan = match parse(v.to_string().as_bytes()) {
+        Ok(p) => p,
+        Err(e) => panic!("{e:#?}"),
+    };
+    let c = &plan.cranes[0];
+    assert_eq!(c.dims.as_ref().and_then(|d| d.axles), Some(5));
+    assert_eq!(c.configuration.as_ref().and_then(|g| g.boom.as_ref()).and_then(|b| b.sections), Some(5));
+    let p = problems(&with(example(), "/cranes/0/dims/axles", json!(4.5)));
+    assert_eq!(codes_at(&p, "/cranes/0/dims/axles"), ["not_a_whole_number"]);
+    let p = problems(&with(example(), "/version", json!(1.5)));
+    assert!(!codes_at(&p, "/version").is_empty());
+}
+
+#[test]
+fn a_list_item_of_the_wrong_type_names_its_list() {
+    let p = problems(&with(example(), "/cranes/0", json!(5)));
+    let m = p.iter().find(|q| q.pointer == "/cranes/0").map(|q| q.message.clone()).unwrap_or_default();
+    assert!(m.contains("cranes[0]"), "{m}");
+}
+
+#[test]
+fn a_body_length_on_the_wrong_type_is_one_problem() {
+    let p = problems(&with(example(), "/cranes/0/dims/frontBodyM", json!(3.0)));
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert_eq!(codes_at(&p, "/cranes/0/dims/frontBodyM"), ["not_used_by_type"]);
 }

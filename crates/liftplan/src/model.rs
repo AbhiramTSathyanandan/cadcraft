@@ -29,11 +29,17 @@ pub struct Figure {
 }
 
 impl Figure {
-    /// The text as drawn: control characters (line breaks, tabs) become spaces. Nothing else
-    /// changes, not even leading or trailing spaces.
+    /// The text as drawn: control characters (line breaks, tabs), bidirectional overrides and
+    /// isolates (U+202A-202E, U+2066-2069) and line and paragraph separators (U+2028, U+2029)
+    /// become spaces, so a figure is never drawn broken or reordered. Nothing else changes, not
+    /// even leading or trailing spaces.
     pub fn drawn_text(&self) -> String {
-        self.text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+        self.text.chars().map(|c| if breaks_the_line(c) { ' ' } else { c }).collect()
     }
+}
+
+fn breaks_the_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}')
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

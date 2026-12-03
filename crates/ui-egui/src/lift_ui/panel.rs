@@ -513,7 +513,22 @@ pub(crate) fn section(app: &mut CadApp, ui: &mut egui::Ui, sel: &[Handle]) {
             let field = Field::new(f.label(), dim_unit(f), 0.0, &[]);
             match parse(&text, field.unit) {
                 Some(v) => {
-                    let _ = app.run("lift.set", json!({ "handle": h.hex(), "params": { "dims": { f.name(): v } } }));
+                    let mut dims = serde_json::Map::new();
+                    dims.insert(f.name().to_string(), json!(v));
+                    // A front body goes with its rear body (together they are the carrier
+                    // length): the half not typed keeps what is drawn now.
+                    let other = match f {
+                        DimField::FrontBody => Some(DimField::RearBody),
+                        DimField::RearBody => Some(DimField::FrontBody),
+                        _ => None,
+                    };
+                    if let (Some(o), Some(c)) = (other, &crane)
+                        && c.dims.as_ref().and_then(|d| d.get(o)).is_none()
+                        && let Some((_, drawn)) = effective_dims(c).into_iter().find(|(g, _)| *g == o)
+                    {
+                        dims.insert(o.name().to_string(), json!(drawn));
+                    }
+                    let _ = app.run("lift.set", json!({ "handle": h.hex(), "params": { "dims": dims } }));
                 }
                 None => app.session.echo(refusal(&field)),
             }

@@ -93,7 +93,8 @@ pub enum Size {
 }
 
 impl Size {
-    fn range(self) -> Range {
+    /// The drawable range of this size.
+    pub fn range(self) -> Range {
         let l = object_limits();
         match self {
             Size::LoadWidth => l.load_width,
@@ -500,10 +501,15 @@ pub(crate) fn check(bytes: &[u8]) -> Result<Value, Vec<Problem>> {
     }
     let mut w = Walker { problems: Vec::new(), ids: collect_ids(root) };
     w.problems.append(&mut duplicate_ids(root));
-    w.object(&value, "", &LIFT_PLAN);
+    w.object(&value, "", &LIFT_PLAN, "");
     checks::run(&mut w, root);
     let mut problems = w.problems;
     if problems.is_empty() {
+        let mut value = value;
+        integers(&mut value, &Kind::Obj(&LIFT_PLAN));
+        if let Some(v) = value.get_mut("version") {
+            *v = Value::from(VERSION);
+        }
         return Ok(value);
     }
     problems.sort_by(|a, b| order(&a.pointer, &b.pointer));
@@ -553,7 +559,7 @@ fn header(root: &Map<String, Value>) -> Vec<Problem> {
         )),
     }
     match root.get("version") {
-        Some(v) => match v.as_u64() {
+        Some(v) => match whole_number(v) {
             Some(n) if n == u64::from(VERSION) => {}
             Some(n) => out.push(Problem::new(
                 "unsupported_version",
@@ -652,6 +658,33 @@ pub(crate) fn type_word(v: &Value) -> &'static str {
     }
 }
 
+/// `v` as a whole number 0 or more: an integer, or a number with no fraction (`4.0`, as JSON
+/// Schema's "integer" allows). `None` for anything else.
+pub(crate) fn whole_number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_f64().filter(|x| x.is_finite() && *x >= 0.0 && x.fract() == 0.0 && *x <= u64::MAX as f64).map(|x| x as u64))
+}
+
+/// Whole numbers written with a zero fraction (`4.0`) rewritten as integers, so the typed model
+/// reads them. Only the fields the validator checked as whole numbers are touched.
+fn integers(v: &mut Value, kind: &Kind) {
+    match (kind, v) {
+        (Kind::Int(..), v) => {
+            if let Some(n) = whole_number(v) {
+                *v = Value::from(n);
+            }
+        }
+        (Kind::Obj(spec) | Kind::NullOr(spec), Value::Object(m)) => {
+            for f in spec.fields {
+                if let Some(x) = m.get_mut(f.name) {
+                    integers(x, &f.kind);
+                }
+            }
+        }
+        (Kind::Arr(item, ..), Value::Array(a)) => a.iter_mut().for_each(|x| integers(x, item)),
+        _ => {}
+    }
+}
+
 fn valid_id(s: &str) -> bool {
     let mut chars = s.chars();
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
@@ -673,9 +706,8 @@ impl Walker {
     }
 
     /// `v` must be an object of `spec`: no unknown fields (`x-` keys aside), every required one.
-    fn object(&mut self, v: &Value, at: &str, spec: &Spec) {
+    fn object(&mut self, v: &Value, at: &str, spec: &Spec, name: &str) {
         let Some(map) = v.as_object() else {
-            let name = at.rsplit('/').next().unwrap_or_default();
             return self.wrong_type(at, if name.is_empty() { spec.name } else { name }, "an object", v);
         };
         for (key, value) in map {
@@ -716,10 +748,10 @@ impl Walker {
                 }
             }
             Kind::Point => self.point(v, at, name),
-            Kind::Obj(spec) => self.object(v, at, spec),
+            Kind::Obj(spec) => self.object(v, at, spec, name),
             Kind::NullOr(spec) => {
                 if !v.is_null() {
-                    self.object(v, at, spec);
+                    self.object(v, at, spec, name);
                 }
             }
             Kind::Arr(item, min, max) => self.list(v, at, name, item, *min, *max),
@@ -787,7 +819,7 @@ impl Walker {
         if !v.is_number() {
             return self.wrong_type(at, name, "a whole number", v);
         }
-        match v.as_u64() {
+        match whole_number(v) {
             Some(n) if (min..=max).contains(&n) => {}
             Some(n) => self.push("out_of_drawable_range", at, format!("`{name}` {n} is outside the drawable range: {min} to {max}")),
             None => self.push("not_a_whole_number", at, format!("`{name}` must be a whole number, 0 or more")),
@@ -813,7 +845,7 @@ impl Walker {
             self.push("too_few", at, format!("`{name}` needs at least {min} {}", if min == 1 { "entry" } else { "entries" }));
         }
         for (i, x) in a.iter().enumerate() {
-            self.value(x, &index(at, i), name, item);
+            self.value(x, &index(at, i), &format!("{name}[{i}]"), item);
         }
     }
 }
@@ -967,7 +999,8 @@ mod checks {
                 w.push("needs_option", &here, format!("`{key}` needs a superlift in the crane's configuration"));
             }
         }
-        if d.contains_key("frontBodyM") != d.contains_key("rearBodyM") {
+        let pair = dim_range(t, DimField::FrontBody).is_some();
+        if pair && d.contains_key("frontBodyM") != d.contains_key("rearBodyM") {
             w.push("missing_field", at, "`frontBodyM` and `rearBodyM` are given together: together they are the carrier's length".to_string());
         }
     }

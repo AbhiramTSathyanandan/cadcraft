@@ -637,4 +637,46 @@ fn effective_dims_round_trip_through_dxf() {
     for (k, v) in dims.as_object().unwrap() {
         assert_eq!(after["effectiveDims"][k].as_f64(), v.as_f64(), "{k}");
     }
+
+    // A clamped dimension keeps what was asked, and its report, through the DXF too.
+    let mut s = Session::new();
+    let h = place(
+        &mut s,
+        json!({"type": "all_terrain", "view": "elevation", "at": [0, 0], "params": {"dims": {"boomPivotHeightM": 50, "tailSwingM": 4.4}}}),
+    );
+    let before = inspect(&mut s, h);
+    assert_eq!(before["clamped"], json!(["boomPivotHeightM"]));
+    let (refs, _) = round_trip(&mut s, "dxf", None);
+    let lifts: Vec<Handle> = refs.into_iter().filter(|h| s.doc().unwrap().lift_of(*h).is_some()).collect();
+    let after = inspect(&mut s, lifts[0]);
+    assert_eq!(after["clamped"], before["clamped"]);
+    assert_eq!(after["params"]["dims"], before["params"]["dims"]);
+    assert_eq!(after["effectiveDims"], before["effectiveDims"]);
+}
+
+#[test]
+fn a_dropped_dimension_is_said() {
+    let mut s = Session::new();
+    let h =
+        place(&mut s, json!({"type": "crawler_lattice", "view": "plan", "at": [0, 0], "params": {"dims": {"trackLengthM": 9.5, "tailSwingM": 7.5}}}));
+    let said = |s: &mut Session, p: Value| {
+        let mark = s.log.len();
+        s.execute("lift.set", &json!({"handle": h.hex(), "params": p})).unwrap();
+        s.log[mark..].join("\n")
+    };
+    let t = said(&mut s, json!({"chassis": {"lengthM": 8.0}}));
+    assert!(t.contains("dims.trackLengthM") && t.contains("chassis.lengthM"), "{t}");
+    let t = said(&mut s, json!({"superlift": {"kind": "tray"}, "dims": {"superliftRadiusM": 12}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"superlift": null}));
+    assert!(t.contains("dims.superliftRadiusM") && t.contains("superlift"), "{t}");
+    // Cleared on purpose: nothing to say.
+    let t = said(&mut s, json!({"dims": {"tailSwingM": 8.0}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"dims": {"tailSwingM": null}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"dims": {"tailSwingM": 8.0}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"craneType": "all_terrain"}));
+    assert!(t.contains("dims.tailSwingM") && t.contains("allTerrain"), "{t}");
 }

@@ -475,8 +475,40 @@ pub(crate) fn set(s: &mut Session, h: Handle, patch: &Value) -> Result<bool> {
     if next == current {
         return Ok(false);
     }
+    let dropped = dropped_dims(&current, &next, patch);
     s.doc_mut()?.set_lift(h, next).map_err(|e| EngineError::Other(e.to_string()))?;
+    for (name, why) in dropped {
+        s.echo(format!("{}: `dims.{name}` dropped: {why}.", h.hex()));
+    }
     Ok(true)
+}
+
+/// The engineer's dimensions `before` had and `after` has not, each with the reason, unless the
+/// request itself cleared it (`dims.<name>: null`): an edit never drops one without saying so.
+fn dropped_dims(before: &LiftParams, after: &LiftParams, patch: &Value) -> Vec<(&'static str, String)> {
+    let (LiftKind::Crane(b), LiftKind::Crane(a)) = (&before.kind, &after.kind) else { return Vec::new() };
+    let Some(was) = b.dims.as_deref() else { return Vec::new() };
+    let now = a.dims.as_deref().copied().unwrap_or_default();
+    let asked_null = |name: &str| patch.get("dims").and_then(|d| d.get(name)).is_some_and(Value::is_null);
+    let mut out = Vec::new();
+    for (f, _) in was.given() {
+        if now.get(f).is_some() || asked_null(f.name()) {
+            continue;
+        }
+        let why = if a.crane_type != b.crane_type {
+            format!("the crane is now a {} and starts from that type's own shape", camel_name(a.crane_type))
+        } else if matches!(f, DimField::SuperliftRadius | DimField::SuperliftMast) && a.superlift.is_none() {
+            "taken off with the superlift".to_string()
+        } else if let Some((group, key, _)) =
+            STANDS_FOR.iter().find(|(g, k, fields)| fields.contains(&f) && patch.get(*g).and_then(|x| x.get(*k)).is_some())
+        {
+            format!("replaced by `{group}.{key}`")
+        } else {
+            format!("not used by a {} crane", camel_name(a.crane_type))
+        };
+        out.push((f.name(), why));
+    }
+    out
 }
 
 /// Why the block of lift object `name` cannot be edited as a block (BEDIT, REFEDIT): it is

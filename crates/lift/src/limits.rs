@@ -365,9 +365,11 @@ pub fn object_limits() -> ObjectLimits {
 /// ([`crate::DimField`]); a dimension the type does not use is not listed. PROVISIONAL, like
 /// the table above: these are the ranges Craneye CAD can draw, not a catalogue of cranes. A
 /// dimension that stands for one of the fields above (a carrier length is the chassis length)
-/// has that field's range, so the two can never disagree.
+/// has that field's range, so the two can never disagree. Each default is the class constant the
+/// recipe draws with (`recipe/defaults.rs`), for reference: a recipe never falls back to it.
 pub fn dim_limits(t: CraneType) -> Vec<(crate::DimField, Range)> {
     use crate::DimField as F;
+    use crate::recipe::defaults as d;
     let l = limits(t);
     let steps = |s: Steps| Range::new(f64::from(s.min), f64::from(s.max), f64::from(s.def));
     let carrier = |slew: Range, tail: Range, long: Range, trans: Range| {
@@ -384,46 +386,73 @@ pub fn dim_limits(t: CraneType) -> Vec<(crate::DimField, Range)> {
     let tracks = vec![(F::TrackLength, l.chassis_length), (F::TrackGauge, l.track_gauge), (F::TrackShoe, l.track_shoe)];
     let mut out = match t {
         CraneType::AllTerrain | CraneType::WheeledLattice => {
-            let mut v = carrier(Range::new(2.0, 18.0, 7.92), Range::new(2.0, 10.0, 4.2), Range::new(3.0, 15.0, 7.5), Range::new(2.5, 12.0, 7.0));
+            let mut v = carrier(
+                Range::new(2.0, 18.0, l.chassis_length.def * d::SLEW_FROM_FRONT),
+                Range::new(2.0, 10.0, d::AT.tail),
+                Range::new(3.0, 15.0, d::AT.or_front + d::AT.or_rear),
+                Range::new(2.5, 12.0, d::AT.or_trans),
+            );
             v.push((F::Axles, steps(l.axles)));
-            v.extend(pivot(Range::new(1.5, 6.0, 2.9), Range::new(-4.0, 4.0, -1.4)));
+            v.extend(pivot(Range::new(1.5, 6.0, d::AT.pivot_h), Range::new(-4.0, 4.0, d::AT.pivot_x)));
             v
         }
         CraneType::RoughTerrain => {
-            let mut v = carrier(Range::new(1.0, 13.0, 3.549), Range::new(2.0, 8.0, 3.9), Range::new(2.0, 12.0, 5.4), Range::new(2.5, 10.0, 6.147));
-            v.extend(pivot(Range::new(1.5, 5.0, 2.79), Range::new(-4.0, 2.0, -1.2)));
+            let mut v = carrier(
+                Range::new(1.0, 13.0, d::RT_LEN / 2.0),
+                Range::new(2.0, 8.0, d::RT_TAIL),
+                Range::new(2.0, 12.0, d::RT_OR_LONG),
+                Range::new(2.5, 10.0, d::RT_OR_TRANS),
+            );
+            v.extend(pivot(Range::new(1.5, 5.0, d::RT_PIVOT_H), Range::new(-4.0, 2.0, d::RT_PIVOT_X)));
             v
         }
         CraneType::TruckMounted => {
-            let mut v = carrier(Range::new(2.0, 14.0, 6.335), Range::new(1.5, 8.0, 3.5), Range::new(3.0, 12.0, 6.955), Range::new(2.5, 10.0, 6.81));
+            let mut v = carrier(
+                Range::new(2.0, 14.0, d::TRUCK_SLEW_FROM_FRONT),
+                Range::new(1.5, 8.0, d::TRUCK_TAIL),
+                Range::new(3.0, 12.0, d::TRUCK_OR_FRONT + d::TRUCK_OR_REAR),
+                Range::new(2.5, 10.0, d::TRUCK_OR_TRANS),
+            );
             v.push((F::Axles, steps(l.axles)));
-            v.extend(pivot(Range::new(2.0, 6.0, 3.515), Range::new(-5.0, 2.0, -2.5)));
+            v.extend(pivot(Range::new(2.0, 6.0, d::TRUCK_PIVOT_H), Range::new(-5.0, 2.0, d::TRUCK_PIVOT_X)));
             v
         }
         CraneType::MobileTower => {
-            let mut v = carrier(Range::new(2.0, 16.0, 10.5), Range::new(1.5, 8.0, 3.27), Range::new(3.0, 14.0, 7.3), Range::new(2.5, 12.0, 7.0));
+            let mut v = carrier(
+                Range::new(2.0, 16.0, d::MT_SLEW_FROM_FRONT),
+                Range::new(1.5, 8.0, d::MT_HOUSE_REAR.hypot(d::MT_HOUSE_HALF_W)),
+                Range::new(3.0, 14.0, d::MT_OR_LONG),
+                Range::new(2.5, 12.0, d::MT_OR_TRANS),
+            );
             v.push((F::Axles, steps(l.axles)));
             v.push((F::MastHeight, l.mast_height));
             v
         }
         CraneType::CrawlerLattice | CraneType::CrawlerTelescopic => {
             let mut v = tracks;
-            v.push((F::TailSwing, Range::new(3.0, 20.0, 7.0)));
-            v.extend(pivot(Range::new(1.5, 8.0, 3.2), Range::new(-3.0, 5.0, 1.5)));
+            v.push((F::TailSwing, Range::new(3.0, 20.0, d::CR.tail)));
+            v.extend(pivot(Range::new(1.5, 8.0, d::CR.pivot_h), Range::new(-3.0, 5.0, d::CR.pivot_x)));
             v
         }
         CraneType::MiniSpider => {
             let mut v = vec![(F::BodyLength, l.chassis_length), (F::CarrierWidth, l.chassis_width)];
-            v.extend([(F::TrackLength, Range::new(0.5, 4.0, 2.1)), (F::TrackGauge, l.track_gauge), (F::TrackShoe, l.track_shoe)]);
-            v.push((F::TailSwing, Range::new(0.6, 3.0, 0.95)));
-            v.extend([(F::LegReach, Range::new(1.0, 8.0, 3.4)), (F::LegAngle, Range::new(20.0, 85.0, 60.0))]);
-            v.extend(pivot(Range::new(0.5, 3.0, 1.32), Range::new(-2.0, 1.0, -0.8)));
+            v.extend([
+                (F::TrackLength, Range::new(0.5, 4.0, d::SPIDER_LEN * d::SPIDER_TRACK_SHARE)),
+                (F::TrackGauge, l.track_gauge),
+                (F::TrackShoe, l.track_shoe),
+            ]);
+            v.push((F::TailSwing, Range::new(0.6, 3.0, d::SPIDER_TURRET_REAR.hypot(d::SPIDER_TURRET_HALF_W))));
+            v.extend([(F::LegReach, Range::new(1.0, 8.0, d::SPIDER_REACH)), (F::LegAngle, Range::new(20.0, 85.0, d::SPIDER_SPLAY_DEG))]);
+            v.extend(pivot(Range::new(0.5, 3.0, d::SPIDER_PIVOT_H), Range::new(-2.0, 1.0, d::SPIDER_PIVOT_X)));
             v
         }
         CraneType::PickAndCarry => {
-            let mut v =
-                vec![(F::FrontBody, Range::new(1.0, 8.0, 2.8)), (F::RearBody, Range::new(1.0, 10.0, 3.125)), (F::CarrierWidth, l.chassis_width)];
-            v.extend(pivot(Range::new(1.0, 5.0, 2.65), Range::new(-5.0, 0.0, -2.0)));
+            let mut v = vec![
+                (F::FrontBody, Range::new(1.0, 8.0, d::PNC_JOINT_TO_FRONT)),
+                (F::RearBody, Range::new(1.0, 10.0, d::PNC_LEN - d::PNC_JOINT_TO_FRONT)),
+                (F::CarrierWidth, l.chassis_width),
+            ];
+            v.extend(pivot(Range::new(1.0, 5.0, d::PNC_PIVOT_H), Range::new(-5.0, 0.0, d::PNC_PIVOT_X)));
             v
         }
         CraneType::Tower => vec![(F::MastHeight, l.mast_height), (F::CounterJib, l.counter_jib)],

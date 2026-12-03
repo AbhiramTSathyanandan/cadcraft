@@ -110,3 +110,69 @@ fn every_figure_field_says_it_is_drawn_verbatim() {
     }
     assert!(seen > 5);
 }
+
+/// What the schema says about one property, checked against what the validator enforces: the
+/// JSON type, the text lengths, the ranges, the list sizes and what a reference points at.
+fn agrees(prop: &Value, kind: &cadcraft_liftplan::validate::Kind, at: &str) {
+    use cadcraft_liftplan::validate::Kind;
+    let get = |k: &str| prop.get(k);
+    let num = |k: &str| prop.get(k).and_then(Value::as_f64);
+    let reference = get("$ref").and_then(Value::as_str);
+    match kind {
+        Kind::Any => assert!(get("const").is_some(), "{at}: a fixed value"),
+        Kind::Str(n) => {
+            if reference != Some("#/$defs/text") {
+                assert_eq!(get("type"), Some(&Value::from("string")), "{at}");
+                assert_eq!(num("maxLength"), Some(*n as f64), "{at}");
+            } else {
+                assert_eq!(*n, cadcraft_liftplan::validate::MAX_TEXT, "{at}");
+            }
+        }
+        Kind::Text => {
+            assert_eq!(get("type"), Some(&Value::from("string")), "{at}");
+            assert_eq!((num("minLength"), num("maxLength")), (Some(1.0), Some(cadcraft_liftplan::validate::MAX_TEXT as f64)), "{at}");
+        }
+        Kind::Id | Kind::Ref(_) => assert_eq!(reference, Some("#/$defs/id"), "{at}"),
+        Kind::Enum(e) => assert_eq!(reference, Some(format!("#/$defs/{e}").as_str()), "{at}"),
+        Kind::Unit(u) => assert_eq!(get("const"), Some(&Value::from(*u)), "{at}"),
+        Kind::Num(range) => {
+            assert_eq!(get("type"), Some(&Value::from("number")), "{at}");
+            assert_eq!((num("minimum"), num("maximum")), range.map(|(a, b, _)| (Some(a), Some(b))).unwrap_or((None, None)), "{at}");
+        }
+        Kind::Size(s) => {
+            let r = s.range();
+            assert_eq!(get("type"), Some(&Value::from("number")), "{at}");
+            assert_eq!((num("minimum"), num("maximum")), (Some(r.min), Some(r.max)), "{at}");
+        }
+        Kind::Int(a, b) => {
+            assert_eq!(get("type"), Some(&Value::from("integer")), "{at}");
+            assert_eq!((num("minimum"), num("maximum")), (Some(*a as f64), Some(*b as f64)), "{at}");
+        }
+        Kind::Bool => assert_eq!(get("type"), Some(&Value::from("boolean")), "{at}"),
+        Kind::Point => assert_eq!(reference, Some("#/$defs/point"), "{at}"),
+        Kind::Obj(spec) => assert_eq!(reference, Some(format!("#/$defs/{}", spec.name).as_str()), "{at}"),
+        Kind::NullOr(spec) => {
+            let options = get("oneOf").and_then(Value::as_array).cloned().unwrap_or_default();
+            assert!(options.contains(&serde_json::json!({"type": "null"})), "{at}: null allowed");
+            assert!(options.contains(&serde_json::json!({"$ref": format!("#/$defs/{}", spec.name)})), "{at}");
+        }
+        Kind::Arr(item, min, max) => {
+            assert_eq!(get("type"), Some(&Value::from("array")), "{at}");
+            assert_eq!(num("minItems").unwrap_or(0.0), *min as f64, "{at}");
+            assert_eq!(num("maxItems"), Some(*max as f64), "{at}");
+            agrees(get("items").unwrap_or(&Value::Null), item, &format!("{at}[]"));
+        }
+    }
+}
+
+#[test]
+fn schema_types_and_ranges_agree_with_the_validator() {
+    let s = schema();
+    for (name, obj) in schema_objects(&s) {
+        let Some(spec) = SPECS.iter().find(|o| o.name == name) else { continue };
+        for f in spec.fields {
+            let prop = obj.pointer(&format!("/properties/{}", f.name.replace('~', "~0").replace('/', "~1"))).cloned().unwrap_or(Value::Null);
+            agrees(&prop, &f.kind, &format!("{name}.{}", f.name));
+        }
+    }
+}

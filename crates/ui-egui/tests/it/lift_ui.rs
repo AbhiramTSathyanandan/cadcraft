@@ -1033,3 +1033,21 @@ fn clamped_dim_is_shown_amber_with_the_reason() {
     open_dimensions(&mut h);
     assert!(h.query_by_label_contains(reason).is_none());
 }
+
+#[test]
+fn a_pick_and_carry_front_or_rear_body_can_be_typed_alone() {
+    let mut h = harness_sized(vec2(1600.0, 2400.0));
+    let c = place_selected(&mut h, json!({"type": "pick_and_carry", "view": "elevation", "at": CRANE_AT}));
+    h.get_by_role_and_label(Role::DisclosureTriangle, "Dimensions").click();
+    steps(&mut h, 3);
+    let rear0 = h.state_mut().session.execute("lift.inspect", &json!({"handle": c.hex()})).unwrap()["effectiveDims"]["rearBodyM"].as_f64().unwrap();
+    type_into(&mut h, "Front body (m)", "3.0");
+    let d = crane_params(&h, c).dims.unwrap_or_default();
+    assert_eq!(d.front_body_m, Some(3.0), "{:?}", last_lines(&h, 3));
+    let rear = d.rear_body_m.unwrap_or(f64::NAN);
+    assert!((crane_params(&h, c).chassis.length_m - (3.0 + rear)).abs() < 1e-9, "the rear body kept what was drawn");
+    assert!((rear - rear0).abs() < 1e-9, "the rear body stayed as drawn: {rear} vs {rear0}");
+    type_into(&mut h, "Rear body (m)", "4.0");
+    let d = crane_params(&h, c).dims.unwrap_or_default();
+    assert_eq!((d.front_body_m, d.rear_body_m), (Some(3.0), Some(4.0)));
+}
