@@ -160,7 +160,8 @@ impl Interactive for ScaleM {
             return Ok(Step::Continue);
         };
         let metres = match &i {
-            Input::Text(t) => match t.trim().trim_end_matches('m').trim().parse::<f64>() {
+            // Metres: a bare number, or one "m" after it; "40000mm" or "40 ft" is refused, not read as metres.
+            Input::Text(t) => match t.trim().strip_suffix('m').unwrap_or(t.trim()).trim().parse::<f64>() {
                 Ok(m) => m,
                 Err(_) => {
                     s.echo("Requires the real distance in metres, more than 0.");

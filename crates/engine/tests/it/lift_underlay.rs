@@ -103,10 +103,18 @@ fn underlay_scale_by_prompts() {
     s.start("lift.underlay.scale").unwrap();
     s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
     s.input(Input::Point(Vec2::new(8.0, 0.0))).unwrap();
-    s.input(Input::Text("40".into())).unwrap();
+    // Another unit is not read as metres.
+    for typed in ["40000mm", "40 ft", "m"] {
+        s.input(Input::Text(typed.into())).unwrap();
+        assert!(s.running.is_some(), "{typed} was taken");
+        assert_eq!(line_ends(&s, &a), (Vec2::new(0.0, 0.0), Vec2::new(8.0, 0.0)), "{typed} changed the drawing");
+    }
+    s.input(Input::Text("40 m".into())).unwrap();
     assert!(s.running.is_none(), "still asking");
     let (p, q) = line_ends(&s, &a);
     assert!(((q - p).len() - 40.0).abs() < 1e-9, "the picked distance is now 40 m: {}", (q - p).len());
+    s.undo().unwrap();
+    assert_eq!(line_ends(&s, &a), (Vec2::new(0.0, 0.0), Vec2::new(8.0, 0.0)), "the typed scale is one undo step");
 }
 
 /// A synthetic site plan PDF: a 50 × 30 rectangle and a diagonal, exported by this session.
@@ -182,12 +190,16 @@ fn whole_sheet_round_trips_through_dxf() {
     let mut s = Session::new();
     units(&mut s, 6);
     let r = s.execute("pdfimport", &json!({"data": pdf, "name": "site.pdf"})).unwrap();
-    s.execute("lift.underlay.scale", &json!({"handles": r["handles"], "p1": [0, 0], "p2": [1, 0], "distanceM": 1})).unwrap();
+    let f = s.execute("lift.underlay.scale", &json!({"handles": r["handles"], "p1": [0, 0], "p2": [100, 0], "distanceM": 25})).unwrap();
+    assert!((f["factor"].as_f64().unwrap() - 0.25).abs() < 1e-12, "a real scale of the underlay");
     let crane = s.execute("lift.place", &json!({"type": "all_terrain", "view": "plan", "at": [0, 0]})).unwrap()["handle"].clone();
     s.execute("lift.zone", &json!({"crane": crane, "kind": "exclusion"})).unwrap();
     s.execute("lift.dim", &json!({"crane": crane, "what": "radius"})).unwrap();
     let ecrane = s.execute("lift.place", &json!({"type": "all_terrain", "view": "elevation", "at": [200, 0]})).unwrap()["handle"].clone();
-    let load = s.execute("lift.place", &json!({"type": "load", "view": "elevation", "at": [230, 0]})).unwrap()["handle"].clone();
+    let load = s.execute("lift.place", &json!({"type": "load", "view": "elevation", "at": [230, 0], "params": {"label": "Pump skid 40%"}})).unwrap()
+        ["handle"]
+        .clone();
+    assert_eq!(s.execute("lift.inspect", &json!({"handle": load})).unwrap()["params"]["label"], "Pump skid 40%");
     let rig = s.execute("lift.rig", &json!({"crane": ecrane, "load": load})).unwrap();
     let tb = s.execute("lift.titleblock", &json!({"values": {"PROJECT": "Pier 4", "TITLE": "Lift of the pump skid"}})).unwrap();
     let model_kinds = kinds(&s, &Space::Model);
