@@ -81,3 +81,25 @@ fn control_requests_are_refused_and_file_opens_wait_while_locked() {
     a.set_input_locked(false);
     assert!(a.locked_opens().is_empty(), "the waiting open was handed on at unlock");
 }
+
+#[test]
+fn commands_are_refused_while_locked_except_about_and_the_quit_prompts_save() {
+    use cadcraft_ui_egui::host_lock::LOCKED;
+    let mut a = CadApp::new(Session::empty(), Services::default());
+    a.run("new", json!({})).unwrap();
+    a.session.execute("line", &json!({ "points": [[0, 0], [1, 1]] })).unwrap(); // unsaved
+    a.set_input_locked(true);
+
+    let before = entities(&a);
+    assert_eq!(a.run("line", json!({ "points": [[0, 0], [2, 2]] })).err().as_deref(), Some(LOCKED), "run drew while locked");
+    a.start("circle");
+    assert!(a.session.running.is_none(), "start began a command while locked");
+    assert_eq!(entities(&a), before);
+    assert!(a.run("ui.dialog.about", json!({})).is_ok(), "About stays reachable");
+    assert_eq!(a.run("document.switch", json!({ "index": 0 })).err().as_deref(), Some(LOCKED));
+
+    // Quit from the lock panel: the unsaved-changes question's Save goes through `run` (qsave,
+    // bsave, document.switch), so its commands still run while that question is open.
+    assert!(a.request_quit(), "the quit waits for the question");
+    assert!(a.run("document.switch", json!({ "index": 0 })).is_ok(), "the quit question's commands were refused");
+}

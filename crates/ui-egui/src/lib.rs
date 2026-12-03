@@ -631,6 +631,9 @@ impl CadApp {
 
     /// Run a command programmatically (or a UI command).
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        if self.refuses(id) {
+            return Err(host_lock::LOCKED.to_string()); // craneye: the host's lock (host_lock)
+        }
         if let Some(r) = menus::run_ui_command(self, id, &params) {
             return r;
         }
@@ -654,6 +657,9 @@ impl CadApp {
 
     /// Start a command as if typed (interactive when it has prompts).
     pub fn start(&mut self, name: &str) {
+        if self.refuses(name) {
+            return; // craneye: the host's lock (host_lock)
+        }
         if clipboard::defer(self, name, None) {
             return;
         }

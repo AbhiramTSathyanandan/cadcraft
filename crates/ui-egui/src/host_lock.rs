@@ -31,6 +31,12 @@ impl CadApp {
         self.locked_opens.clone()
     }
 
+    /// Whether `id` must not run now: the window is locked, unless it is About or a command of the
+    /// unsaved-changes question a quit from the lock panel opened (its Save runs QSAVE).
+    pub(crate) fn refuses(&self, id: &str) -> bool {
+        self.input_locked && self.closing.is_none() && id != "ui.dialog.about"
+    }
+
     /// While locked, keeps `path` for the unlock; `true` when it was kept.
     pub(crate) fn hold_open(&mut self, path: &Path) -> bool {
         if self.input_locked {
