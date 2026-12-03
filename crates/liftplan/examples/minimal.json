@@ -1,0 +1,12 @@
+{
+  "format": "craneye-lift-plan",
+  "version": 1,
+  "id": "minimal",
+  "units": { "length": "m", "angle": "deg" },
+  "cranes": [
+    { "id": "c1", "type": "allTerrain", "position": { "at": [0, 0] } }
+  ],
+  "stages": [
+    { "id": "lift", "cranes": [ { "crane": "c1", "pose": { "slewDeg": 90, "boomAngleDeg": 60 } } ] }
+  ]
+}

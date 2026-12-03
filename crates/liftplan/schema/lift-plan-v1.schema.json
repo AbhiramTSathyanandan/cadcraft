@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.craneye.com/schemas/lift-plan/v1.json",
+  "title": "Craneye lift-plan file, version 1",
+  "description": "A lift plan for Craneye CAD to draw. The engineer owns every figure: Craneye CAD draws each figure's text exactly as typed and never computes with it. Lengths are metres, angles degrees, positions site metres (x east, y north, origin anywhere). Unknown fields are errors; keys starting with x- are kept and never drawn. Every sheet drawn from this file carries the note: Figures supplied by the engineer; not checked by Craneye.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "required": ["format", "version", "id", "units", "cranes", "stages"],
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 200, "description": "This schema's address, for editors." },
+    "format": { "const": "craneye-lift-plan", "description": "Always craneye-lift-plan." },
+    "version": { "const": 1, "description": "The format version. A newer version is refused by name." },
+    "id": { "$ref": "#/$defs/id", "description": "The plan's id. Drawing a plan with the same id again replaces what it drew before." },
+    "revision": { "type": "string", "maxLength": 200, "description": "The plan's revision, as typed." },
+    "units": { "$ref": "#/$defs/units" },
+    "suppliedBy": { "$ref": "#/$defs/suppliedBy" },
+    "sources": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/source" }, "description": "The documents the engineer used. Craneye CAD lists them; it never opens them." },
+    "sheet": { "$ref": "#/$defs/sheet" },
+    "titleBlock": { "$ref": "#/$defs/titleBlock" },
+    "site": { "$ref": "#/$defs/site" },
+    "cranes": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/crane" } },
+    "loads": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/load" } },
+    "rigging": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/rigging" } },
+    "stages": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/stage" }, "description": "The lift's stages (pick, swing, set down...). The first stage is the main pose for zones and dimensions that name no stage." },
+    "zones": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/zone" } },
+    "dimensions": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/dimension" } },
+    "liftData": { "$ref": "#/$defs/liftData" },
+    "notes": { "type": "array", "maxItems": 200, "items": { "type": "string", "maxLength": 2000 }, "description": "Notes, as typed." }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit; unique within its list."
+    },
+    "text": { "type": "string", "maxLength": 200 },
+    "point": {
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[x, y] in site metres, x east and y north, within 100 km of the origin."
+    },
+    "figure": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["text"],
+      "description": "A figure the engineer supplies. Only its text is drawn.",
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The figure as it appears on the sheet, units included: drawn verbatim; Craneye CAD does not check it. Line breaks and tabs are drawn as spaces." },
+        "value": { "type": "number", "description": "The number, for the engineer's own records and read-back. Craneye CAD never computes with it." },
+        "unit": { "type": "string", "maxLength": 16, "description": "The unit of value, for the engineer's own records." },
+        "source": { "$ref": "#/$defs/id", "description": "The id of the source this figure comes from." },
+        "suppliedBy": { "type": "string", "maxLength": 200, "description": "Who supplied this figure, when not the plan's author." }
+      }
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["length", "angle"],
+      "description": "Always metres and degrees. Craneye CAD converts nothing; anything else is refused.",
+      "properties": {
+        "length": { "const": "m" },
+        "angle": { "const": "deg" }
+      }
+    },
+    "suppliedBy": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "description": "Who prepared the plan, printed under the lift data table.",
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "organisation": { "$ref": "#/$defs/text" },
+        "role": { "$ref": "#/$defs/text" },
+        "agent": { "$ref": "#/$defs/text", "description": "The coding agent that wrote the file, if any." },
+        "agentVersion": { "$ref": "#/$defs/text" },
+        "preparedAt": { "$ref": "#/$defs/text", "description": "When, as text (for example an ISO 8601 timestamp)." }
+      }
+    },
+    "sourceKind": { "enum": ["loadChart", "brochure", "survey", "calculation", "other"] },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["id", "kind", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/sourceKind" },
+        "title": { "$ref": "#/$defs/text" },
+        "reference": { "$ref": "#/$defs/text", "description": "Where in the document: table, page, drawing number." },
+        "file": { "$ref": "#/$defs/text", "description": "The document's file name, as text. Craneye CAD never opens it." }
+      }
+    },
+    "paper": { "enum": ["A3", "A1"] },
+    "view": { "enum": ["elevation", "plan"] },
+    "sheet": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "paper": { "$ref": "#/$defs/paper", "description": "The sheet size; A3 when left out." },
+        "views": { "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/view" } }
+      }
+    },
+    "titleBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "description": "The title block's fields, drawn as typed. There is no field for the disclaimer: it is always drawn.",
+      "properties": {
+        "project": { "$ref": "#/$defs/text" },
+        "client": { "$ref": "#/$defs/text" },
+        "title": { "$ref": "#/$defs/text" },
+        "drawingNo": { "$ref": "#/$defs/text" },
+        "revision": { "$ref": "#/$defs/text" },
+        "scale": { "$ref": "#/$defs/text" },
+        "sheet": { "$ref": "#/$defs/text" },
+        "date": { "$ref": "#/$defs/text" },
+        "drawnBy": { "$ref": "#/$defs/text" },
+        "checkedBy": { "$ref": "#/$defs/text" },
+        "approvedBy": { "$ref": "#/$defs/text" }
+      }
+    },
+    "siteKind": { "enum": ["building", "pipeRack", "tank", "fence", "road", "groundLine"] },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "objects": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/siteObject" } }
+      }
+    },
+    "siteObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["id", "kind", "at", "widthM"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/siteKind" },
+        "at": { "$ref": "#/$defs/point", "description": "The object's centre in plan." },
+        "rotationDeg": { "type": "number", "minimum": -360, "maximum": 360, "description": "Turn in plan, anticlockwise from east." },
+        "widthM": { "type": "number", "minimum": 0.1, "maximum": 500, "description": "Along the object: a building's width, a road's or fence's length, a tank's diameter." },
+        "depthM": { "type": "number", "minimum": 0.1, "maximum": 500, "description": "Across the object in plan." },
+        "heightM": { "type": "number", "minimum": 0.1, "maximum": 500 },
+        "label": { "$ref": "#/$defs/text" }
+      }
+    },
+    "craneType": {
+      "enum": ["allTerrain", "roughTerrain", "truckMounted", "crawlerLattice", "crawlerTelescopic", "wheeledLattice", "tower", "mobileTower", "miniSpider", "pickAndCarry"]
+    },
+    "crane": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["id", "type", "position"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text", "description": "The crane's name on the sheet, for example Crane 1." },
+        "type": { "$ref": "#/$defs/craneType" },
+        "model": { "$ref": "#/$defs/figure", "description": "The crane's model as the engineer names it: drawn verbatim; Craneye CAD does not check it." },
+        "position": { "$ref": "#/$defs/position" },
+        "dims": { "$ref": "#/$defs/dims" },
+        "configuration": { "$ref": "#/$defs/configuration" }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["at"],
+      "properties": {
+        "at": { "$ref": "#/$defs/point", "description": "The slew centre in plan." },
+        "headingDeg": { "type": "number", "minimum": -360, "maximum": 360, "description": "Which way the carrier's front points, anticlockwise from east." }
+      }
+    },
+    "dims": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "description": "The crane's own dimensions in metres, from its documents. Each one left out takes the crane type's default shape. A dimension the crane type does not use, or outside the type's drawable range, is an error naming the range.",
+      "properties": {
+        "carrierLengthM": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "carrierWidthM": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "axles": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "frontBodyM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Pick-and-carry: the front body's length." },
+        "rearBodyM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Pick-and-carry: the rear body's length." },
+        "bodyLengthM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Mini crawler (spider): the body's length." },
+        "trackLengthM": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "trackGaugeM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Centre to centre of the tracks." },
+        "trackShoeM": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "boomPivotHeightM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "The boom foot pin's height above the ground." },
+        "boomPivotOffsetM": { "type": "number", "minimum": -1000, "maximum": 1000, "description": "The boom foot pin along the carrier from the slew centre, positive forward." },
+        "slewCentreFromFrontM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Wheeled carriers: the slew centre's distance behind the carrier's front." },
+        "tailSwingM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "The counterweight's radius behind the slew centre (a tower: the counter-jib's ballast end)." },
+        "outriggerSpreadLongM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Pad centre to pad centre along the carrier, outriggers fully out." },
+        "outriggerSpreadTransM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Pad centre to pad centre across the carrier, outriggers fully out." },
+        "legReachM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Mini crawler (spider): a leg's reach from the slew centre." },
+        "legAngleDeg": { "type": "number", "minimum": -360, "maximum": 360, "description": "Mini crawler (spider): a leg's angle in plan." },
+        "mastHeightM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Towers and mobile towers." },
+        "counterJibM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Towers: the counter-jib's length." },
+        "superliftRadiusM": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "superliftMastM": { "type": "number", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "boom": { "$ref": "#/$defs/boom" },
+        "jib": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/jib" }], "description": "null or left out: no jib." },
+        "counterweight": { "$ref": "#/$defs/counterweight" },
+        "superlift": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/superlift" }], "description": "null or left out: no superlift." },
+        "outriggers": { "$ref": "#/$defs/outriggers" },
+        "description": { "$ref": "#/$defs/figure", "description": "The configuration in the engineer's words, for the lift data table: drawn verbatim; Craneye CAD does not check it." }
+      }
+    },
+    "boom": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["lengthM"],
+      "properties": {
+        "lengthM": { "type": "number", "description": "Boom length (a tower's jib length), within the crane type's drawable range." },
+        "sections": { "type": "integer", "minimum": 1, "maximum": 20 }
+      }
+    },
+    "jibKind": { "enum": ["fixedFly", "luffing", "swingAway"] },
+    "jib": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["lengthM"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/jibKind", "description": "The crane type's first jib kind when left out." },
+        "lengthM": { "type": "number" }
+      }
+    },
+    "counterweight": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "slabs": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Slabs drawn: a picture of the stack, not a weight." },
+        "carbody": { "type": "boolean" },
+        "weight": { "$ref": "#/$defs/figure", "description": "The counterweight as the engineer states it: drawn verbatim; Craneye CAD does not check it." }
+      }
+    },
+    "superliftKind": { "enum": ["tray", "wagon"] },
+    "superlift": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["kind"],
+      "description": "A superlift is fitted. Its mast and radius are dims superliftMastM and superliftRadiusM.",
+      "properties": {
+        "kind": { "$ref": "#/$defs/superliftKind" }
+      }
+    },
+    "outriggerPosition": { "enum": ["none", "retracted", "half", "full"] },
+    "outriggers": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "position": { "$ref": "#/$defs/outriggerPosition" },
+        "padM": { "type": "number", "description": "Pad size." },
+        "mats": { "type": "boolean" }
+      }
+    },
+    "loadShape": { "enum": ["box", "vesselHorizontal", "vesselVertical", "beam", "module"] },
+    "load": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["id", "shape", "lengthM", "widthM", "heightM"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text" },
+        "shape": { "$ref": "#/$defs/loadShape" },
+        "lengthM": { "type": "number", "minimum": 0.1, "maximum": 500 },
+        "widthM": { "type": "number", "minimum": 0.1, "maximum": 500 },
+        "heightM": { "type": "number", "minimum": 0.1, "maximum": 500 },
+        "weight": { "$ref": "#/$defs/figure", "description": "The load's weight as the engineer states it: drawn verbatim; Craneye CAD does not check it." }
+      }
+    },
+    "riggingKind": { "enum": ["sling2Leg", "sling4Leg", "shackle", "spreaderBeam", "liftingBeam"] },
+    "rigging": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["id", "crane", "load", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "crane": { "$ref": "#/$defs/id", "description": "The crane whose hook this rigging hangs from." },
+        "load": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/riggingKind" },
+        "legM": { "type": "number", "minimum": 0.1, "maximum": 500, "description": "A sling's leg; a beam's top slings or link to the hook." },
+        "spreadM": { "type": "number", "minimum": 0, "maximum": 50, "description": "Between the picks along the load (a beam's length)." },
+        "spreadWidthM": { "type": "number", "minimum": 0, "maximum": 50, "description": "A four-leg sling's picks across the load." },
+        "dropM": { "type": "number", "minimum": 0.1, "maximum": 50, "description": "A beam's drop slings, beam to pick." },
+        "description": { "$ref": "#/$defs/figure", "description": "The rigging in the engineer's words: drawn verbatim; Craneye CAD does not check it." },
+        "weight": { "$ref": "#/$defs/figure", "description": "The rigging's weight as the engineer states it: drawn verbatim; Craneye CAD does not check it." }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["id", "cranes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/text" },
+        "cranes": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/stageCrane" }, "description": "One pose per crane in this stage. Two cranes naming the same load make a tandem stage." }
+      }
+    },
+    "stageCrane": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["crane", "pose"],
+      "properties": {
+        "crane": { "$ref": "#/$defs/id" },
+        "pose": { "$ref": "#/$defs/pose" },
+        "load": { "$ref": "#/$defs/id", "description": "The load on the hook in this stage." },
+        "loadAt": { "$ref": "#/$defs/point", "description": "Where the engineer expects the load in plan: checked against the hook and reported, never moved." },
+        "figures": { "$ref": "#/$defs/stageFigures" }
+      }
+    },
+    "pose": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "description": "Geometry only. A slewing crane needs slewDeg. The boom is given by boomAngleDeg or radiusM or both (both: drawn by the angle, the radius checked); a tower or mobile tower by trolleyM or radiusM.",
+      "properties": {
+        "slewDeg": { "type": "number", "minimum": -360, "maximum": 360, "description": "Slew from the carrier's front, anticlockwise in plan. A crane type that does not slew takes none (or 0)." },
+        "boomAngleDeg": { "type": "number", "description": "Boom angle above horizontal, within the crane type's drawable range." },
+        "radiusM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Hook radius from the slew centre." },
+        "hookHeightM": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Hook height above the ground." },
+        "jibOffsetDeg": { "type": "number", "description": "The jib's offset from the boom line; needs a jib in the configuration." },
+        "trolleyM": { "type": "number", "description": "Towers and mobile towers: the trolley's distance from the mast, which is the radius." },
+        "articulationDeg": { "type": "number", "description": "Pick-and-carry: the articulation between front and rear bodies." }
+      }
+    },
+    "stageFigures": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "description": "One crane's figures in one stage, for the lift data table. Missing figures print as a dash; nothing is ever computed.",
+      "properties": {
+        "radius": { "$ref": "#/$defs/figure", "description": "The radius as the engineer states it: drawn verbatim; Craneye CAD does not check it." },
+        "grossLoad": { "$ref": "#/$defs/figure", "description": "The gross load as the engineer states it (load, rigging, hook block): drawn verbatim; Craneye CAD does not check it." },
+        "capacity": { "$ref": "#/$defs/figure", "description": "The capacity at this radius from the engineer's chart: drawn verbatim; Craneye CAD does not check it." },
+        "utilisation": { "$ref": "#/$defs/figure", "description": "The utilisation the engineer worked out: drawn verbatim; Craneye CAD does not check it." },
+        "chartReference": { "$ref": "#/$defs/figure", "description": "Where in the chart: drawn verbatim; Craneye CAD does not check it." }
+      }
+    },
+    "zoneKind": { "enum": ["swing", "exclusion"] },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["crane", "kind"],
+      "properties": {
+        "crane": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/zoneKind", "description": "swing: the rear reach; exclusion: the furthest reach of hook, boom and jib." },
+        "marginM": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "stage": { "$ref": "#/$defs/id", "description": "The stage whose pose it is drawn for; the first stage when left out." }
+      }
+    },
+    "dimensionWhat": { "enum": ["radius", "boomLength", "boomAngle", "jibAngle", "hookHeight", "tailSwing"] },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["crane", "what"],
+      "properties": {
+        "crane": { "$ref": "#/$defs/id" },
+        "stage": { "$ref": "#/$defs/id", "description": "The stage whose pose is dimensioned; the first stage when left out." },
+        "what": { "$ref": "#/$defs/dimensionWhat" }
+      }
+    },
+    "liftData": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["rows"],
+      "description": "Rows the engineer adds to the lift data table, after the fixed rows.",
+      "properties": {
+        "rows": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/liftDataRow" } }
+      }
+    },
+    "liftDataRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "$ref": "#/$defs/text" },
+        "value": { "$ref": "#/$defs/figure", "description": "The row's figure: drawn verbatim; Craneye CAD does not check it." }
+      }
+    }
+  }
+}

@@ -36,7 +36,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("geom", Class::Layer(0)),
     ("dwg", Class::Standalone),
     ("color", Class::Layer(0)),
-    ("lift", Class::Layer(0)), // craneye: lift object parameters and recipes (on geom)
+    ("lift", Class::Layer(0)),     // craneye: lift object parameters and recipes (on geom)
+    ("liftplan", Class::Layer(0)), // craneye: the lift-plan file format (on lift)
     ("doc", Class::Layer(1)),
     ("constraints", Class::Layer(2)),
     ("fonts", Class::Layer(2)),
@@ -57,8 +58,8 @@ pub const TABLE: &[(&str, Class)] = &[
 /// The L0 foundation is a small chain: `raster` builds on `color` and
 /// `geom`, which the §3 diagram draws on one line. The GPU backend (`gpu`)
 /// reuses the CPU reference (`compose`) for LUTs and parity tests.
-// craneye: `lift` builds on `geom`.
-pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["geom", "color"], &["fonts", "render"], &["geom", "lift"]];
+// craneye: `lift` builds on `geom`, `liftplan` on `lift`.
+pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["geom", "color"], &["fonts", "render"], &["geom", "lift", "liftplan"]];
 
 fn intra_layer_allowed(from: &str, to: &str) -> bool {
     let (from, to) = (short_name(from), short_name(to));

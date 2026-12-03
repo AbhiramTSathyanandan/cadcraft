@@ -1,0 +1,58 @@
+{
+  "$schema": "https://docs.craneye.com/schemas/lift-plan/v1.json",
+  "format": "craneye-lift-plan",
+  "version": 1,
+  "id": "tandem-example",
+  "units": { "length": "m", "angle": "deg" },
+  "suppliedBy": { "name": "A. Engineer", "organisation": "Example Lifting LLC" },
+  "sheet": { "paper": "A1", "views": ["elevation", "plan"] },
+  "cranes": [
+    {
+      "id": "main",
+      "label": "Main crane",
+      "type": "crawlerLattice",
+      "model": { "text": "Example 300 t crawler crane" },
+      "position": { "at": [0, 0], "headingDeg": 90 },
+      "dims": { "trackLengthM": 9.0, "trackGaugeM": 7.0, "trackShoeM": 1.2, "tailSwingM": 7.0 },
+      "configuration": {
+        "boom": { "lengthM": 60.0 },
+        "counterweight": { "slabs": 6, "carbody": true, "weight": { "text": "100 t" } }
+      }
+    },
+    {
+      "id": "tail",
+      "label": "Tailing crane",
+      "type": "allTerrain",
+      "model": { "text": "Example 100 t all-terrain" },
+      "position": { "at": [30, 0], "headingDeg": 270 },
+      "configuration": {
+        "boom": { "lengthM": 30.0, "sections": 4 },
+        "outriggers": { "position": "full", "padM": 0.6 }
+      }
+    }
+  ],
+  "loads": [
+    { "id": "col", "shape": "vesselHorizontal", "lengthM": 20.0, "widthM": 3.0, "heightM": 3.0, "label": "Column C-201", "weight": { "text": "60 t" } }
+  ],
+  "rigging": [
+    { "id": "r-main", "crane": "main", "load": "col", "kind": "sling2Leg", "legM": 6.0, "spreadM": 2.0 },
+    { "id": "r-tail", "crane": "tail", "load": "col", "kind": "sling2Leg", "legM": 4.0, "spreadM": 1.5 }
+  ],
+  "stages": [
+    {
+      "id": "pick",
+      "name": "Tandem pick",
+      "cranes": [
+        { "crane": "main", "pose": { "slewDeg": 0, "radiusM": 12.0 }, "load": "col", "figures": { "grossLoad": { "text": "42 t (main share)" } } },
+        { "crane": "tail", "pose": { "slewDeg": 0, "radiusM": 8.0 }, "load": "col", "figures": { "grossLoad": { "text": "22 t (tail share)" } } }
+      ]
+    },
+    {
+      "id": "upend",
+      "name": "Upend",
+      "cranes": [
+        { "crane": "main", "pose": { "slewDeg": 0, "boomAngleDeg": 70 }, "load": "col" }
+      ]
+    }
+  ]
+}
