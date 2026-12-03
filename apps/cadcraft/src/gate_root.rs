@@ -32,14 +32,15 @@ pub(crate) struct Gatekeeper {
     phase: Phase,
     account: Option<Account>,
     last_check: Option<Instant>,
-    /// The person chose Quit on the lock panel: the unsaved-changes question runs, and the panel
-    /// does not come back over it.
-    quitting: bool,
+    /// The person chose Quit on the lock panel: the unsaved-changes question runs without the
+    /// panel over it, input stays locked, and the panel (with this notice) comes back if the quit
+    /// is cancelled.
+    quitting: Option<Notice>,
 }
 
 impl Gatekeeper {
     pub(crate) fn new() -> Gatekeeper {
-        Gatekeeper { phase: Phase::Checking, account: None, last_check: None, quitting: false }
+        Gatekeeper { phase: Phase::Checking, account: None, last_check: None, quitting: None }
     }
 
     #[cfg(test)]
@@ -64,7 +65,7 @@ impl Gatekeeper {
     }
 
     fn refused(&mut self, notice: Notice, has_editor: bool) {
-        self.phase = match (has_editor, self.quitting) {
+        self.phase = match (has_editor, self.quitting.is_some()) {
             (true, true) => Phase::Editor,
             (true, false) => Phase::Locked(notice),
             (false, _) => Phase::SignIn(notice),
@@ -73,7 +74,7 @@ impl Gatekeeper {
 
     /// The open window's daily check is due (never while locked or before the editor).
     pub(crate) fn recheck_due(&self, now: Instant, every: std::time::Duration) -> bool {
-        self.phase == Phase::Editor && !self.quitting && self.last_check.is_some_and(|last| recheck_due_after(last, now, every))
+        self.phase == Phase::Editor && self.quitting.is_none() && self.last_check.is_some_and(|last| recheck_due_after(last, now, every))
     }
 
     /// About's Sign out: lock the window at once and end the session in the background.
@@ -82,10 +83,29 @@ impl Gatekeeper {
         Job::SignOut(self.account.take())
     }
 
-    /// Quit from the lock panel: back to the editor, which asks about unsaved drawings.
+    /// Quit from the lock panel: the panel steps aside for the editor's unsaved-changes question;
+    /// input stays locked.
     pub(crate) fn quit_from_lock(&mut self) {
-        self.quitting = true;
+        if let Phase::Locked(notice) = &self.phase {
+            self.quitting = Some(notice.clone());
+        }
         self.phase = Phase::Editor;
+    }
+
+    /// The person cancelled that quit: the lock panel comes back.
+    pub(crate) fn quit_cancelled(&mut self) {
+        if let Some(notice) = self.quitting.take() {
+            self.phase = Phase::Locked(notice);
+        }
+    }
+
+    pub(crate) fn quitting(&self) -> bool {
+        self.quitting.is_some()
+    }
+
+    /// Whether the editor must take no input: the lock panel is up, or a quit from it is running.
+    pub(crate) fn input_locked(&self) -> bool {
+        matches!(self.phase, Phase::Locked(_)) || self.quitting.is_some()
     }
 
     pub(crate) fn on_outcome(&mut self, outcome: Outcome, has_editor: bool, now: Instant) -> Next {
@@ -94,7 +114,7 @@ impl Gatekeeper {
             Outcome::Gate(gate) => {
                 self.last_check = Some(now);
                 self.account = None;
-                self.phase = if has_editor && self.quitting { Phase::Editor } else { after_gate(has_editor, &gate) };
+                self.phase = if has_editor && self.quitting.is_some() { Phase::Editor } else { after_gate(has_editor, &gate) };
                 Next::Nothing
             }
             Outcome::SignedIn(Ok(account)) => self.signed_in(account, has_editor, now),
@@ -125,6 +145,10 @@ pub(crate) struct Root<'a> {
     fonts_installed: bool,
     /// The interface theme the editor will show (`pre_editor_theme`).
     theme: ThemePref,
+    /// Whether the lock panel was up last frame (its email field takes the focus when it opens).
+    lock_shown: bool,
+    /// The editor's unsaved-changes question appeared during a quit from the lock panel.
+    saw_close_prompt: bool,
 }
 
 impl<'a> Root<'a> {
@@ -145,6 +169,8 @@ impl<'a> Root<'a> {
             screen,
             fonts_installed: false,
             theme,
+            lock_shown: false,
+            saw_close_prompt: false,
         };
         root.start(&ctx, Job::Check);
         root
@@ -240,8 +266,22 @@ impl eframe::App for Root<'_> {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.poll();
         let Some(editor) = &mut self.editor else { return };
-        // First, so autosave and everything else keep running while the window is locked.
+        // While locked nothing reaches the drawings (typed commands, shortcuts, menus, the control
+        // channel, files handed over); autosave and the rest of `logic` keep running.
+        let locked = self.gk.input_locked();
+        if editor.cad.input_locked() != locked {
+            editor.cad.set_input_locked(locked);
+        }
         editor.logic(ctx, frame);
+        // A quit from the lock panel that the person cancelled at the unsaved-changes question.
+        if self.gk.quitting() {
+            if editor.cad.closing.is_some() {
+                self.saw_close_prompt = true;
+            } else if self.saw_close_prompt && !editor.cad.quit_requested {
+                self.saw_close_prompt = false;
+                self.gk.quit_cancelled();
+            }
+        }
         if desktop_session::take_sign_out_request() {
             self.pending_sign_out = Some(self.gk.sign_out());
             desktop_session::set_session(None);
@@ -267,7 +307,13 @@ impl eframe::App for Root<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let Some(editor) = &mut self.editor else { return self.pre_editor_ui(ui) };
         editor.ui(ui, frame);
-        let Phase::Locked(notice) = self.gk.phase.clone() else { return };
+        let Phase::Locked(notice) = self.gk.phase.clone() else {
+            self.lock_shown = false;
+            return;
+        };
+        if !std::mem::replace(&mut self.lock_shown, true) {
+            self.screen.focus_email();
+        }
         let ctx = ui.ctx().clone();
         match lock_ui(&ctx, &mut self.screen, &notice, self.worker.is_some()) {
             LockAction::None => {}
@@ -364,8 +410,23 @@ mod tests {
         let mut gk = Gatekeeper::new();
         gk.on_outcome(Outcome::Gate(cadcraft_account::Gate::NeedSignIn(NeedReason::Revoked)), true, Instant::now());
         assert!(matches!(gk.phase(), Phase::Locked(_)));
+        assert!(gk.input_locked());
         gk.quit_from_lock();
         gk.on_outcome(Outcome::Gate(cadcraft_account::Gate::NeedSignIn(NeedReason::Revoked)), true, Instant::now());
         assert_eq!(gk.phase(), &Phase::Editor, "the unsaved-changes question stays reachable");
+        assert!(gk.input_locked(), "the editor still takes no input while the quit runs");
+        gk.quit_cancelled();
+        assert_eq!(gk.phase(), &Phase::Locked(Notice::Need(NeedReason::Revoked)), "a cancelled quit brings the panel back");
+        assert!(gk.input_locked());
+    }
+
+    #[test]
+    fn an_open_editor_is_unlocked_only_when_signed_in() {
+        let mut gk = Gatekeeper::new();
+        let account = Account::new("a@b.test".into(), "Acme".into(), crate::stage::now(), true, None);
+        gk.on_outcome(Outcome::Gate(cadcraft_account::Gate::Allow(account)), true, Instant::now());
+        assert!(!gk.input_locked());
+        let _ = gk.sign_out();
+        assert!(gk.input_locked(), "Sign out locks the editor at once");
     }
 }

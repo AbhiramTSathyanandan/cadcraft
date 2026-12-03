@@ -21,6 +21,7 @@ mod file_tab_titles;
 mod gpu_origin_stability;
 mod gpu_viewport_stencil;
 mod hidden_command_line;
+mod host_lock;
 mod insert_attrib_dialog;
 mod instant_modals;
 mod keyboard_zoom;

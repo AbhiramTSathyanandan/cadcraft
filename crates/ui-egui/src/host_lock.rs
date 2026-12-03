@@ -1,0 +1,41 @@
+//! The host's lock (Craneye CAD's sign-in panel over the editor). Craneye's own file.
+//!
+//! While locked, nothing reaches the drawings: the command line and keyboard shortcuts take no
+//! keys, control requests are refused, and files handed to the app wait until the unlock.
+//! Autosave and everything else in `logic` keep running, and the drawings stay open.
+
+use std::path::{Path, PathBuf};
+
+use crate::CadApp;
+
+/// The answer a control request gets while the window is locked.
+pub const LOCKED: &str = "Craneye CAD is locked until someone signs in.";
+
+impl CadApp {
+    /// Locks or unlocks the window. Unlocking opens the files that arrived while locked.
+    pub fn set_input_locked(&mut self, locked: bool) {
+        self.input_locked = locked;
+        if !locked {
+            for path in std::mem::take(&mut self.locked_opens) {
+                self.open_path(&path);
+            }
+        }
+    }
+
+    pub fn input_locked(&self) -> bool {
+        self.input_locked
+    }
+
+    /// Files handed to the app while locked, in arrival order.
+    pub fn locked_opens(&self) -> Vec<PathBuf> {
+        self.locked_opens.clone()
+    }
+
+    /// While locked, keeps `path` for the unlock; `true` when it was kept.
+    pub(crate) fn hold_open(&mut self, path: &Path) -> bool {
+        if self.input_locked {
+            self.locked_opens.push(path.to_path_buf());
+        }
+        self.input_locked
+    }
+}

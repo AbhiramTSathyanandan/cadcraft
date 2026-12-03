@@ -21,6 +21,8 @@ pub(crate) struct SignInScreen {
     password: String,
     web_url: String,
     icon: Option<egui::TextureHandle>,
+    /// The email field takes the keyboard on the next frame (the lock panel just opened).
+    focus_email: bool,
 }
 
 /// The column's width, in points.
@@ -28,7 +30,18 @@ const WIDTH: f32 = 360.0;
 
 impl SignInScreen {
     pub(crate) fn new(web_url: &str) -> SignInScreen {
-        SignInScreen { email: String::new(), password: String::new(), web_url: web_url.trim_end_matches('/').to_string(), icon: None }
+        SignInScreen {
+            email: String::new(),
+            password: String::new(),
+            web_url: web_url.trim_end_matches('/').to_string(),
+            icon: None,
+            focus_email: false,
+        }
+    }
+
+    /// Gives the email field the keyboard on the next frame, so keys go to the panel.
+    pub(crate) fn focus_email(&mut self) {
+        self.focus_email = true;
     }
 
     /// The app icon, decoded once.
@@ -88,6 +101,9 @@ impl SignInScreen {
             let label = ui.label(tl!("Email"));
             let email = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.email).desired_width(f32::INFINITY).hint_text("name@company.com"));
             let email = email.labelled_by(label.id);
+            if std::mem::take(&mut self.focus_email) {
+                email.request_focus();
+            }
             ui.add_space(6.0);
             let label = ui.label(tl!("Password"));
             let password = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.password).password(true).desired_width(f32::INFINITY));
@@ -268,6 +284,20 @@ mod tests {
         h.run_steps(3);
         let middle = card_middle(&h);
         assert!((middle - 550.0).abs() < 40.0, "card middle {middle} in a 1100 pt window");
+    }
+
+    #[test]
+    fn lock_panel_takes_the_keyboard_when_it_opens() {
+        let state = State { screen: SignInScreen::new("https://web.test"), notice: Notice::Need(NeedReason::Revoked), busy: false, last: None };
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(
+            |ui, s: &mut State| {
+                let _ = lock_ui(ui.ctx(), &mut s.screen, &s.notice, s.busy);
+            },
+            state,
+        );
+        h.state_mut().screen.focus_email();
+        h.run_steps(3);
+        assert!(h.get_by_label("Email").is_focused(), "keys would go to the editor below");
     }
 
     #[test]

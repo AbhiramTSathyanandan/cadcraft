@@ -25,6 +25,7 @@ pub mod autosave;
 pub mod bedit;
 pub mod brand; // craneye: Craneye CAD identity (new file)
 pub mod desktop_session; // craneye: stage and account line for About (new file)
+pub mod host_lock; // craneye: the sign-in panel's lock on input (new file)
 pub mod canvas;
 pub mod capture;
 pub mod chrome;
@@ -367,6 +368,9 @@ pub struct CadApp {
     shown_animations: Option<bool>,
     pub frame_ms: f64,
     pub quit_requested: bool,
+    /// craneye: the host has locked the window (`host_lock`); files handed over meanwhile.
+    pub(crate) input_locked: bool,
+    pub(crate) locked_opens: Vec<std::path::PathBuf>,
     /// The app may close although drawings have unsaved changes (they were dealt with, or the
     /// quit came from the control channel, which never asks).
     pub quit_confirmed: bool,
@@ -451,6 +455,8 @@ impl CadApp {
             shown_animations: None,
             frame_ms: 0.0,
             quit_requested: false,
+            input_locked: false,       // craneye: host_lock
+            locked_opens: Vec::new(), // craneye: host_lock
             quit_confirmed: false,
             closing: None,
             save_loss: None,
@@ -846,6 +852,9 @@ impl CadApp {
     /// web it opens at once. An already open drawing is selected without re-reading it, retaining
     /// its unsaved edits and view; window drops and Open Recent use this same entry point.
     pub fn open_path(&mut self, path: &Path) {
+        if self.hold_open(path) {
+            return; // craneye: opened at the host's unlock (host_lock)
+        }
         // A LISP file (dropped on the window): loaded as APPLOAD loads it.
         if is_lisp_file(path) {
             match cadcraft_engine::lisp::builtins::read_text_file(path) {
@@ -1265,6 +1274,11 @@ impl CadApp {
         while let Ok(req) = rx.try_recv() {
             // Timed out while queued: the client was told it did not run (#345).
             if !req.begin() {
+                continue;
+            }
+            // craneye: the host's lock refuses every request (host_lock).
+            if self.input_locked {
+                let _ = req.reply.send(serde_json::json!({ "ok": false, "error": host_lock::LOCKED }));
                 continue;
             }
             let reply = req.reply.clone();

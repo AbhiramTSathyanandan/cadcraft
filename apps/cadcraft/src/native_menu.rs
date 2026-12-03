@@ -121,6 +121,10 @@ impl NativeMenu {
             if craft_quit::on_menu_event(ctx, ev.id.as_ref()) {
                 ctx.request_repaint();
             } else if let Some((cmd, _, _)) = self.items.get(ev.id.as_ref()) {
+                // craneye: while the sign-in panel locks the window only About works (Quit is above).
+                if app.input_locked() && cmd != "ui.dialog.about" {
+                    continue;
+                }
                 menus::activate_native(app, ctx, &cmd.clone());
                 ctx.request_repaint();
             }

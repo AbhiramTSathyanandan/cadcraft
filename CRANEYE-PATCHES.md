@@ -164,6 +164,11 @@ Phase 3 (posing and the tool sections).
 | `apps/cadcraft/src/main.rs` | Module lines for `editor_seed`, `gate_phase`, `gate_root`, `gate_worker`, `signin` (new files); the app creator keeps `framework::install`, captures an `EditorSeed`, and its former body (from `CadApp::new` to the final `App`) moved verbatim into a `BuildEditor` closure run once the sign-in gate allows, `cc.` read through the seed; the creator returns `gate_root::Root` | The editor, control server and launch files exist only after sign-in; winit allows one event loop, so the sign-in screen is the same window. |
 | `crates/ui-egui/src/theme.rs` | `visuals`: `hyperlink_color` is the theme's `accent` (brand green); test `links_are_the_green_accent` | Links were egui's default blue in the editor and on the sign-in screen. |
 | `apps/cadcraft/src/main.rs` | The creator reads the restored workspace's theme for `gate_root::Root::new` | The sign-in screen shows the theme the editor will show. |
+| `crates/ui-egui/src/lib.rs` | `pub mod host_lock;` (new file); `CadApp` fields `input_locked`, `locked_opens`; `open_path` holds files while locked; `drain_control` refuses requests while locked | The sign-in lock stops the editor from being used (review I1). |
+| `crates/ui-egui/src/cmdline.rs` | `keyboard` takes no keys while `input_locked` | Typed commands do nothing behind the lock panel. |
+| `crates/ui-egui/src/menus.rs` | `shortcuts` returns at once while `input_locked` | No shortcut, clipboard command or function key behind the lock panel. |
+| `crates/ui-egui/tests/it/main.rs` | `mod host_lock;` | Register the lock test. |
+| `apps/cadcraft/src/native_menu.rs` | While locked only About (and Quit, handled before) run from the macOS menu bar | Menu commands do nothing behind the lock panel. |
 | `apps/cadcraft/src/renderer.rs` | `#[derive(Clone)]` on `Started` | The seed keeps it until the editor is built. |
 | `apps/cadcraft/src/logging.rs` | `enabled` also requires `cadcraft_account::log_allowed` | The HTTP/TLS crates hex-dump request bytes (tokens, passwords) at trace level; never written to the log. |
 | `apps/cadcraft/Cargo.toml` | `cadcraft-account` dependency; dev-dependency `egui_kittest` | The sign-in gate; the sign-in screen's tests. |
