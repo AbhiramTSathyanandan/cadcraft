@@ -2808,9 +2808,12 @@ fn a_leg_shorter_than_its_reach_is_reported() {
     assert!(crate::short_legs(&short, View::Elevation).is_some());
     let ok = RiggingParams { length_m: 3.0, spread_m: 4.0, ..RiggingParams::default() };
     assert!(crate::short_legs(&ok, View::Elevation).is_none());
-    // In plan a four-leg sling reaches its corners.
-    let four = RiggingParams { kind: RiggingKind::Sling4Leg, length_m: 2.1, spread_m: 4.0, spread_width_m: Some(3.0), drop_m: None };
-    assert!(crate::short_legs(&four, View::Plan).is_some() && crate::short_legs(&four, View::Elevation).is_none());
+    // Only the elevation draws a leg's drop, so only there is a short leg drawn flat: a plan
+    // draws every leg from the hook to its pick whatever its length, and says nothing.
+    for kind in [RiggingKind::Sling2Leg, RiggingKind::Sling4Leg, RiggingKind::SpreaderBeam] {
+        assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Plan).is_none(), "{kind:?}: a plan reported a short leg");
+        assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Elevation).is_some(), "{kind:?}");
+    }
     for kind in [RiggingKind::Shackle, RiggingKind::LiftingBeam] {
         assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Elevation).is_none(), "{kind:?} has no legs to report");
     }

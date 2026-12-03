@@ -175,14 +175,17 @@ pub fn rigging_for_picks(kind: RiggingKind, v: View, picks: &[Vec2], leg_m: Opti
 }
 
 /// When the legs of `r` (a spreader beam's top slings) are too short to reach its picks in view
-/// `v`: (the leg, the reach) in metres. They are then drawn flat, longer than they are.
+/// `v`: (the leg, the reach) in metres. They are then drawn flat, longer than they are. Only an
+/// elevation draws a leg's drop; a plan draws each leg from the hook to its pick whatever its
+/// length, so it never reports one.
 pub fn short_legs(r: &RiggingParams, v: View) -> Option<(f64, f64)> {
     let r = r.clamped();
-    let half = r.spread_m / 2.0;
-    let reach = match (r.kind, v) {
-        (RiggingKind::Sling4Leg, View::Plan) => half.hypot(r.spread_width() / 2.0),
-        (RiggingKind::Sling2Leg | RiggingKind::Sling4Leg | RiggingKind::SpreaderBeam, _) => half,
-        (RiggingKind::Shackle | RiggingKind::LiftingBeam, _) => return None,
+    if v == View::Plan {
+        return None;
+    }
+    let reach = match r.kind {
+        RiggingKind::Sling2Leg | RiggingKind::Sling4Leg | RiggingKind::SpreaderBeam => r.spread_m / 2.0,
+        RiggingKind::Shackle | RiggingKind::LiftingBeam => return None,
     };
     (r.length_m < reach - 1e-9).then_some((r.length_m, reach))
 }
