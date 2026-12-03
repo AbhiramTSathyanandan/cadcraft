@@ -18,9 +18,10 @@ pub struct Tokens {
 
 #[derive(Debug, PartialEq)]
 pub enum AuthError {
-    /// No answer, or an answer that says "try later" (a gateway, overload or rate-limit status).
+    /// No usable answer: no connection, a "try later" status, or anything that is not Supabase's
+    /// own verdict (a proxy's block page, a missing route, a 2xx without tokens).
     Unreachable,
-    /// The server refused: a wrong password, a revoked refresh token, a malformed answer.
+    /// Supabase refused (400 or 401): a wrong password, a revoked or reused refresh token.
     Rejected { code: Option<String>, message: String },
 }
 
@@ -41,7 +42,8 @@ fn token_grant(http: &dyn Http, cfg: &StageConfig, grant: &str, body: Secret) ->
     let req =
         Request { method: Method::Post, url: cfg.supabase(&format!("/auth/v1/token?grant_type={grant}")), headers: headers(cfg), body: Some(body) };
     let res = http.send(req).map_err(|_| AuthError::Unreachable)?;
-    if is_unavailable(res.status) {
+    // Only Supabase's own refusals sign anyone out: anything else could be a proxy in the way.
+    if is_unavailable(res.status) || !(res.status == 400 || res.status == 401 || (200..300).contains(&res.status)) {
         return Err(AuthError::Unreachable);
     }
     let v: Value = serde_json::from_str(&res.body).unwrap_or(Value::Null);
@@ -55,7 +57,7 @@ fn token_grant(http: &dyn Http, cfg: &StageConfig, grant: &str, body: Secret) ->
         (Some(access), Some(refresh), Some(user_id)) if !access.is_empty() && !refresh.is_empty() => {
             Ok(Tokens { access: Secret::new(access), refresh: Secret::new(refresh), user_id, email: user.and_then(|u| text(u, "email")) })
         }
-        _ => Err(AuthError::Rejected { code: Some("bad_response".to_string()), message: GENERIC.to_string() }),
+        _ => Err(AuthError::Unreachable),
     }
 }
 

@@ -89,6 +89,20 @@ fn whoami_maps_error_codes() {
 }
 
 #[test]
+fn only_400_and_401_from_the_token_endpoint_are_refusals() {
+    // A proxy's block page, a missing route or an HTML 200 says nothing about the session.
+    for (status, body) in [(403, "<html>blocked by policy</html>"), (404, "not found"), (200, "<html>portal</html>"), (200, "{}")] {
+        let http = FakeHttp::new(vec![reply(status, body), reply(status, body)]);
+        assert_eq!(refresh(&http, &cfg(), &Secret::new("r".into())).err(), Some(AuthError::Unreachable), "{status} {body}");
+        assert_eq!(password_grant(&http, &cfg(), "a@b.test", &Secret::new("pw".into())).err(), Some(AuthError::Unreachable), "{status} {body}");
+    }
+    for status in [400, 401] {
+        let http = FakeHttp::new(vec![reply(status, r#"{"error":"invalid_grant","error_description":"Refresh Token Not Found"}"#)]);
+        assert!(matches!(refresh(&http, &cfg(), &Secret::new("r".into())), Err(AuthError::Rejected { .. })), "{status}");
+    }
+}
+
+#[test]
 fn hostile_bodies_never_panic() {
     let big = format!("\"{}\"", "a".repeat(2 << 20));
     let bodies = ["", "<html>502</html>", "{", "null", "[]", "{\"error\":42}", "{\"access_token\":7}", big.as_str()];
