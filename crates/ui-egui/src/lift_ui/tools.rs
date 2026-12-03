@@ -114,6 +114,7 @@ pub const LIFT: &[(&str, &[Tool], &[Tool])] = &[
             (site(SiteKind::GroundLine), "lift.place.site.ground_line", "Ground line"),
             (part(LiftIcon::Zone(ZoneKind::Swing)), "lift.zone.swing", "Swing zone (does not follow later edits)"),
             (part(LiftIcon::Zone(ZoneKind::Exclusion)), "lift.zone.exclusion", "Exclusion zone (does not follow later edits)"),
+            (part(LiftIcon::Underlay), "lift.underlay", "Site plan underlay"),
         ],
     ),
 ];

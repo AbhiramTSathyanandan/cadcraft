@@ -1609,3 +1609,7 @@ menu	View	视图
 	Title Block	图框
 	Title block A3	A3 图框
 	Title block A1	A1 图框
+
+# craneye: Craneye site plan underlay (crates/engine/src/cmd/lift/underlay.rs)
+	Scale by Two Points	两点缩放
+	Site Plan Underlay	场地平面底图

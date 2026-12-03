@@ -137,6 +137,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.shortcuts", "Keyboard Shortcuts...", &["Tools", "Customize", "Keyboard Shortcuts..."], None),
     ("ui.language", "Language", &[], None),
     ("ui.noop", "", &[], None),
+    // craneye: Site ▸ Site plan underlay: picks a site plan file (lift_ui::underlay).
+    ("lift.underlay", "Site Plan Underlay", &[], None),
     ("ui.quit", "Quit CADCraft", &[], Some("Cmd+Q")),
 ];
 
@@ -160,6 +162,10 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
         return Some(r);
     }
     if let Some(r) = crate::attedit::route(app, id, params) {
+        return Some(r);
+    }
+    // craneye: Site plan underlay (lift.underlay), a UI command: it picks a file.
+    if let Some(r) = crate::lift_ui::underlay::route(app, id, params) {
         return Some(r);
     }
     if let Some(r) = crate::bedit::route(app, id, params) {

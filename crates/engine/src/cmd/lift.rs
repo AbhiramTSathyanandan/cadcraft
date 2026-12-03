@@ -22,6 +22,7 @@ mod place;
 mod radius;
 mod rig;
 mod titleblock;
+mod underlay;
 mod zone;
 
 pub use grip::lift_grips;
@@ -72,6 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(zone::specs());
     v.extend(dim::specs());
     v.extend(titleblock::specs());
+    v.extend(underlay::specs());
     v
 }
 

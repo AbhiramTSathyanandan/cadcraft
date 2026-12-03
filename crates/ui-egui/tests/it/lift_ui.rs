@@ -96,6 +96,10 @@ fn every_tool_id_resolves_to_a_registered_command() {
     let tools = tools();
     assert!(!tools.is_empty());
     for (_, id, tip) in tools {
+        // Site plan underlay picks a file: a UI command (its own test below).
+        if id == cadcraft_ui_egui::lift_ui::underlay::UNDERLAY {
+            continue;
+        }
         let spec = cadcraft_engine::find_command(id).unwrap_or_else(|| panic!("{tip}: `{id}` is not a command"));
         assert!(spec.interactive.is_some(), "{tip}: `{id}` has no prompts, so its button would do nothing");
     }
@@ -348,6 +352,76 @@ fn title_block_buttons_make_a_sheet_and_the_attribute_editor_edits_it() {
             k => panic!("{k:?}"),
         }
     }
+}
+
+// ---------- Task 5.7: site plan underlay ----------
+
+#[test]
+fn site_plan_underlay_button_is_in_site() {
+    use cadcraft_ui_egui::lift_ui::underlay::WEB_REFUSAL;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PICKS: AtomicUsize = AtomicUsize::new(0);
+    let site: Vec<_> =
+        LIFT.iter().filter(|(name, _, _)| *name == "Site").flat_map(|(_, large, small)| large.iter().chain(small.iter()).copied()).collect();
+    let tool = site.iter().find(|(_, cmd, _)| *cmd == "lift.underlay").expect("no Site plan underlay in Site");
+    assert_eq!(tool.2, "Site plan underlay");
+    // On the web the button asks the browser for a PDF or DXF/DWG to bring into this drawing.
+    let services = Services {
+        no_file_system: true,
+        pick_into: Some(Box::new(|| {
+            PICKS.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..Services::default()
+    };
+    let app = CadApp::new(Session::new(), services);
+    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(1400.0, 900.0)).build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        app,
+    );
+    h.get_by_role_and_label(Role::Button, tool.2).scroll_to_me();
+    steps(&mut h, 3);
+    h.get_by_role_and_label(Role::Button, tool.2).click();
+    steps(&mut h, 3);
+    assert_eq!(PICKS.load(Ordering::SeqCst), 1, "the web's file picker was not shown");
+    // Images and references are refused on the web, with the reason.
+    for kind in ["image", "xref"] {
+        let e = h.state_mut().run("lift.underlay", json!({"kind": kind})).expect_err(kind);
+        assert_eq!(e.to_string(), WEB_REFUSAL);
+    }
+    assert_eq!(PICKS.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_underlay_routes_by_its_file_type() {
+    use cadcraft_ui_egui::lift_ui::underlay::{Kind, WEB_REFUSAL, desktop_command, web_command};
+    assert_eq!(web_command("Site Plan.PDF"), Ok("pdfimport"));
+    assert_eq!(web_command("site.dxf"), Ok("import"));
+    assert_eq!(web_command("site.dwg"), Ok("import"));
+    for name in ["site.png", "site.jpg", "site", "site.pdf.exe"] {
+        assert_eq!(web_command(name), Err(WEB_REFUSAL.to_string()), "{name}");
+    }
+    // The desktop offers all four.
+    assert_eq!(desktop_command("site.pdf", None), Ok("pdfimport"));
+    assert_eq!(desktop_command("site.dwg", None), Ok("import"));
+    assert_eq!(desktop_command("site.jpeg", None), Ok("imageattach"));
+    assert_eq!(desktop_command("site.dwg", Some(Kind::Xref)), Ok("xattach"));
+    assert!(desktop_command("site.txt", None).is_err());
+}
+
+#[test]
+fn what_an_underlay_brought_in_is_scaled_next() {
+    let mut app = CadApp::new(Session::new(), Services::default());
+    let r = app.run("line", json!({"points": [[0, 0], [10, 0]]})).unwrap();
+    cadcraft_ui_egui::lift_ui::underlay::scale_next(&mut app, &json!({"handles": r["handles"]}));
+    let s = &app.session;
+    assert_eq!(
+        s.running.as_ref().map(|r| r.machine.prompt(s).message).as_deref(),
+        Some("First point of a known distance"),
+        "the imported objects are already selected"
+    );
 }
 
 // ---------- Task 3.2c: lift grips on the canvas ----------
