@@ -224,11 +224,11 @@ fn services() -> Services {
         // APPLOAD: AutoLISP routines only, starting where the last one was loaded from.
         pick_lisp: Some(Box::new(|dir: &str| file_dialog(&Pick::Lisp(dir.into())).pick_file().map(|p| p.to_string_lossy().to_string()))),
         no_file_system: false,
-        // craneye: a site plan is brought in from a picked path on the desktop (Services::pick_into is for the web).
-        pick_into: None,
         pick_pgp: Some(Box::new(|dir: Option<&str>| {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
+        // craneye: the desktop picks a site plan by path (lift_ui::underlay); no web picker.
+        pick_into: None,
         // Set in `main` once the Nightly session record exists.
         at_exit: None,
     }

@@ -45,7 +45,7 @@ fn drawn() -> Vec<CraneType> {
 fn boom_tip_matches_trig() {
     for t in drawn() {
         for v in [View::Elevation, View::Plan] {
-            for (len, ang) in [(20.0, 0.0), (30.0, 33.0), (45.0, 60.0), (60.0, 85.0)] {
+            for (len, ang) in [(20.0, 0.0), (30.0, 33.0), (45.0, 60.0), (60.0, 85.0), (60.0, crate::limits::limits(t).boom_angle.max)] {
                 let p = crane(t, v, |c| {
                     c.boom.length_m = len;
                     c.boom.angle_deg = ang;
@@ -66,8 +66,18 @@ fn boom_tip_matches_trig() {
                 let depth = CR.boom_depth.max(AT.boom_depth);
                 assert!(pts.iter().any(|q| near(*q, a.boom_pivot, depth)), "{t:?} {v:?}: boom does not start at the pivot");
                 assert!(pts.iter().any(|q| near(*q, a.boom_tip, depth)), "{t:?} {v:?}: boom does not reach the tip");
-                let reach = pts.iter().map(|q| q.dist(a.boom_pivot)).fold(0.0, f64::max);
-                assert!(reach <= a.boom_pivot.dist(a.boom_tip) + depth, "{t:?} {v:?}: boom drawn past its tip");
+                // In plan a steep boom is short while what stands behind its foot (the pendants
+                // back to the A-frame) is not: there, past the tip means further along the boom.
+                let along = (a.boom_tip - a.boom_pivot).normalized();
+                let reach = match v {
+                    View::Elevation => pts.iter().map(|q| q.dist(a.boom_pivot)).fold(0.0, f64::max),
+                    View::Plan => pts.iter().map(|q| (*q - a.boom_pivot).dot(along)).fold(0.0, f64::max),
+                };
+                assert!(
+                    reach <= a.boom_pivot.dist(a.boom_tip) + depth,
+                    "{t:?} {v:?} {len} {ang}: boom drawn past its tip: {reach} vs {} + {depth}",
+                    a.boom_pivot.dist(a.boom_tip)
+                );
             }
         }
     }
@@ -508,7 +518,7 @@ fn must_show_crawler_telescopic() {
 fn nothing_is_drawn_below_ground_in_elevation() {
     for t in CraneType::ALL {
         for slew in [0.0, 180.0] {
-            for ang in [0.0, 30.0, 85.0] {
+            for ang in [0.0, 30.0, 85.0, crate::limits::limits(t).boom_angle.max] {
                 for pos in [OutriggerPosition::Full, OutriggerPosition::Retracted, OutriggerPosition::None] {
                     let p = crane(t, View::Elevation, |c| {
                         c.slew_deg = slew;
@@ -1625,7 +1635,7 @@ fn jib_tip_matches_trig() {
     for (t, kind) in jib_pairs() {
         let r = offset_range(t, kind);
         for offset in [r.min, (r.min + r.max) / 2.0, r.max] {
-            for angle in [0.0, 45.0, 85.0] {
+            for angle in [0.0, 45.0, 85.0, crate::limits::limits(t).boom_angle.max] {
                 let p = with_kind(t, View::Elevation, kind, offset, angle).clamped();
                 let LiftKind::Crane(c) = &p.kind else { panic!("not a crane") };
                 let Some(j) = c.jib else { panic!("{t:?}: the jib was dropped") };
@@ -2816,5 +2826,85 @@ fn a_leg_shorter_than_its_reach_is_reported() {
     }
     for kind in [RiggingKind::Shackle, RiggingKind::LiftingBeam] {
         assert!(crate::short_legs(&RiggingParams { kind, ..short }, View::Elevation).is_none(), "{kind:?} has no legs to report");
+    }
+}
+
+/// The straight segments a primitive draws (a polyline's edges, closing it when closed).
+fn segments(p: &Prim) -> Vec<(Vec2, Vec2)> {
+    match p {
+        Prim::Line { a, b, .. } => vec![(*a, *b)],
+        Prim::Polyline { pts, closed, .. } => {
+            let mut s: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+            if *closed && pts.len() > 2 {
+                s.push((pts[pts.len() - 1], pts[0]));
+            }
+            s
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Where segments `a`–`b` and `c`–`d` cross (strictly inside both).
+fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
+    let (r, s) = (b - a, d - c);
+    let den = r.x * s.y - r.y * s.x;
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let q = c - a;
+    let (u, v) = ((q.x * s.y - q.y * s.x) / den, (q.x * r.y - q.y * r.x) / den);
+    (u > 1e-9 && u < 1.0 - 1e-9 && v > 1e-9 && v < 1.0 - 1e-9).then(|| a + r * u)
+}
+
+/// At every angle up to its steepest (88° for the types the ERP solves) a boom does not draw
+/// through what stands in its own plane: beyond its foot, no boom line crosses a line of the
+/// A-frame, nor (from 45° up) an edge of the house or the counterweight. (The operator's cab and the
+/// carrier's driver cab sit beside the boom, so in elevation the boom passes in front of them at
+/// every angle, as in any side view.)
+/// The length of boom from its pivot that sits in the house, metres.
+const FOOT_M: f64 = 1.5;
+
+#[test]
+fn a_boom_at_its_steepest_does_not_cross_its_own_crane() {
+    use Piece::*;
+    for t in CraneType::ALL {
+        let max = crate::limits::limits(t).boom_angle.max;
+        let mut angles: Vec<f64> = (0..).map(|i| f64::from(i) * 10.0).take_while(|a| *a < max).collect();
+        angles.push(max);
+        for ang in angles {
+            for slew in [0.0, 180.0] {
+                let p = crane(t, View::Elevation, |c| {
+                    c.slew_deg = slew;
+                    c.boom.angle_deg = ang;
+                })
+                .clamped();
+                let a = anchors(&p);
+                let prims = build(&p);
+                let bodies: Vec<(Piece, (Vec2, Vec2))> = prims
+                    .iter()
+                    // The A-frame at every angle; the house and the counterweight once the boom is up
+                    // (a boom lowered to the horizontal rests over the house front, as it does on the
+                    // real crane).
+                    .filter(|q| q.piece() == AFrame || (ang >= 45.0 && matches!(q.piece(), House | Slab | CarbodyWeight)))
+                    .flat_map(|q| segments(q).into_iter().map(move |s| (q.piece(), s)))
+                    .collect();
+                for q in prims.iter().filter(|q| matches!(q.piece(), BoomSection | Chord | Lacing | BoomHead)) {
+                    for (b0, b1) in segments(q) {
+                        for (piece, (c0, c1)) in &bodies {
+                            if let Some(x) = crossing(b0, b1, *c0, *c1) {
+                                // The foot is pinned in the house by design (its first 1.5 m); beyond it
+                                // the boom stands clear.
+                                assert!(
+                                    x.dist(a.boom_pivot) <= FOOT_M,
+                                    "{t:?} at {ang}° slew {slew}: the boom ({:?}) crosses the {piece:?} at {x:?} (foot {:?})",
+                                    q.piece(),
+                                    a.boom_pivot
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

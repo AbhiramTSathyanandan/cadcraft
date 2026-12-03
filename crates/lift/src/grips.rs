@@ -888,7 +888,9 @@ mod tests {
 
     #[test]
     fn radius_out_of_reach_is_an_error_naming_the_range() {
-        let p = LiftParams::default_for(CraneType::AllTerrain, View::Elevation);
+        // An 80 m boom: at the steepest angle (88°) its hook still stands off the slew centre, so
+        // there is a radius below the reach to ask for (a shorter boom brings it over the centre).
+        let p = with(CraneType::AllTerrain, View::Elevation, |c| c.boom.length_m = 80.0);
         let c = crane(&p);
         let reach = reach_of(c);
         assert!(reach.min_m > 0.0);

@@ -506,3 +506,23 @@ fn hostile_lift_params_never_panic() {
         }
     }
 }
+
+/// The ERP solves booms up to 88° and sends what it solved: the editor keeps such a pose exactly
+/// (86.13° on a 126 m crawler lattice boom, as the ERP sent it) and holds anything steeper at 88°.
+#[test]
+fn a_pose_the_erp_solved_is_kept_exactly() {
+    let mut s = Session::new();
+    let r = s
+        .execute(
+            "lift.place",
+            &json!({"type": "crawler_lattice", "view": "elevation", "at": [0, 0], "params": {"boom": {"lengthM": 126, "angleDeg": 86.13}}}),
+        )
+        .unwrap();
+    let h = r["handle"].clone();
+    let got = s.execute("lift.inspect", &json!({"handle": h})).unwrap();
+    assert_eq!(got["params"]["boom"]["angleDeg"], json!(86.13), "{}", got["params"]["boom"]);
+    assert_eq!(got["params"]["boom"]["lengthM"], json!(126.0));
+    s.execute("lift.set", &json!({"handle": h, "params": {"boom": {"angleDeg": 88.01}}})).unwrap();
+    let got = s.execute("lift.inspect", &json!({"handle": h})).unwrap();
+    assert_eq!(got["params"]["boom"]["angleDeg"], json!(88.0));
+}
