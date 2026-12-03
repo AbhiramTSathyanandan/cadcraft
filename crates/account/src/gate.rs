@@ -218,9 +218,10 @@ pub fn gate(now: DateTime<Utc>, deps: &Deps) -> Gate {
         }
         Err(AuthError::Unreachable) => return offline(now, &saved, deps),
     };
-    // The old refresh token is spent: keep the new one (and the fresh access token, which the
-    // project just signed) before anything else can fail.
-    let saved = Saved { refresh: tokens.refresh.clone(), access: Some(tokens.access.clone()), ..saved };
+    // The old refresh token is spent: keep the new one before anything else can fail. The stored
+    // access token stays the one from the last account check: a fresh one is kept only once
+    // whoami accepts the account, so blocking the Craneye API alone never renews offline use.
+    let saved = Saved { refresh: tokens.refresh.clone(), ..saved };
     if let Err(e) = deps.store.save(&saved) {
         return Gate::NeedSignIn(NeedReason::KeychainUnavailable(e));
     }

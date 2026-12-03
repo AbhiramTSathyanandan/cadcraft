@@ -193,6 +193,38 @@ fn refreshed_token_is_saved_before_whoami() {
 }
 
 #[test]
+fn blocking_only_the_craneye_api_does_not_renew_the_offline_allowance() {
+    // The last whoami answer was 29 days ago. Supabase still refreshes, but the Craneye API is
+    // blocked, so the account is never checked: the old token's issue time keeps counting.
+    let now = t0();
+    let refreshed_at = |at: DateTime<Utc>, refresh: &str| reply(200, &tokens_body(&token(&signing_key(), at.timestamp(), office()), refresh));
+    let (deps, _, store) = setup(
+        Some(saved(now - TimeDelta::days(29))),
+        vec![refreshed_at(now, "r2"), offline(), refreshed_at(now + TimeDelta::days(2), "r3"), offline()],
+    );
+    match gate(now, &deps) {
+        Gate::Allow(a) => assert_eq!((a.online, a.offline_days_left), (false, Some(1)), "judged on the 29-day-old token"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(store.load().unwrap().unwrap().refresh.expose(), "r2", "the rotated refresh token is kept");
+    assert_eq!(gate(now + TimeDelta::days(2), &deps), Gate::NeedSignIn(NeedReason::OfflineTooLong));
+}
+
+#[test]
+fn a_new_access_token_is_kept_only_after_whoami_accepts_the_account() {
+    let now = t0();
+    let (deps, _, store) = setup(Some(saved(now - TimeDelta::days(10))), vec![ok_refresh("r2"), reply(200, &whoami_body())]);
+    assert!(matches!(gate(now, &deps), Gate::Allow(a) if a.online));
+    // Offline now, the allowance counts from this online check.
+    let deps = Deps { http: Arc::new(FakeHttp::new(vec![offline()])), ..deps };
+    match gate(now + TimeDelta::days(25), &deps) {
+        Gate::Allow(a) => assert_eq!(a.offline_days_left, Some(5)),
+        other => panic!("{other:?}"),
+    }
+    assert!(store.load().unwrap().is_some());
+}
+
+#[test]
 fn sign_out_clears_the_store_and_tells_the_server() {
     let (deps, http, store) = setup(Some(saved(t0())), vec![ok_refresh("r2"), reply(200, &whoami_body()), reply(204, ""), reply(204, "")]);
     let Gate::Allow(account) = gate(t0(), &deps) else { panic!("signed in") };
