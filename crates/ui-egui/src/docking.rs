@@ -704,6 +704,11 @@ impl DockPanels<Panel> for Panels<'_> {
                 }
             }
         }
+        // craneye: a separator between the Tool Sets column and the drawing (Light only).
+        if matches!(panel, Panel::ToolSets) {
+            let r = ui.max_rect();
+            crate::skin::separator(ui.painter(), r.right_top(), r.right_bottom());
+        }
         card.end(ui);
         let viewport = ui.ctx().viewport_id();
         if viewport != egui::ViewportId::ROOT {
@@ -724,6 +729,10 @@ impl DockPanels<Panel> for Panels<'_> {
         // changed what Tab has to do.
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
         ui.painter().rect_filled(rect, 0.0, crate::theme::Tokens::get().canvas);
+        // craneye: the drawing area's own 1 px edge in Light, against the Tool Sets column and the cards.
+        if crate::skin::is_light() {
+            ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, crate::theme::Tokens::get().border), egui::StrokeKind::Inside);
+        }
         crate::canvas::show(self.app, ui);
         crate::canvas::focus_opened(self.app, ui.ctx());
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
