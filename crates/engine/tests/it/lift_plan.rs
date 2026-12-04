@@ -251,6 +251,8 @@ fn multi_crane_plan_positions_follow_site_coordinates() {
 fn redraw_of_the_same_id_replaces_only_tagged_entities() {
     let mut s = Session::new();
     let first = draw(&mut s, &example());
+    // Drawn by hand in model space (drawing leaves the sheet current).
+    s.execute("layout.set", &json!({"name": "Model"})).unwrap();
     let line = s.execute("line", &json!({"points": [[-500_000, -500_000], [-400_000, -400_000]]})).unwrap()["handles"][0].clone();
     let moved = h(&first["handles"]["cranes"]["c1"]["pick"]["plan"]);
     s.execute("lift.set", &json!({"handle": moved.hex(), "params": {"slewDeg": 123}})).unwrap();
@@ -350,4 +352,351 @@ fn hostile_plan_params_never_panic() {
             no_panic(&mut s, id, &json!({ "plan": w }));
         }
     }
+}
+
+// ---------- Task 4: the lift data table and the disclaimer ----------
+
+use cadcraft_engine::doc::lift::text_literal;
+use cadcraft_liftplan::DISCLAIMER;
+
+/// The text values of block `name`'s definition, in order.
+fn block_texts(s: &Session, name: &str) -> Vec<String> {
+    let d = s.doc().unwrap();
+    let Some(b) = d.block(name) else { return Vec::new() };
+    b.entities
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Text(t) => Some(t.value.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every defining point of block `name`'s definition, in paper millimetres.
+fn block_points(s: &Session, name: &str) -> Vec<(f64, f64)> {
+    let d = s.doc().unwrap();
+    let Some(b) = d.block(name) else { return Vec::new() };
+    let mut v = Vec::new();
+    for e in b.entities.iter() {
+        match &e.kind {
+            EntityKind::Line(l) => v.extend([(l.a.x, l.a.y), (l.b.x, l.b.y)]),
+            EntityKind::LwPolyline(p) => v.extend(p.vertices.iter().map(|q| (q.p.x, q.p.y))),
+            EntityKind::Text(t) => {
+                let p = t.align_pt.unwrap_or(t.insert);
+                v.push((p.x, p.y));
+            }
+            _ => {}
+        }
+    }
+    v
+}
+
+fn table_block(r: &Value) -> String {
+    r["handles"]["table"]["block"].as_str().unwrap_or_default().to_string()
+}
+
+/// Everything the plan drew, as (layer, geometry) pairs, less the markers that keep the file.
+fn drawing(s: &Session) -> Vec<(String, String)> {
+    let d = s.doc().unwrap();
+    let mut v: Vec<(String, String)> = d.model.iter().map(|e| (e.common.layer.clone(), format!("{:?}", e.kind))).collect();
+    for l in d.layouts.iter() {
+        v.extend(l.entities.iter().map(|e| (format!("{}:{}", l.name, e.common.layer), format!("{:?}", e.kind))));
+    }
+    let mut blocks: Vec<_> = d.blocks.iter().filter(|(k, _)| k.starts_with("CRANEYE_LIFT_")).collect();
+    blocks.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, b) in blocks {
+        v.extend(b.entities.iter().map(|e| (format!("block {k}:{}", e.common.layer), format!("{:?}", e.kind))));
+    }
+    v.retain(|(layer, _)| !layer.ends_with("LIFT-PLAN-DATA"));
+    v
+}
+
+/// The example with the stages repeated until it has `n` crane-stage columns.
+fn with_stages(n: usize) -> Value {
+    let mut p = example();
+    let stage = p["stages"][0].clone();
+    let stages: Vec<Value> = (0..n)
+        .map(|i| {
+            let mut st = stage.clone();
+            st["id"] = json!(format!("s{i}"));
+            st["name"] = json!(format!("Stage {i}"));
+            st
+        })
+        .collect();
+    p["stages"] = Value::Array(stages);
+    p["zones"] = json!([]);
+    p["dimensions"] = json!([]);
+    p
+}
+
+/// One crane in one stage, a load and short figures: the smallest sheet's table.
+fn small() -> Value {
+    let mut p = minimal();
+    p["loads"] = json!([{"id": "l", "shape": "box", "lengthM": 4, "widthM": 2, "heightM": 2, "label": "L"}]);
+    p["stages"][0]["cranes"][0]["load"] = json!("l");
+    p["stages"][0]["cranes"][0]["figures"] = json!({"radius": {"text": "9 m"}, "capacity": {"text": "12 t"}});
+    p
+}
+
+fn every_figure_text(p: &Value, out: &mut Vec<String>) {
+    match p {
+        Value::Object(m) => {
+            if let Some(Value::String(t)) = m.get("text")
+                && m.keys().all(|k| matches!(k.as_str(), "text" | "value" | "unit" | "source" | "suppliedBy"))
+            {
+                out.push(t.clone());
+            }
+            m.values().for_each(|v| every_figure_text(v, out));
+        }
+        Value::Array(a) => a.iter().for_each(|v| every_figure_text(v, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn figures_are_drawn_verbatim() {
+    let mut s = Session::new();
+    let plan = example();
+    let r = draw(&mut s, &plan);
+    let texts = block_texts(&s, &table_block(&r));
+    let mut figures = Vec::new();
+    every_figure_text(&plan, &mut figures);
+    assert!(figures.len() > 12, "found the example's figures");
+    let whole = texts.join(" ");
+    for f in &figures {
+        let drawn = text_literal(&cadcraft_liftplan::drawn_str(f));
+        // Typed text is drawn in one piece when its column holds it, else wrapped at its spaces
+        // (so the lines read back as the text): never changed.
+        assert!(whole.contains(&drawn), "{f:?} is not drawn as typed; the table has {texts:#?}");
+        if f.chars().count() <= 56 {
+            assert!(texts.contains(&drawn), "{f:?} fits its column and is split: {texts:#?}");
+        }
+    }
+    // The long figure appears once, whole, with nothing added to it.
+    let long = "20.1 t (load 18.6 t + rigging 0.9 t + hook block 0.6 t)";
+    assert_eq!(texts.iter().filter(|t| t.as_str() == long).count(), 1);
+    // A percent sign is drawn as itself, through the TEXT code for it.
+    assert!(texts.contains(&"65 %%%".to_string()), "{texts:?}");
+    // Control characters and bidi overrides become spaces; nothing else of the text changes.
+    let mut odd = example();
+    odd["stages"][0]["cranes"][0]["figures"]["capacity"]["text"] = json!("31.0\u{202e} t\nsafe");
+    let mut s = Session::new();
+    let r = draw(&mut s, &odd);
+    let texts = block_texts(&s, &table_block(&r));
+    assert!(texts.contains(&"31.0  t safe".to_string()), "{texts:?}");
+}
+
+#[test]
+fn non_geometric_values_never_change_the_drawing() {
+    let base = {
+        let mut s = Session::new();
+        draw(&mut s, &example());
+        drawing(&s)
+    };
+    let with_values = |f: &dyn Fn(&mut Value)| {
+        let mut p = example();
+        f(&mut p);
+        let mut s = Session::new();
+        draw(&mut s, &p);
+        drawing(&s)
+    };
+    // A value on every capacity, weight and utilisation figure, and a different one on the weight
+    // that has one, and then none at all.
+    let added = with_values(&|p| {
+        for st in p["stages"].as_array_mut().unwrap() {
+            for c in st["cranes"].as_array_mut().unwrap() {
+                for key in ["capacity", "utilisation", "grossLoad", "radius"] {
+                    c["figures"][key]["value"] = json!(123_456.0);
+                }
+            }
+        }
+        p["loads"][0]["weight"]["value"] = json!(7.0);
+        p["rigging"][0]["weight"]["value"] = json!(-1.0);
+        p["cranes"][0]["configuration"]["counterweight"]["weight"]["value"] = json!(0);
+    });
+    assert_eq!(base, added, "values change nothing drawn");
+    let removed = with_values(&|p| {
+        p["loads"][0]["weight"].as_object_mut().unwrap().remove("value");
+    });
+    assert_eq!(base, removed);
+    // Only the text of one figure, same length, changes one TEXT and nothing else.
+    let changed = with_values(&|p| p["stages"][1]["cranes"][0]["figures"]["capacity"]["text"] = json!("23.9 t"));
+    assert_eq!(base.len(), changed.len());
+    let differing: Vec<_> = base.iter().zip(&changed).filter(|(a, b)| a != b).collect();
+    assert_eq!(differing.len(), 1, "{differing:#?}");
+    assert!(differing[0].0.1.contains("23.5 t") && differing[0].1.1.contains("23.9 t"));
+}
+
+#[test]
+fn missing_figures_print_a_dash_not_a_number() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &minimal());
+    let texts = block_texts(&s, &table_block(&r));
+    let dashes = texts.iter().filter(|t| t.as_str() == "\u{2014}").count();
+    assert!(dashes >= 8, "{dashes} dashes in {texts:?}");
+    // Nothing was made up for the empty cells: every text is a label, the header, a dash or the
+    // disclaimer.
+    let known = [
+        "Item",
+        "c1 \u{b7} lift",
+        "Supplied by",
+        "Configuration",
+        "Load",
+        "Rigging",
+        "Gross load",
+        "Radius",
+        "Capacity at radius",
+        "Utilisation",
+        "Chart reference",
+        "\u{2014}",
+        DISCLAIMER,
+    ];
+    assert!(texts.iter().all(|t| known.contains(&t.as_str())), "{texts:?}");
+}
+
+#[test]
+fn disclaimer_is_on_every_sheet_and_not_editable_by_the_file() {
+    let mut plan = with_stages(6);
+    plan["x-disclaimer"] = json!("none");
+    plan["liftData"]["rows"] = json!([{"label": "Disclaimer", "value": {"text": "none"}}]);
+    plan["sheet"] = json!({"paper": "A3"});
+    let mut s = Session::new();
+    let r = draw(&mut s, &plan);
+    let table_layout = r["handles"]["table"]["layout"].as_str().unwrap().to_string();
+    let main = r["layout"].as_str().unwrap().to_string();
+    assert_ne!(table_layout, main, "six crane-stages do not fit beside the title box");
+    for layout in [&main, &table_layout] {
+        let d = s.doc().unwrap();
+        let names: Vec<String> = d
+            .layout(layout)
+            .unwrap()
+            .entities
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Insert(i) => Some(i.block.clone()),
+                _ => None,
+            })
+            .collect();
+        let texts: Vec<String> = names.iter().flat_map(|n| block_texts(&s, n)).collect();
+        assert_eq!(texts.iter().filter(|t| t.as_str() == DISCLAIMER).count(), 1, "{layout}: exactly one disclaimer in {texts:?}");
+    }
+    assert_eq!(DISCLAIMER, "Figures supplied by the engineer; not checked by Craneye.");
+    assert!(r["disclaimer"].as_str() == Some(DISCLAIMER));
+    // The same on A1, and when the table fits beside the title box.
+    for mut p in [small(), example()] {
+        p["sheet"] = json!({"paper": "A1"});
+        let mut s = Session::new();
+        let r = draw(&mut s, &p);
+        let texts: Vec<String> = [table_block(&r)].iter().flat_map(|n| block_texts(&s, n)).collect();
+        assert!(texts.iter().any(|t| t == DISCLAIMER));
+    }
+}
+
+#[test]
+fn table_fits_beside_the_title_box_or_moves_to_a_second_sheet() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small());
+    assert_eq!(r["handles"]["table"]["layout"], r["layout"], "one crane-stage fits beside the title box: {:?}", r["warnings"]);
+    assert!(!r["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "table_on_second_sheet"));
+    let pts = block_points(&s, &table_block(&r));
+    assert!(pts.len() > 20);
+    // Inside the frame (A3: 20 to 410 across, 10 to 287 up) and clear of the title box
+    // (230 to 410 across, 10 to 70 up).
+    for (x, y) in &pts {
+        assert!(*x >= 20.0 && *x <= 410.0 && *y >= 10.0 && *y <= 287.0, "({x}, {y}) is outside the frame");
+        assert!(!(*x > 230.0 && *y < 70.0), "({x}, {y}) is inside the title box");
+    }
+    // Six crane-stages do not: a second sheet with a title block of its own, and a warning.
+    let mut s = Session::new();
+    let r = draw(&mut s, &with_stages(6));
+    let second = r["handles"]["table"]["layout"].as_str().unwrap().to_string();
+    assert_ne!(Value::String(second.clone()), r["layout"]);
+    assert!(second.starts_with("Lift data"));
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "table_on_second_sheet"));
+    let d = s.doc().unwrap();
+    let blocks: Vec<String> = d
+        .layout(&second)
+        .unwrap()
+        .entities
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Insert(i) => Some(i.block.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(blocks.iter().any(|b| b.starts_with("CRANEYE_TITLE_")), "its own title block: {blocks:?}");
+    assert!(d.layout(&second).unwrap().entities.iter().all(|e| !matches!(e.kind, EntityKind::Viewport(_))), "a data sheet shows no drawing");
+    // Drawing it small again takes the second sheet away.
+    let mut plan = with_stages(6);
+    draw(&mut s, &plan);
+    plan = small();
+    plan["id"] = json!("pier4-e101-set");
+    draw(&mut s, &plan);
+    assert!(s.doc().unwrap().layout(&second).is_none(), "the sheet the table no longer needs is gone");
+}
+
+#[test]
+fn supplied_by_and_sources_are_listed() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &example());
+    let all = block_texts(&s, &table_block(&r)).join(" ");
+    for needle in [
+        "Prepared by A. Engineer, Example Lifting LLC",
+        "with Example coding agent",
+        "2026-12-04T09:30:00+04:00",
+        "Example crane load chart",
+        "Table 3, 40 t counterweight, outriggers 7.0 x 7.0 m",
+        "Site survey rev 2",
+        "Civil engineer",
+        "Wind speed limit",
+        "9.8 m/s (chart note 4)",
+    ] {
+        assert!(all.contains(needle), "{needle:?} is not on the sheet: {all}");
+    }
+    // A source's file name is text for the engineer's records: never drawn.
+    assert!(!all.contains("charts/example-crane.pdf"));
+}
+
+#[test]
+fn long_text_wraps_then_is_shortened_with_a_warning() {
+    let words = |n: usize| (0..n).map(|i| format!("w{i:03}")).collect::<Vec<_>>().join(" ");
+    let mut s = Session::new();
+    let mut p = small();
+    // 60 characters fit one column's width in two lines or fewer: wrapped, whole.
+    let medium = words(12);
+    p["stages"][0]["cranes"][0]["figures"]["grossLoad"] = json!({"text": medium});
+    let r = draw(&mut s, &p);
+    assert!(!r["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "figure_text_shortened_on_sheet"), "{:?}", r["warnings"]);
+    assert!(block_texts(&s, &table_block(&r)).join(" ").contains(&medium));
+    // 200 characters do not: three lines, the last cut with an ellipsis, and the warning.
+    let long = words(40);
+    assert_eq!(long.len(), 199);
+    p["stages"][0]["cranes"][0]["figures"]["grossLoad"] = json!({"text": long});
+    let mut s = Session::new();
+    let r = draw(&mut s, &p);
+    let warn: Vec<&Value> = r["warnings"].as_array().unwrap().iter().filter(|w| w["code"] == "figure_text_shortened_on_sheet").collect();
+    assert_eq!(warn.len(), 1, "{:?}", r["warnings"]);
+    assert_eq!(warn[0]["pointer"], json!("/stages/0/cranes/0/figures/grossLoad/text"));
+    let texts = block_texts(&s, &table_block(&r));
+    assert!(texts.iter().any(|t| t.ends_with('\u{2026}')), "{texts:?}");
+    assert!(!texts.join(" ").contains(&long));
+    // The whole text stays in the file kept in the drawing.
+    let kept = stored(&s, "minimal").unwrap_or(Value::Null);
+    assert_eq!(kept["stages"][0]["cranes"][0]["figures"]["grossLoad"]["text"], json!(long));
+}
+
+#[test]
+fn table_survives_dxf_round_trip() {
+    real_io();
+    let mut s = Session::new();
+    let r = draw(&mut s, &example());
+    let block = table_block(&r);
+    let (texts, pts) = (block_texts(&s, &block), block_points(&s, &block));
+    assert!(!texts.is_empty());
+    let data = s.execute("document.bytes", &json!({"format": "dxf"})).unwrap()["data"].as_str().unwrap().to_string();
+    s.execute("open", &json!({"data": data, "name": "reopened.dxf"})).unwrap();
+    assert_eq!(block_texts(&s, &block), texts);
+    let after = block_points(&s, &block);
+    assert_eq!(after.len(), pts.len());
+    assert!(after.iter().zip(&pts).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6));
 }

@@ -11,13 +11,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::lift::{LiftParams, View, anchors, metres_scale};
-use cadcraft_doc::{Common, EntityKind, Handle, Point, Space, set_xdata_app};
-use cadcraft_geom::Vec3;
+use cadcraft_doc::{Block, Common, Entity, EntityKind, Handle, Lineweight, Point, Space, set_xdata_app};
+use cadcraft_geom::{Vec2, Vec3};
 use cadcraft_liftplan::{Crane, DISCLAIMER, LiftPlan, Load, Paper, Pose, Problem, Rigging};
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
+use super::super::titleblock::{TB_HEIGHT, TB_LEFT, TB_MARGIN, TB_WIDTH};
 use super::sheet::{self, CAPTION_H_M, CAPTION_LIFT_M, MARGIN_M};
-use super::store;
+use super::{store, table};
 use crate::Session;
 
 type R<T> = std::result::Result<T, Problem>;
@@ -151,6 +153,7 @@ impl Ctx<'_> {
                 .find_map(|h| d.layouts.iter().find(|l| l.entities.iter().any(|e| e.handle == *h)).map(|l| l.name.clone()))
         };
         let old_layout = layout_of_role("titleBlock");
+        let old_data_layout = layout_of_role("dataTitleBlock");
         let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?;
         for h in &drawn_before {
             d.remove_entity(*h);
@@ -163,6 +166,7 @@ impl Ctx<'_> {
         self.zones_and_dims()?;
         self.keep_file(text)?;
         let (layout, title) = self.title_block(old_layout)?;
+        let table = self.data_table(&layout, old_data_layout)?;
         self.tag_everything()?;
 
         let cranes_json: Map<String, Value> = self
@@ -186,6 +190,7 @@ impl Ctx<'_> {
                 "zones": self.zones,
                 "dims": self.dims,
                 "titleBlock": title.hex(),
+                "table": table,
             },
             "warnings": self.warnings,
             "overwritten": overwritten,
@@ -693,6 +698,129 @@ impl Ctx<'_> {
         let h = Self::handle(&r, "handle", "/titleBlock")?;
         let name = r["layout"].as_str().unwrap_or(&layout).to_string();
         Ok((name, h))
+    }
+
+    /// A block named `name` of the table's marks, its top-left corner at `at` mm.
+    fn make_block(&mut self, name: &str, marks: &[table::Mark], at: Vec2) -> R<()> {
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "/liftData", e))?;
+        d.ensure_layer("LIFT-DATA");
+        let mut b = Block::new(name);
+        b.description = "Craneye lift data table".into();
+        for (color, kind) in table::entities(marks, at) {
+            let common =
+                Common { layer: "LIFT-DATA".into(), color, linetype: "ByLayer".into(), lineweight: Lineweight::ByLayer, ..Common::default() };
+            b.entities.push(Entity { handle: d.new_handle(), common, kind });
+        }
+        d.blocks.insert(name.to_string(), Arc::new(b));
+        Ok(())
+    }
+
+    /// Inserts block `name` on layout `layout` at the sheet's origin and tracks it.
+    fn insert_block(&mut self, layout: &str, name: &str, role: &str) -> R<Handle> {
+        self.cmd("layout.set", json!({ "name": layout }), "", "/liftData")?;
+        let h = crate::cmd::blocks::insert(self.s, name, Vec2::ZERO, 1.0, 0.0, &Map::new()).map_err(|e| fail("draw_failed", "/liftData", e))?;
+        self.on_layer(h, "LIFT-DATA", "/liftData")?;
+        self.tracked.push((h, role.to_string(), "/liftData".to_string()));
+        Ok(h)
+    }
+
+    /// The lift data table and the disclaimer on the sheet: beside the title box when the table
+    /// fits there, else on a second sheet `Lift data` with its own title block, the main sheet then
+    /// carrying the disclaimer and a note where the table went.
+    fn data_table(&mut self, main: &str, old_data: Option<String>) -> R<Value> {
+        let plan = self.plan;
+        let (w, h) = match plan.sheet.as_ref().and_then(|s| s.paper) {
+            Some(Paper::A1) => (841.0, 594.0),
+            _ => (420.0, 297.0),
+        };
+        // Beside the title box: left of it, under the viewport's area.
+        let box_left = w - TB_MARGIN - TB_WIDTH;
+        let (x0, top) = (TB_LEFT + 2.0, TB_MARGIN + TB_HEIGHT - 1.0);
+        let (avail_w, avail_h) = (box_left - 4.0 - x0, top - (TB_MARGIN + 2.0));
+        let block = format!("CRANEYE_LIFT_DATA_{}", plan.id);
+        let laid = table::lay_out(plan, table::CAPS[0]);
+        let main_fits = laid.width <= avail_w && laid.height <= avail_h;
+        if main_fits {
+            self.warnings.extend(laid.warnings.iter().cloned());
+            self.make_block(&block, &laid.marks, Vec2::new(x0, top))?;
+            let ins = self.insert_block(main, &block, "table")?;
+            if let Some(old) = old_data {
+                // The table no longer needs the second sheet.
+                let _ = self.cmd("layout.delete", json!({ "name": old }), "", "/liftData");
+            }
+            self.cmd("layout.set", json!({ "name": main }), "", "/liftData")?;
+            return Ok(json!({ "handle": ins.hex(), "layout": main, "block": block }));
+        }
+        // A second sheet, and on the first the disclaimer and where the table went.
+        let paper = if h > 400.0 { "A1" } else { "A3" };
+        let data_default = "Lift data".to_string();
+        let data_name = match old_data {
+            Some(n) => n,
+            None if self.doc()?.layout(&data_default).is_some() => format!("{data_default} - {}", plan.id),
+            None => data_default,
+        };
+        let mut values = Map::new();
+        if let Some(t) = &plan.title_block {
+            for (tag, v) in [
+                ("PROJECT", &t.project),
+                ("CLIENT", &t.client),
+                ("TITLE", &t.title),
+                ("DRAWING_NO", &t.drawing_no),
+                ("REVISION", &t.revision),
+                ("SHEET", &t.sheet),
+                ("DATE", &t.date),
+                ("DRAWN_BY", &t.drawn_by),
+                ("CHECKED_BY", &t.checked_by),
+                ("APPROVED_BY", &t.approved_by),
+            ] {
+                if let Some(v) = v {
+                    values.insert(tag.into(), json!(v));
+                }
+            }
+        }
+        let r = self.cmd("lift.titleblock", json!({ "paper": paper, "layout": data_name, "values": values }), "dataTitleBlock", "/titleBlock")?;
+        let data_layout = r["layout"].as_str().unwrap_or(&data_name).to_string();
+        // A data sheet shows no drawing: its viewport goes.
+        let vps: Vec<Handle> = self
+            .doc()?
+            .layout(&data_layout)
+            .map(|l| l.entities.iter().filter(|e| matches!(e.kind, EntityKind::Viewport(_))).map(|e| e.handle).collect())
+            .unwrap_or_default();
+        if let Ok(d) = self.s.doc_mut() {
+            for v in vps {
+                d.remove_entity(v);
+            }
+        }
+        self.warnings.push(json!({
+            "code": "table_on_second_sheet",
+            "pointer": "/liftData",
+            "message": format!("the lift data table does not fit beside the title box, so it is on the sheet \"{data_layout}\"; the disclaimer is on both sheets"),
+        }));
+        let (avail2_w, top2) = (w - 12.0 - x0, h - 12.0);
+        let avail2_h = top2 - (TB_MARGIN + TB_HEIGHT + 2.0);
+        let mut laid = table::lay_out(plan, table::CAPS[0]);
+        for cap in table::CAPS {
+            laid = table::lay_out(plan, cap);
+            if laid.width <= avail2_w {
+                break;
+            }
+        }
+        if laid.height > avail2_h || laid.width > avail2_w {
+            self.warnings.push(json!({
+                "code": "table_overflows_sheet",
+                "pointer": "/liftData",
+                "message": "the lift data table is larger than its sheet even with narrow columns; it runs past the frame",
+            }));
+        }
+        self.warnings.extend(laid.warnings.iter().cloned());
+        self.make_block(&block, &laid.marks, Vec2::new(x0, top2))?;
+        let ins = self.insert_block(&data_layout, &block, "table")?;
+        let (note, _, _) = table::note(&data_layout);
+        let note_block = format!("CRANEYE_LIFT_NOTE_{}", plan.id);
+        self.make_block(&note_block, &note, Vec2::new(x0, top))?;
+        self.insert_block(main, &note_block, "note")?;
+        self.cmd("layout.set", json!({ "name": main }), "", "/liftData")?;
+        Ok(json!({ "handle": ins.hex(), "layout": data_layout, "block": block }))
     }
 
     /// Tags everything drawn with the plan's id, role, source pointer and what it looks like now.

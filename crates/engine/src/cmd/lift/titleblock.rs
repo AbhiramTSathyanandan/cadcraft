@@ -51,11 +51,11 @@ const BLOCK_PREFIX: &str = "CRANEYE_TITLE_";
 const MAX_VALUE: usize = 65_536;
 
 /// ISO 5457 frame margins, mm.
-const TB_LEFT: f64 = 20.0;
-const TB_MARGIN: f64 = 10.0;
+pub(super) const TB_LEFT: f64 = 20.0;
+pub(super) const TB_MARGIN: f64 = 10.0;
 /// The title box, mm.
-const TB_WIDTH: f64 = 180.0;
-const TB_HEIGHT: f64 = 60.0;
+pub(super) const TB_WIDTH: f64 = 180.0;
+pub(super) const TB_HEIGHT: f64 = 60.0;
 /// The brand row: the mark's height, and the name's.
 const TB_MARK: f64 = 12.0;
 const TB_NAME: f64 = 4.5;

@@ -10,6 +10,7 @@
 mod draw;
 mod sheet;
 pub(crate) mod store;
+mod table;
 
 use cadcraft_liftplan::{DISCLAIMER, LiftPlan, Problem};
 use serde_json::{Value, json};

@@ -34,8 +34,13 @@ impl Figure {
     /// become spaces, so a figure is never drawn broken or reordered. Nothing else changes, not
     /// even leading or trailing spaces.
     pub fn drawn_text(&self) -> String {
-        self.text.chars().map(|c| if breaks_the_line(c) { ' ' } else { c }).collect()
+        drawn_str(&self.text)
     }
+}
+
+/// `s` as drawn: [`Figure::drawn_text`]'s rule for any text of the file (a label, a title).
+pub fn drawn_str(s: &str) -> String {
+    s.chars().map(|c| if breaks_the_line(c) { ' ' } else { c }).collect()
 }
 
 fn breaks_the_line(c: char) -> bool {
