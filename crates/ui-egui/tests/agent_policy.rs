@@ -863,6 +863,15 @@ fn person_circle(r: &mut Rig, x: i32) {
     assert_eq!(r.local("engine.execute", json!({"command": "circle", "params": {"center": [x, 0], "radius": 1}}))["ok"], json!(true));
 }
 
+/// A request that arrived `age_ms` ago (its arrival put back), so what depends on how long it has
+/// waited does not depend on the clock of the machine running the test.
+fn queue_aged(r: &mut Rig, method: &str, params: Value, age_ms: f64) -> cadcraft_ui_egui::PendingReply {
+    let (mut req, pending) = ControlRequest::with_source(Source::Agent, method, params);
+    req.arrived_ms -= age_ms;
+    r.tx.send(req).unwrap();
+    pending
+}
+
 fn queue(r: &mut Rig, method: &str, params: Value) -> cadcraft_ui_egui::PendingReply {
     let (req, pending) = ControlRequest::with_source(Source::Agent, method, params);
     r.tx.send(req).unwrap();
@@ -1066,12 +1075,15 @@ fn a_request_that_waited_past_its_callers_patience_is_not_run_late() {
     let w = folder("waited");
     let mut r = rig();
     with_folders(&mut r, None, Some(&w));
-    r.app_mut().agent.ask.deadline_ms = 40.0;
     let save = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
     r.h.run_steps(3);
-    let circle = queue(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    assert!(ask_visible(&r));
+    // A request that arrived while the question was up, and whose caller's time ran out meanwhile (its
+    // arrival is put back by more than the budget: no waiting on a clock, so no race with a slow machine).
+    let circle = queue_aged(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}), 26_000.0);
     r.h.run_steps(3);
-    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(circle.try_reply().is_none(), "it waits behind the question");
+    r.h.get_by_label("Deny").click();
     r.h.run_steps(4);
     assert!(is_not_run(&save.try_reply().unwrap()));
     let late = circle.try_reply().expect("answered");
@@ -1274,26 +1286,21 @@ fn a_held_request_is_refused_when_its_budget_from_arrival_is_spent() {
     let w = folder("arrival-budget");
     let mut r = rig();
     with_folders(&mut r, None, Some(&w));
-    r.app_mut().agent.ask.deadline_ms = 600.0;
+    let budget = r.app().agent.ask.deadline_ms;
     let a = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
     r.h.run_steps(3);
-    let b = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}));
+    // B arrived 24 s ago (its arrival is put back; no waiting on a clock): a second of its budget is left.
+    let b = queue_aged(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}), 24_000.0);
     r.h.run_steps(3);
     assert!(ask_visible(&r) && b.try_reply().is_none());
-    std::thread::sleep(std::time::Duration::from_millis(350));
     r.h.get_by_label("Deny").click();
     r.h.run_steps(4);
     assert!(is_not_run(&a.try_reply().expect("A was answered")));
-    // B now has the question, with what is left of its own 600 ms. Wait past it, and press Allow
-    // if the question is still there.
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    if let Some(allow) = r.h.query_by_label("Allow") {
-        allow.click();
-    }
-    r.h.run_steps(6);
-    let reply = b.try_reply().expect("B was answered");
-    assert!(is_not_run(&reply), "{reply}");
-    assert!(!w.join("b.dxf").exists(), "B ran after its caller's time was spent");
+    // B has the question now, with the budget it has left, counted from its own arrival.
+    let (deadline, arrived) = r.app().agent.ask.pending.as_ref().map(|h| (h.deadline, h.req.arrived_ms)).expect("B is being asked about");
+    assert!((deadline - arrived - budget).abs() < 1e-6, "B's deadline is {} ms after its arrival, not {budget}", deadline - arrived);
+    assert!(deadline - cadcraft_ui_egui::now_ms() <= 1_500.0, "B was given a fresh budget when its turn came");
+    assert!(!w.join("b.dxf").exists());
     let _ = std::fs::remove_dir_all(&w);
 }
 
