@@ -246,6 +246,7 @@ fn figure_text_is_kept_exactly() {
         "31.0\u{202E} t",
         "a\u{2066}b\u{2069}c\u{202A}d",
         "x\u{2028}y\u{2029}z",
+        "a\u{200e}b\u{200f}c\u{61c}d",
     ] {
         let v = with(example(), "/loads/0/weight/text", json!(text));
         let plan = match parse(v.to_string().as_bytes()) {
@@ -257,7 +258,10 @@ fn figure_text_is_kept_exactly() {
         let drawn = fig.map(|f| f.drawn_text()).unwrap_or_default();
         // Nothing that breaks or reorders the line survives: control characters, bidi overrides and
         // isolates, line and paragraph separators all draw as spaces.
-        let reorders = |c: char| c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}');
+        let reorders = |c: char| {
+            c.is_control()
+                || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
+        };
         assert!(!drawn.chars().any(reorders), "{drawn:?}");
         assert_eq!(drawn.chars().count(), text.chars().count(), "only control characters change: {drawn:?}");
     }

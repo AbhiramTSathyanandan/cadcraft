@@ -49,7 +49,7 @@
       "required": ["text"],
       "description": "A figure the engineer supplies. Only its text is drawn.",
       "properties": {
-        "text": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The figure as it appears on the sheet, units included: drawn verbatim; Craneye CAD does not check it. Line breaks and tabs are drawn as spaces." },
+        "text": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The figure as it appears on the sheet, units included: drawn verbatim; Craneye CAD does not check it. At most 200 characters (more is an error); line breaks, tabs and direction marks are drawn as spaces; a text wider than its column on the sheet is wrapped, not an error." },
         "value": { "type": "number", "description": "The number, for the engineer's own records and read-back. Craneye CAD never computes with it." },
         "unit": { "type": "string", "maxLength": 16, "description": "The unit of value, for the engineer's own records." },
         "source": { "$ref": "#/$defs/id", "description": "The id of the source this figure comes from." },

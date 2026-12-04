@@ -44,7 +44,7 @@ pub fn drawn_str(s: &str) -> String {
 }
 
 fn breaks_the_line(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}')
+    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

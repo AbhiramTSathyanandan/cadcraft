@@ -113,7 +113,7 @@
       "cranes": [
         {
           "crane": "c1",
-          "pose": { "slewDeg": 25, "radiusM": 14.0, "boomAngleDeg": 64.5 },
+          "pose": { "slewDeg": 25, "radiusM": 14.0, "boomAngleDeg": 65.144597 },
           "load": "e101",
           "loadAt": [12.6, 5.9],
           "figures": {
