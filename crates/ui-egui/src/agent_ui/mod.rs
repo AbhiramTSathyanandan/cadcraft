@@ -14,6 +14,7 @@ use crate::CadApp;
 
 pub mod activity;
 pub mod ask;
+pub mod connect;
 pub mod policy;
 
 /// What the person allows the agent. Not persisted here: the host keeps it.
@@ -58,6 +59,9 @@ pub struct Agent {
     pub activity: activity::Log,
     pub ask: ask::State,
     pub panel: activity::Panel,
+    /// The Connect a coding agent panel, and what the host tells it ([`connect`]).
+    pub connect: connect::Panel,
+    pub host: connect::HostInfo,
     /// The command running now is one the agent started: the session's `commands_started` at that
     /// moment. The agent never types into, or cancels, a command that is not its own.
     pub owned_command: Option<u64>,
@@ -111,6 +115,7 @@ pub fn state(app: &CadApp) -> Value {
 pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     ask::show(app, ctx);
     activity::show(app, ctx);
+    connect::show(app, ctx);
 }
 
 /// Once per frame: answer held requests whose time ran out or that can run now.
@@ -120,5 +125,5 @@ pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
 
 /// The UI commands of this module: the Agent Activity panel and Undo everything the agent did.
 pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
-    activity::route(app, id, params)
+    activity::route(app, id, params).or_else(|| connect::route(app, id, params))
 }
