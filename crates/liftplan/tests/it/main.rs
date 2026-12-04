@@ -1,6 +1,7 @@
 //! Tests of the lift-plan file format: parsing, every validation rule, the JSON Schema agreeing
 //! with the validator, figures kept as typed, and hostile files.
 
+mod checks;
 mod hostile;
 mod parse;
 mod schema;

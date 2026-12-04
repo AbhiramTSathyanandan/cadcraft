@@ -19,7 +19,9 @@ use cadcraft_doc::{Drawing, Entity, EntityKind, Handle, RawTag, xdata_of};
 /// The xdata application of everything a lift plan draws.
 pub(crate) const APP: &str = "CRANEYE_PLAN";
 const TAG: &str = "LIFTPLAN";
-const DATA: &str = "LIFTPLANDATA";
+/// The two kinds of marker points: the plan's file, and the checks of its last draw.
+pub(crate) const DATA: &str = "LIFTPLANDATA";
+pub(crate) const CHECKS: &str = "LIFTPLANCHECKS";
 /// The layer of the markers that keep the file.
 pub(crate) const DATA_LAYER: &str = "LIFT-PLAN-DATA";
 /// Bytes per `1004` group, and groups per marker (well inside an entity's 16 KB of xdata).
@@ -36,7 +38,7 @@ pub(crate) fn tag(plan_id: &str, role: &str, pointer: &str, fingerprint: &str) -
 pub(crate) fn tag_of(e: &Entity) -> Option<(&str, &str, &str)> {
     match xdata_of(&e.common.xdata, APP)? {
         [mark, plan, role, _pointer, print, ..] if mark.value == TAG => Some((plan.value.as_str(), role.value.as_str(), print.value.as_str())),
-        [mark, plan, ..] if mark.value == DATA => Some((plan.value.as_str(), "data", "")),
+        [mark, plan, ..] if mark.value == DATA || mark.value == CHECKS => Some((plan.value.as_str(), "data", "")),
         _ => None,
     }
 }
@@ -136,7 +138,7 @@ pub(crate) fn handles(d: &Drawing) -> BTreeSet<Handle> {
 }
 
 /// The xdata groups of the markers that keep `text` for plan `plan_id`.
-pub(crate) fn markers(plan_id: &str, text: &str) -> Vec<Vec<RawTag>> {
+pub(crate) fn markers(kind: &str, plan_id: &str, text: &str) -> Vec<Vec<RawTag>> {
     let chunks: Vec<&[u8]> = text.as_bytes().chunks(CHUNK).collect();
     let groups: Vec<&[&[u8]]> = chunks.chunks(PER_MARKER).collect();
     let count = groups.len();
@@ -145,7 +147,7 @@ pub(crate) fn markers(plan_id: &str, text: &str) -> Vec<Vec<RawTag>> {
         .enumerate()
         .map(|(i, part)| {
             let mut tags = vec![
-                RawTag { code: 1000, value: DATA.into() },
+                RawTag { code: 1000, value: kind.into() },
                 RawTag { code: 1000, value: plan_id.into() },
                 RawTag { code: 1071, value: i.to_string() },
                 RawTag { code: 1071, value: count.to_string() },
@@ -164,4 +166,43 @@ fn hex(bytes: &[u8]) -> String {
         s.push(char::from(DIGITS.get(usize::from(b & 15)).copied().unwrap_or(b'0')));
     }
     s
+}
+
+fn unhex(s: &str, out: &mut Vec<u8>) -> Option<()> {
+    let digit = |c: u8| (c as char).to_digit(16).and_then(|d| u8::try_from(d).ok());
+    for pair in s.as_bytes().chunks(2) {
+        let [a, b] = pair else { return None };
+        out.push(digit(*a)? << 4 | digit(*b)?);
+    }
+    Some(())
+}
+
+/// The text kept in the drawing for plan `plan_id` under marker `kind` ([`DATA`] or [`CHECKS`]),
+/// put together from its markers: `None` when there is none, a piece is missing, or the pieces do
+/// not make the text they were cut from.
+pub(crate) fn stored(d: &Drawing, plan_id: &str, kind: &str) -> Option<String> {
+    let mut parts: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+    for e in entities(d) {
+        let Some([mark, plan, index, count, rest @ ..]) = xdata_of(&e.common.xdata, APP) else { continue };
+        if mark.value != kind || plan.value != plan_id {
+            continue;
+        }
+        let (Ok(i), Ok(n)) = (index.value.trim().parse::<usize>(), count.value.trim().parse::<usize>()) else { return None };
+        let mut bytes = Vec::new();
+        for t in rest.iter().filter(|t| t.code == 1004) {
+            unhex(&t.value, &mut bytes)?;
+        }
+        parts.push((i, n, bytes));
+    }
+    parts.sort_by_key(|p| p.0);
+    let n = parts.first()?.1;
+    if parts.len() != n || parts.iter().enumerate().any(|(i, p)| p.0 != i || p.1 != n) {
+        return None;
+    }
+    String::from_utf8(parts.into_iter().flat_map(|p| p.2).collect()).ok()
+}
+
+/// The ids of the plans drawn in `d`.
+pub(crate) fn plan_ids(d: &Drawing) -> BTreeSet<String> {
+    entities(d).filter_map(|e| tag_of(e).map(|(p, _, _)| p.to_string())).collect()
 }

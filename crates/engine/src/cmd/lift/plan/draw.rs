@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadcraft_doc::lift::{LiftParams, View, anchors, metres_scale};
 use cadcraft_doc::{Block, Common, Entity, EntityKind, Handle, Lineweight, Point, Space, entity_bounds, set_xdata_app};
 use cadcraft_geom::{Bounds2, Vec2, Vec3};
+use cadcraft_liftplan::checks::{Check, lengths_differ};
 use cadcraft_liftplan::{Crane, DISCLAIMER, LiftPlan, Load, Paper, Pose, Problem, Rigging};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -22,9 +23,9 @@ use super::sheet::{self, CAPTION_H_M, CAPTION_LIFT_M, MARGIN_M};
 use super::{store, table};
 use crate::Session;
 
-type R<T> = std::result::Result<T, Problem>;
+pub(super) type R<T> = std::result::Result<T, Problem>;
 
-fn fail(code: &'static str, pointer: &str, e: impl std::fmt::Display) -> Problem {
+pub(super) fn fail(code: &'static str, pointer: &str, e: impl std::fmt::Display) -> Problem {
     Problem::new(code, pointer, e.to_string())
 }
 
@@ -45,6 +46,9 @@ fn load_named<'p>(plan: &'p LiftPlan, id: &str) -> Option<&'p Load> {
     plan.loads.iter().find(|l| l.id == id)
 }
 
+/// The layer of the markers that show where a check found something: not plotted.
+pub(super) const CHECKS_LAYER: &str = "LIFT-CHECKS";
+
 /// The scale a sheet is drawn at and where its viewport looks.
 struct SheetFit {
     /// The title block's SCALE text.
@@ -54,22 +58,25 @@ struct SheetFit {
     centre: Vec2,
 }
 
-struct Ctx<'a> {
-    s: &'a mut Session,
-    plan: &'a LiftPlan,
+pub(super) struct Ctx<'a> {
+    pub(super) s: &'a mut Session,
+    pub(super) plan: &'a LiftPlan,
     /// The drawing as the command found it.
-    before: Arc<cadcraft_doc::Drawing>,
-    k: f64,
+    pub(super) before: Arc<cadcraft_doc::Drawing>,
+    pub(super) k: f64,
     /// Every entity this plan drew: handle, role, source pointer.
-    tracked: Vec<(Handle, String, String)>,
-    warnings: Vec<Value>,
+    pub(super) tracked: Vec<(Handle, String, String)>,
+    /// Notices about the sheet (its scale, the table, text cut to a column).
+    pub(super) warnings: Vec<Value>,
+    /// What the geometry says against the file and against itself.
+    pub(super) checks: Vec<Check>,
     /// crane id → stage id → (elevation, plan).
-    cranes: BTreeMap<String, BTreeMap<String, (Option<Handle>, Option<Handle>)>>,
-    loads: Vec<Value>,
-    rigging: Vec<Value>,
-    site: Map<String, Value>,
-    zones: Vec<Value>,
-    dims: Vec<Value>,
+    pub(super) cranes: BTreeMap<String, BTreeMap<String, (Option<Handle>, Option<Handle>)>>,
+    pub(super) loads: Vec<Value>,
+    pub(super) rigging: Vec<Value>,
+    pub(super) site: Map<String, Value>,
+    pub(super) zones: Vec<Value>,
+    pub(super) dims: Vec<Value>,
 }
 
 pub(super) fn draw(s: &mut Session, plan: &LiftPlan, text: &str, replace: bool, before: &Arc<cadcraft_doc::Drawing>) -> R<Value> {
@@ -84,6 +91,7 @@ pub(super) fn draw(s: &mut Session, plan: &LiftPlan, text: &str, replace: bool, 
         k,
         tracked: Vec::new(),
         warnings: Vec::new(),
+        checks: Vec::new(),
         cranes: BTreeMap::new(),
         loads: Vec::new(),
         rigging: Vec::new(),
@@ -175,10 +183,14 @@ impl Ctx<'_> {
         self.site()?;
         self.plan_view()?;
         self.elevations()?;
+        self.geometry_checks()?;
+        self.check_markers()?;
         self.zones_and_dims()?;
         self.keep_file(text)?;
         let (layout, title) = self.title_block(old_layout)?;
         let table = self.data_table(&layout, old_data_layout)?;
+        let all = self.all_warnings();
+        self.keep_checks(&all)?;
         self.tag_everything()?;
 
         let cranes_json: Map<String, Value> = self
@@ -204,7 +216,7 @@ impl Ctx<'_> {
                 "titleBlock": title.hex(),
                 "table": table,
             },
-            "warnings": self.warnings,
+            "warnings": all,
             "overwritten": overwritten,
             "disclaimer": DISCLAIMER,
         }))
@@ -368,40 +380,56 @@ impl Ctx<'_> {
             } else if let Some(p) = self.params_of(h) {
                 // Both given: drawn by the angle (or trolley); the radius is checked, never forced.
                 let got = anchors(&p).radius_m;
-                if (got - radius).abs() > 0.05_f64.max(0.005 * radius.abs()) {
-                    self.warnings.push(json!({
-                        "code": "radius_differs_from_pose",
-                        "pointer": format!("{ptr}/pose"),
-                        "message": format!("the pose's radius is {radius} m but drawn by its angle (or trolley) the hook is at {got:.3} m; drawn as the angle says"),
-                    }));
+                if lengths_differ(radius, got) {
+                    self.checks.push(
+                        Check::new(
+                            "radius_mismatch",
+                            format!("{ptr}/pose/radiusM"),
+                            format!("the pose says a radius of {radius} m, but drawn by its angle (or trolley) the hook is at {got:.3} m; it is drawn as the angle says"),
+                        )
+                        .of(&c.id, stage_id)
+                        .at(c.position.at)
+                        .numbers(radius, got),
+                    );
                 }
             }
         }
         if let Some(height) = pose.hook_height_m {
-            self.hook_height(h, height, &ptr)?;
+            self.hook_height(h, height, &ptr, c, stage_id)?;
         }
         Ok(h)
     }
 
     /// Lowers or raises the hook to `height` metres above the ground, from where the hoist line
-    /// leaves the crane; warns when that is not a drop the crane can make.
-    fn hook_height(&mut self, h: Handle, height: f64, ptr: &str) -> R<()> {
+    /// leaves the crane; when the hook cannot be there it is drawn as near as it can be, and the
+    /// check says so.
+    fn hook_height(&mut self, h: Handle, height: f64, ptr: &str, c: &Crane, stage_id: &str) -> R<()> {
         let Some(mut p) = self.params_of(h) else { return Ok(()) };
         p.view = View::Elevation;
         let hang = anchors(&p).hang.y;
-        let drop = hang - height;
-        if !(0.0..=hang.max(0.0)).contains(&drop) {
-            self.warnings.push(json!({
-                "code": "hook_height_out_of_reach",
-                "pointer": format!("{ptr}/pose/hookHeightM"),
-                "message": format!("the hoist line leaves the crane {hang:.3} m above the ground, so a hook at {height} m is out of reach; the hook is drawn at the nearest height it can have"),
-            }));
+        self.cmd("lift.set", json!({ "handle": h.hex(), "params": { "hookDropM": (hang - height).max(0.0) } }), "", ptr)?;
+        let drawn = self.params_of(h).map(|mut q| {
+            q.view = View::Elevation;
+            anchors(&q).hook.y
+        });
+        if let Some(drawn) = drawn
+            && lengths_differ(height, drawn)
+        {
+            self.checks.push(
+                Check::new(
+                    "hook_height_unreachable",
+                    format!("{ptr}/pose/hookHeightM"),
+                    format!("the pose puts the hook {height} m above the ground, but the hoist line leaves the crane {hang:.3} m up and the hook can be no nearer than {drawn:.3} m; it is drawn there"),
+                )
+                .of(&c.id, stage_id)
+                .at(c.position.at)
+                .numbers(height, drawn),
+            );
         }
-        self.cmd("lift.set", json!({ "handle": h.hex(), "params": { "hookDropM": drop.max(0.0) } }), "", ptr)?;
         Ok(())
     }
 
-    fn hook_world(&mut self, crane: Handle, ptr: &str) -> R<[f64; 2]> {
+    pub(super) fn hook_world(&mut self, crane: Handle, ptr: &str) -> R<[f64; 2]> {
         let i = self.inspect(crane, ptr)?;
         match (i["anchors"]["hook"][0].as_f64(), i["anchors"]["hook"][1].as_f64()) {
             (Some(x), Some(y)) => Ok([x, y]),
@@ -666,7 +694,60 @@ impl Ctx<'_> {
         if let Some(l) = d.layer_mut(store::DATA_LAYER) {
             l.plot = false;
         }
-        for tags in store::markers(&id, text) {
+        for tags in store::markers(store::DATA, &id, text) {
+            let mut common = Common { layer: store::DATA_LAYER.into(), ..Common::default() };
+            set_xdata_app(&mut common.xdata, store::APP, Some(&tags));
+            d.add(&Space::Model, common, EntityKind::Point(Point { p: Vec3::ZERO, angle: 0.0 })).map_err(|e| fail("draw_failed", "", e))?;
+        }
+        Ok(())
+    }
+
+    /// Every notice of the draw as JSON: the geometry checks first, then the notices about the
+    /// sheet, each with its kind and severity.
+    fn all_warnings(&self) -> Vec<Value> {
+        let mut all: Vec<Value> = self.checks.iter().map(Check::to_json).collect();
+        for w in &self.warnings {
+            let mut w = w.clone();
+            if let Some(o) = w.as_object_mut() {
+                o.entry("kind").or_insert(json!("sheet"));
+                o.entry("severity").or_insert(json!("warning"));
+            }
+            all.push(w);
+        }
+        all
+    }
+
+    /// A small amber ring on the layer `LIFT-CHECKS` (not plotted) at each check that has a place,
+    /// so it can be found in the drawing.
+    fn check_markers(&mut self) -> R<()> {
+        let located: Vec<(String, [f64; 2])> = self.checks.iter().filter_map(|c| c.at.map(|a| (c.pointer.clone(), a))).collect();
+        if located.is_empty() {
+            return Ok(());
+        }
+        let k = self.k;
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?;
+        d.ensure_layer(CHECKS_LAYER);
+        if let Some(l) = d.layer_mut(CHECKS_LAYER) {
+            l.plot = false;
+        }
+        let mut made = Vec::new();
+        for (pointer, at) in located {
+            let common = Common { layer: CHECKS_LAYER.into(), color: cadcraft_color::Color::Index(40), ..Common::default() };
+            let ring = cadcraft_doc::Circle { center: Vec3::new(at[0] * k, at[1] * k, 0.0), radius: 0.75 * k };
+            let h = d.add(&Space::Model, common, EntityKind::Circle(ring)).map_err(|e| fail("draw_failed", &pointer, e))?;
+            made.push((h, "check".to_string(), pointer));
+        }
+        self.tracked.extend(made);
+        Ok(())
+    }
+
+    /// The notices of this draw kept in the drawing, so `lift.plan.checks` can give them back
+    /// after the drawing is saved and reopened.
+    fn keep_checks(&mut self, all: &[Value]) -> R<()> {
+        let id = self.plan.id.clone();
+        let text = serde_json::to_string(all).map_err(|e| fail("draw_failed", "", e))?;
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?;
+        for tags in store::markers(store::CHECKS, &id, &text) {
             let mut common = Common { layer: store::DATA_LAYER.into(), ..Common::default() };
             set_xdata_app(&mut common.xdata, store::APP, Some(&tags));
             d.add(&Space::Model, common, EntityKind::Point(Point { p: Vec3::ZERO, angle: 0.0 })).map_err(|e| fail("draw_failed", "", e))?;

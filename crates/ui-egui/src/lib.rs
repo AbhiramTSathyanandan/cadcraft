@@ -399,6 +399,8 @@ pub struct CadApp {
     pub array_dlg: Option<arraydlg::ArrayDlgState>,
     /// The Edit Attributes dialog ([`attedit`]).
     pub attedit: attedit::State,
+    /// The Lift plan checks panel (`lift_ui::plan_checks`). // craneye:
+    pub lift_checks: lift_ui::plan_checks::State,
     /// The Edit Block Definition dialog ([`bedit`]).
     pub bedit: bedit::State,
     /// The Write Block dialog ([`wblock`]).
@@ -468,6 +470,7 @@ impl CadApp {
             hatch_dlg: None,
             array_dlg: None,
             attedit: attedit::State::default(),
+            lift_checks: lift_ui::plan_checks::State::default(), // craneye:
             bedit: bedit::State::default(),
             wblock: wblock::State::default(),
             #[cfg(not(target_arch = "wasm32"))]

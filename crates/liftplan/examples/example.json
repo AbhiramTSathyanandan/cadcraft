@@ -14,7 +14,7 @@
     "preparedAt": "2026-12-04T09:30:00+04:00"
   },
   "sources": [
-    { "id": "chart-c1", "kind": "loadChart", "title": "Example crane load chart", "reference": "Table 3, 40 t counterweight, outriggers 7.0 x 7.0 m", "file": "charts/example-crane.pdf" },
+    { "id": "chart-c1", "kind": "loadChart", "title": "Example crane load chart", "reference": "Table 3, 40 t counterweight, outriggers 6.4 x 7.0 m", "file": "charts/example-crane.pdf" },
     { "id": "survey", "kind": "survey", "title": "Site survey rev 2", "reference": "DWG S-102" }
   ],
   "sheet": { "paper": "A3", "views": ["elevation", "plan"] },
@@ -52,7 +52,7 @@
         "boomPivotHeightM": 3.1,
         "boomPivotOffsetM": -1.3,
         "tailSwingM": 4.4,
-        "outriggerSpreadLongM": 7.0,
+        "outriggerSpreadLongM": 6.4,
         "outriggerSpreadTransM": 7.0
       },
       "configuration": {
@@ -61,7 +61,7 @@
         "counterweight": { "slabs": 4, "weight": { "text": "40 t" } },
         "superlift": null,
         "outriggers": { "position": "full", "padM": 0.8, "mats": true },
-        "description": { "text": "36.4 m main boom, 40 t counterweight, outriggers 7.0 x 7.0 m, 360 deg" }
+        "description": { "text": "36.4 m main boom, 40 t counterweight, outriggers 6.4 x 7.0 m, 360 deg" }
       }
     }
   ],
@@ -115,7 +115,7 @@
           "crane": "c1",
           "pose": { "slewDeg": 25, "radiusM": 14.0, "boomAngleDeg": 65.144597 },
           "load": "e101",
-          "loadAt": [12.6, 5.9],
+          "loadAt": [12.69, 5.92],
           "figures": {
             "radius": { "text": "14.0 m" },
             "grossLoad": { "text": "20.1 t" },

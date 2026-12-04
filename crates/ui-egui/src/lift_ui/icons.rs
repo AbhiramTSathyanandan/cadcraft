@@ -36,6 +36,8 @@ pub enum LiftIcon {
     Clearance,
     /// A sheet with its frame and title box at the lower right: A3 (false) or the larger A1.
     TitleBlock(bool),
+    /// A sheet with a warning triangle: the Lift plan checks.
+    Checks,
     /// A site plan brought in under the drawing: its vectors (`Plan`), an image of it, or a
     /// reference to its drawing file.
     Underlay(UnderlayIcon),
@@ -584,6 +586,13 @@ fn crane_part(pen: &Pen<'_>, icon: LiftIcon, b: Color32, a: Color32) {
             pen.rect(2.0, 12.0, 5.0, 9.0, b);
             pen.rect(17.0, 6.0, 5.0, 15.0, b);
             dim_line(pen, 7.0, 9.0, 17.0, 9.0, a);
+        }
+        LiftIcon::Checks => {
+            // A sheet and, on it, a warning triangle with its mark.
+            pen.rect(3.0, 2.0, 18.0, 20.0, b);
+            pen.poly(&[(12.0, 6.0), (18.0, 17.0), (6.0, 17.0)], true, a);
+            pen.fill_rect(11.2, 10.0, 1.6, 4.0, a);
+            pen.fill_rect(11.2, 15.0, 1.6, 1.4, a);
         }
         LiftIcon::TitleBlock(large) => {
             // The sheet's frame, the title box at its lower right and the box's mark; the A1

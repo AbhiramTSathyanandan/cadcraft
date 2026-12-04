@@ -30,7 +30,10 @@ fn harness_sized(size: egui::Vec2) -> Harness<'static, CadApp> {
     app.integrated_titlebar = true;
     app.ui.in_window_menu = false;
     app.canvas.zoom_pending = false;
-    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(size).build_ui_state(
+    let builder = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(size);
+    // CADCRAFT_LIFT_SHOTS=<folder>: render the frames this test draws, to look at them.
+    let builder = if std::env::var_os("CADCRAFT_LIFT_SHOTS").is_some() { builder.wgpu() } else { builder };
+    let mut h = builder.build_ui_state(
         |ui, app: &mut CadApp| {
             app.logic(&ui.ctx().clone());
             app.ui(ui);
@@ -1050,4 +1053,78 @@ fn a_pick_and_carry_front_or_rear_body_can_be_typed_alone() {
     type_into(&mut h, "Rear body (m)", "4.0");
     let d = crane_params(&h, c).dims.unwrap_or_default();
     assert_eq!((d.front_body_m, d.rear_body_m), (Some(3.0), Some(4.0)));
+}
+
+// ---------- Task 5: the Lift plan checks panel ----------
+
+/// A plan whose boom passes through a tall building, and whose pose says a radius the boom does not
+/// have: two warnings, each with a place.
+fn plan_with_warnings() -> serde_json::Value {
+    json!({
+        "format": "craneye-lift-plan", "version": 1, "id": "panel-plan", "units": {"length": "m", "angle": "deg"},
+        "site": {"objects": [{"id": "tower", "kind": "building", "at": [0.0, 8.0], "widthM": 8, "depthM": 8, "heightM": 60}]},
+        "cranes": [{"id": "c1", "type": "allTerrain", "position": {"at": [0.0, 0.0]}}],
+        "stages": [{"id": "lift", "cranes": [{"crane": "c1", "pose": {"slewDeg": 90, "boomAngleDeg": 60, "radiusM": 5.0}}]}]
+    })
+}
+
+#[test]
+fn plan_checks_button_is_in_lift_plan() {
+    let tool = LIFT_PLAN.iter().flat_map(|(_, l, s)| l.iter().chain(s.iter())).find(|(_, id, _)| *id == "lift.plan.checks.show");
+    let Some((_, id, tip)) = tool else { panic!("no Lift plan checks button") };
+    assert!(cadcraft_ui_egui::menus::is_ui_command(id));
+    assert!(tip.contains("Lift Plan Checks"), "{tip}");
+}
+
+#[test]
+fn plan_checks_panel_lists_warnings_and_zooms_to_one() {
+    let mut h = harness();
+    h.state_mut().session.execute("lift.plan.draw", &json!({"plan": plan_with_warnings()})).unwrap();
+    let k = cadcraft_engine::doc::lift::metres_scale(h.state().session.doc().unwrap().header.i64("INSUNITS", 0));
+    // Somewhere else, so zooming to a warning is a change.
+    h.state_mut().session.execute("view.set", &json!({"center": [9.0e6, 9.0e6], "height": 1000})).unwrap();
+    h.state_mut().run(cadcraft_ui_egui::lift_ui::plan_checks::SHOW, json!({})).unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Lift plan checks").is_some(), "the panel is open");
+    assert!(h.query_by_label_contains("panel-plan").is_some(), "it names the plan");
+    // A row for each warning that has a place; the one about the boom and the building.
+    let rows = &h.state().lift_checks.rows;
+    assert!(rows.iter().any(|r| r.code == "boom_clashes_with_site_object") && rows.iter().any(|r| r.code == "radius_mismatch"), "{rows:?}");
+    let at = rows.iter().find(|r| r.code == "boom_clashes_with_site_object").and_then(|r| r.at).unwrap();
+    h.get_by_label_contains("passes through site object").click();
+    steps(&mut h, 3);
+    let view = h.state_mut().session.execute("view.get", &json!({})).unwrap();
+    let c = (view["center"][0].as_f64().unwrap(), view["center"][1].as_f64().unwrap());
+    assert!(
+        (c.0 - at[0] * k).abs() < 1e-6 * k.max(1.0) && (c.1 - at[1] * k).abs() < 1e-6 * k.max(1.0),
+        "the view is centred on {c:?}, the warning is at {at:?}"
+    );
+    // Opening it changed nothing in the drawing.
+    assert_eq!(h.state().session.layout_space(), cadcraft_engine::doc::Space::Model);
+}
+
+#[test]
+fn plan_checks_panel_without_a_plan_says_so() {
+    let mut h = harness();
+    h.state_mut().run(cadcraft_ui_egui::lift_ui::plan_checks::SHOW, json!({})).unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("no lift plan is drawn").is_some());
+}
+
+/// For looking at: with CADCRAFT_LIFT_SHOTS set to a folder, the panel with three warnings in the
+/// light and the dark theme is rendered there. Without it nothing is rendered.
+#[test]
+fn plan_checks_panel_renders_in_light_and_dark() {
+    let Some(dir) = std::env::var_os("CADCRAFT_LIFT_SHOTS").map(std::path::PathBuf::from) else { return };
+    let mut h = harness_sized(vec2(900.0, 640.0));
+    let mut plan = plan_with_warnings();
+    plan["stages"][0]["cranes"][0]["loadAt"] = json!([60.0, 60.0]);
+    h.state_mut().session.execute("lift.plan.draw", &json!({"plan": plan})).unwrap();
+    h.state_mut().run(cadcraft_ui_egui::lift_ui::plan_checks::SHOW, json!({})).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+        cadcraft_ui_egui::theme::apply(&h.ctx, theme, false);
+        steps(&mut h, 4);
+        h.render().unwrap().save(dir.join(format!("t5-checks-{name}.png"))).unwrap();
+    }
 }

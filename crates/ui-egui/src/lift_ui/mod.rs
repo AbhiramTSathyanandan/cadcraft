@@ -3,5 +3,6 @@
 
 pub mod grips;
 pub(crate) mod panel;
+pub mod plan_checks;
 pub mod tools;
 pub mod underlay;

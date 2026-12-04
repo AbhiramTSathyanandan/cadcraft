@@ -7,6 +7,7 @@
 //! `lift.titleblock`, `text`), so it is drawn exactly as a person would draw it by hand, and a
 //! failure anywhere puts the drawing back as it was.
 
+mod checks;
 mod draw;
 mod sheet;
 pub(crate) mod store;
@@ -20,6 +21,7 @@ use crate::{Result, Session};
 
 const VALIDATE: &str = "lift.plan.validate";
 const DRAW: &str = "lift.plan.draw";
+const CHECKS: &str = "lift.plan.checks";
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -28,6 +30,14 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                 "{plan: a Craneye lift plan as an object | text: the same plan as JSON text} → {ok, errors: [{code, pointer, \
                  message}], warnings, summary: {cranes, loads, stages}, disclaimer}. Checks the plan without drawing anything: \
                  every error, each with the JSON pointer of its place in the plan",
+            )
+            .noundo(),
+        CommandSpec::new(CHECKS, "Lift Plan Checks", run_checks)
+            .params(
+                "{planId?: the plan's id (the only plan drawn when left out)} → {planId, checks: [{code, kind: geometry|sheet, severity, \
+                 pointer, crane?, stage?, at?: [x, y] site metres, message, stated?, drawn?}], disclaimer}. The notices of the plan's last \
+                 draw, kept in the drawing: what the geometry says against the plan and against itself, and how the sheet shows it. \
+                 Nothing is changed; no figure is read",
             )
             .noundo(),
         CommandSpec::new(DRAW, "Draw Lift Plan", run_draw).params(
@@ -55,6 +65,29 @@ fn read(cmd: &str, p: &Value) -> Result<std::result::Result<LiftPlan, Vec<Proble
 
 fn refused(errors: &[Problem]) -> Value {
     json!({ "ok": false, "errors": errors, "warnings": [], "disclaimer": DISCLAIMER })
+}
+
+/// The plan the request names, or the only one drawn.
+fn plan_id_arg(cmd: &str, s: &Session, p: &Value) -> Result<String> {
+    let ids = store::plan_ids(s.doc()?);
+    match p.get("planId") {
+        None | Some(Value::Null) => match ids.len() {
+            1 => Ok(ids.into_iter().next().unwrap_or_default()),
+            0 => Err(bad(cmd, "no lift plan is drawn in this drawing")),
+            _ => Err(bad(cmd, format!("several lift plans are drawn here ({}); give `planId`", ids.into_iter().collect::<Vec<_>>().join(", ")))),
+        },
+        Some(Value::String(id)) if ids.contains(id) => Ok(id.clone()),
+        Some(Value::String(id)) => Err(bad(cmd, format!("no lift plan \"{}\" is drawn here", id.chars().take(60).collect::<String>()))),
+        Some(_) => Err(bad(cmd, "`planId` must be a plan's id")),
+    }
+}
+
+fn run_checks(s: &mut Session, p: &Value) -> Result<Value> {
+    let id = plan_id_arg(CHECKS, s, p)?;
+    let text =
+        store::stored(s.doc()?, &id, store::CHECKS).ok_or_else(|| bad(CHECKS, format!("no checks are kept for plan \"{id}\"; draw it again")))?;
+    let checks: Value = serde_json::from_str(&text).map_err(|e| bad(CHECKS, format!("the kept checks could not be read: {e}")))?;
+    Ok(json!({ "ok": true, "planId": id, "checks": checks, "disclaimer": DISCLAIMER }))
 }
 
 fn run_validate(_s: &mut Session, p: &Value) -> Result<Value> {

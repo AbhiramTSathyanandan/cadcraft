@@ -645,7 +645,7 @@ fn supplied_by_and_sources_are_listed() {
         "with Example coding agent",
         "2026-12-04T09:30:00+04:00",
         "Example crane load chart",
-        "Table 3, 40 t counterweight, outriggers 7.0 x 7.0 m",
+        "Table 3, 40 t counterweight, outriggers 6.4 x 7.0 m",
         "Site survey rev 2",
         "Civil engineer",
         "Wind speed limit",
@@ -947,4 +947,229 @@ fn geometry_drawn_by_hand_does_not_pull_the_window() {
     s.execute("line", &json!({"points": [[7_000_000, 7_000_000], [7_100_000, 7_100_000]]})).unwrap();
     let r = draw(&mut s, &example());
     assert_inside_window(&s, r["layout"].as_str().unwrap(), k, "with hand-drawn geometry far away");
+}
+
+// ---------- Task 5: the geometry checks ----------
+
+/// The geometry warnings of a draw result.
+fn geometry(r: &Value) -> Vec<Value> {
+    r["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "geometry").cloned().collect()
+}
+
+fn find(r: &Value, code: &str) -> Value {
+    geometry(r).into_iter().find(|w| w["code"] == code).unwrap_or_else(|| panic!("no {code} in {:#?}", r["warnings"]))
+}
+
+fn geometry_codes(r: &Value) -> Vec<String> {
+    geometry(r).iter().filter_map(|w| w["code"].as_str().map(str::to_string)).collect()
+}
+
+fn small_with(f: &dyn Fn(&mut Value)) -> Value {
+    let mut p = small();
+    f(&mut p);
+    p
+}
+
+#[test]
+fn radius_mismatch_names_both_numbers_and_draws_the_angle() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small_with(&|p| p["stages"][0]["cranes"][0]["pose"] = json!({"slewDeg": 90, "boomAngleDeg": 60, "radiusM": 5.0})));
+    let w = find(&r, "radius_mismatch");
+    assert_eq!(w["pointer"], json!("/stages/0/cranes/0/pose/radiusM"));
+    assert_eq!(w["stated"], json!(5.0));
+    let drawn = w["drawn"].as_f64().unwrap();
+    assert!(drawn > 10.0, "{drawn}");
+    // Not fixed: the crane is at the angle the file gave, and its hook is where that puts it.
+    let c = h(&r["handles"]["cranes"]["c1"]["lift"]["plan"]);
+    let i = inspect(&mut s, c);
+    assert_eq!(i["params"]["boom"]["angleDeg"].as_f64(), Some(60.0));
+    assert!((i["anchors"]["radiusM"].as_f64().unwrap() - drawn).abs() < 1e-6);
+}
+
+#[test]
+fn an_unreachable_hook_height_is_reported_and_drawn_as_near_as_it_can_be() {
+    let mut s = Session::new();
+    let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+    let r = draw(&mut s, &small_with(&|p| p["stages"][0]["cranes"][0]["pose"] = json!({"slewDeg": 90, "boomAngleDeg": 60, "hookHeightM": 900.0})));
+    let w = find(&r, "hook_height_unreachable");
+    assert_eq!(w["pointer"], json!("/stages/0/cranes/0/pose/hookHeightM"));
+    assert_eq!(w["stated"], json!(900.0));
+    let drawn = w["drawn"].as_f64().unwrap();
+    let c = h(&r["handles"]["cranes"]["c1"]["lift"]["elevation"]);
+    let hook_y = inspect(&mut s, c)["anchors"]["hook"][1].as_f64().unwrap() / k;
+    assert!((hook_y - drawn).abs() < 1e-6 && drawn < 900.0, "the hook is drawn at {hook_y} and the check says {drawn}");
+}
+
+#[test]
+fn a_load_that_is_not_under_its_hook_is_reported_where_it_was_expected() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small_with(&|p| p["stages"][0]["cranes"][0]["loadAt"] = json!([100.0, 100.0])));
+    let w = find(&r, "load_not_under_hook");
+    assert_eq!(w["pointer"], json!("/stages/0/cranes/0/loadAt"));
+    assert_eq!(w["at"], json!([100.0, 100.0]));
+    assert!(w["drawn"].as_f64().unwrap() > 50.0);
+    // The load is on the hook, not moved to where the file expected it.
+    let load = h(&r["handles"]["loads"][0]["handle"]);
+    assert!(inspect(&mut s, load)["attachedTo"].is_string());
+}
+
+#[test]
+fn tandem_hooks_that_are_not_over_picks_are_reported() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &tandem());
+    let w = find(&r, "tandem_hooks_not_over_picks");
+    assert_eq!(w["pointer"], json!("/stages/0/cranes/1/pose"));
+    assert_eq!(w["crane"], json!("tail"));
+    assert!(w["drawn"].as_f64().unwrap() > 0.5);
+    // The first crane is the one holding the load: no check against itself.
+    assert!(!geometry(&r).iter().any(|c| c["code"] == "tandem_hooks_not_over_picks" && c["crane"] == "main"));
+}
+
+#[test]
+fn rigging_legs_too_short_is_reported() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small_with(&|p| p["rigging"] = json!([{"id": "r", "crane": "c1", "load": "l", "kind": "sling2Leg", "legM": 0.2}])));
+    let w = find(&r, "rigging_legs_too_short");
+    assert_eq!(w["pointer"], json!("/rigging/0"));
+    assert!(w["drawn"].as_f64().unwrap() < w["stated"].as_f64().unwrap());
+}
+
+fn with_building(at: [f64; 2], height: f64) -> Value {
+    small_with(&|p| p["site"] = json!({"objects": [{"id": "b", "kind": "building", "at": at, "widthM": 8, "depthM": 8, "heightM": height}]}))
+}
+
+#[test]
+fn a_boom_through_a_building_is_reported_and_not_moved() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &with_building([0.0, 8.0], 60.0));
+    let w = find(&r, "boom_clashes_with_site_object");
+    assert_eq!(w["pointer"], json!("/site/objects/0"));
+    assert_eq!(w["stated"], json!(60.0));
+    assert!(w["drawn"].as_f64().unwrap() < 60.0);
+    let c = h(&r["handles"]["cranes"]["c1"]["lift"]["plan"]);
+    assert_eq!(inspect(&mut s, c)["params"]["boom"]["angleDeg"].as_f64(), Some(60.0));
+    // A low building the boom passes over is no clash.
+    let mut s = Session::new();
+    let r = draw(&mut s, &with_building([0.0, 8.0], 3.0));
+    assert!(!geometry_codes(&r).contains(&"boom_clashes_with_site_object".to_string()), "{:?}", geometry_codes(&r));
+}
+
+#[test]
+fn a_load_over_a_tall_building_is_reported() {
+    let mut s = Session::new();
+    // The hook is about 20 m out along the boom (slew 90 is north).
+    let r = draw(&mut s, &with_building([0.0, 20.0], 100.0));
+    let codes = geometry_codes(&r);
+    assert!(codes.contains(&"load_clashes_with_site_object".to_string()), "{codes:?}");
+    let w = find(&r, "load_clashes_with_site_object");
+    assert_eq!(w["pointer"], json!("/site/objects/0"));
+    assert_eq!(w["stated"], json!(100.0));
+}
+
+#[test]
+fn a_load_hanging_below_the_ground_is_reported() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small_with(&|p| p["stages"][0]["cranes"][0]["pose"] = json!({"slewDeg": 90, "boomAngleDeg": 60, "hookHeightM": 1.0})));
+    let w = find(&r, "load_below_ground");
+    assert!(w["drawn"].as_f64().unwrap() < 0.0);
+}
+
+#[test]
+fn a_slew_on_a_non_slewing_type_is_guarded() {
+    let mut p = minimal();
+    p["cranes"][0]["type"] = json!("pickAndCarry");
+    p["stages"][0]["cranes"][0]["pose"] = json!({"boomAngleDeg": 30});
+    let mut plan = cadcraft_liftplan::parse(p.to_string().as_bytes()).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(cadcraft_liftplan::checks::check_model(&plan).is_empty());
+    plan.stages[0].cranes[0].pose.slew_deg = Some(30.0);
+    let c = cadcraft_liftplan::checks::check_model(&plan);
+    assert_eq!(c.iter().map(|x| x.code).collect::<Vec<_>>(), ["slew_ignored_on_non_slewing_type"]);
+    assert_eq!(c[0].pointer, "/stages/0/cranes/0/pose/slewDeg");
+}
+
+#[test]
+fn an_outrigger_pad_over_a_wheel_is_reported() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small_with(&|p| p["cranes"][0]["dims"] = json!({"outriggerSpreadLongM": 9.2})));
+    let w = find(&r, "outrigger_station_over_wheel");
+    assert_eq!(w["pointer"], json!("/cranes/0/dims"));
+    // The outriggers are drawn where the dimension puts them: nothing was moved off the wheel.
+    let c = h(&r["handles"]["cranes"]["c1"]["lift"]["elevation"]);
+    let eff = inspect(&mut s, c)["effectiveDims"]["outriggerSpreadLongM"].as_f64().unwrap();
+    assert!((eff - 9.2).abs() < 1e-9, "{eff}");
+}
+
+#[test]
+fn the_consistent_example_has_no_geometry_warnings() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &example());
+    assert_eq!(geometry_codes(&r), Vec::<String>::new(), "{:#?}", geometry(&r));
+}
+
+fn without_figures(mut p: Value) -> Value {
+    fn strip(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                for key in ["figures", "weight", "description", "model", "liftData", "notes", "sources", "suppliedBy"] {
+                    m.remove(key);
+                }
+                m.values_mut().for_each(strip);
+            }
+            Value::Array(a) => a.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut p);
+    p
+}
+
+#[test]
+fn checks_never_read_figures() {
+    for plan in [
+        tandem(),
+        with_building([0.0, 8.0], 60.0),
+        small_with(&|p| p["stages"][0]["cranes"][0]["pose"] = json!({"slewDeg": 90, "boomAngleDeg": 60, "radiusM": 5.0})),
+    ] {
+        let mut a = plan.clone();
+        a["stages"][0]["cranes"][0]["figures"] = json!({"capacity": {"text": "9 t", "value": 9}, "utilisation": {"text": "99 %", "value": 99}});
+        let (mut s1, mut s2) = (Session::new(), Session::new());
+        let with = geometry(&draw(&mut s1, &a));
+        let without = geometry(&draw(&mut s2, &without_figures(a)));
+        assert!(!with.is_empty());
+        assert_eq!(with, without, "removing every figure changed the checks");
+    }
+}
+
+#[test]
+fn warnings_are_markers_on_a_non_plotting_layer_and_replaced_on_redraw() {
+    let mut s = Session::new();
+    let plan = with_building([0.0, 8.0], 60.0);
+    let r = draw(&mut s, &plan);
+    let located = geometry(&r).iter().filter(|w| w["at"].is_array()).count();
+    assert!(located >= 1);
+    let markers = |s: &Session| s.doc().unwrap().model.iter().filter(|e| e.common.layer == "LIFT-CHECKS").count();
+    assert_eq!(markers(&s), located);
+    assert_eq!(s.doc().unwrap().layer("LIFT-CHECKS").map(|l| l.plot), Some(false), "not plotted");
+    assert!(s.doc().unwrap().layouts.iter().all(|l| l.entities.iter().all(|e| e.common.layer != "LIFT-CHECKS")), "none on a sheet");
+    // Drawing again replaces them; fixing the plan takes them away.
+    draw(&mut s, &plan);
+    assert_eq!(markers(&s), located);
+    draw(&mut s, &with_building([0.0, 8.0], 3.0));
+    assert_eq!(markers(&s), 0);
+}
+
+#[test]
+fn lift_plan_checks_gives_back_the_last_draws_notices_even_after_a_save() {
+    real_io();
+    let mut s = Session::new();
+    assert!(s.execute("lift.plan.checks", &json!({})).is_err(), "no plan drawn yet");
+    let r = draw(&mut s, &with_building([0.0, 8.0], 60.0));
+    let got = s.execute("lift.plan.checks", &json!({})).unwrap();
+    assert_eq!(got["checks"], r["warnings"]);
+    assert_eq!(got["planId"], json!("minimal"));
+    let data = s.execute("document.bytes", &json!({"format": "dxf"})).unwrap()["data"].as_str().unwrap().to_string();
+    s.execute("open", &json!({"data": data, "name": "reopened.dxf"})).unwrap();
+    assert_eq!(s.execute("lift.plan.checks", &json!({"planId": "minimal"})).unwrap()["checks"], r["warnings"]);
+    assert!(s.execute("lift.plan.checks", &json!({"planId": "nothing"})).is_err());
+    assert!(s.execute("lift.plan.checks", &json!({"planId": 7})).is_err());
 }

@@ -136,6 +136,7 @@ pub const LIFT_PLAN: &[(&str, &[Tool], &[Tool])] = &[(
         (part(LiftIcon::Clearance), "dimaligned", "Clearance (an aligned dimension between two points)"),
         (part(LiftIcon::TitleBlock(false)), "lift.titleblock.a3", "Title block A3"),
         (part(LiftIcon::TitleBlock(true)), "lift.titleblock.a1", "Title block A1"),
+        (part(LiftIcon::Checks), "lift.plan.checks.show", "Show Lift Plan Checks"),
     ],
 )];
 
