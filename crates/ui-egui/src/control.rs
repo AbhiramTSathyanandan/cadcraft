@@ -261,6 +261,11 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("control.methods", "", "This list."),
     // craneye: the agent methods.
     (
+        "agent.consent",
+        "{allowed: bool, connected: bool}",
+        "The embedding web page tells the editor whether the person allowed a coding agent in this tab. Refused unless the page stores an agent's saves; never available to an agent.",
+    ),
+    (
         "agent.hello",
         "",
         "Who and what answers: product, version, stage, account, whether it is locked, the agent switch, read-only and ask-before-save, the folders, the open documents.",
@@ -590,6 +595,13 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ok(Value::Null)
         }
+        // craneye: the web page that embeds the editor says whether the person allowed a coding agent
+        // in this tab (`{allowed, connected}`). Not on the agent's method list, and only a page
+        // that stores an agent's saves (`Services::agent_save`) is believed.
+        "agent.consent" => match crate::agent_ui::connect::consent(app, p) {
+            Ok(v) => ok(v),
+            Err(e) => err(e),
+        },
         // craneye: the agent methods answer for every source.
         "agent.hello" => ok(crate::agent_ui::hello(app)),
         "agent.state" => ok(crate::agent_ui::state(app)),

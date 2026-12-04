@@ -88,8 +88,32 @@ impl Bridge {
 /// The engine's delivery hook in host mode ([`cadcraft_engine::cmd::file::set_deliver`]): hand
 /// the file to the host page. `Ok` once it was sent; the engine then counts a drawing as saved.
 pub fn deliver(name: &str, _mime: &str, bytes: &[u8]) -> Result<(), String> {
+    // craneye: a drawing a coding agent saved (the person approved it) goes to the embedding relay
+    // frame as `cadcraft:agent-file`, which hands it to the page as that request's save; it is
+    // never the person's own `cadcraft:save`.
+    if cadcraft_engine::file_access::is_agent() {
+        return post_agent_file(name, bytes);
+    }
     let bridge = BRIDGE.with(|b| b.borrow().clone()).ok_or_else(|| format!("the page that embeds {} is gone", cadcraft_ui_egui::brand::APP_NAME))?; // craneye: product name
     bridge.post_save(name, bytes)
+}
+
+/// Post `{type: "cadcraft:agent-file", name, bytes}` to the framing page (the same-origin relay
+/// frame, `tools/web-embed`), transferring the bytes. Nothing else can carry a file out for an agent.
+fn post_agent_file(name: &str, bytes: &[u8]) -> Result<(), String> {
+    use web_sys::js_sys::{Array, ArrayBuffer, Object, Reflect, Uint8Array};
+    let window = web_sys::window().ok_or("no browser window")?;
+    let parent = window.parent().map_err(|_| "no parent frame".to_string())?.ok_or("no parent frame")?;
+    let origin = window.location().origin().map_err(|_| "no origin".to_string())?;
+    let buffer: ArrayBuffer = Uint8Array::from(bytes).buffer();
+    let message = Object::new();
+    let set = |key: &str, value: &wasm_bindgen::JsValue| {
+        Reflect::set(&message, &key.into(), value).map(|_| ()).map_err(|_| "could not build the message".to_string())
+    };
+    set("type", &"cadcraft:agent-file".into())?;
+    set("name", &name.into())?;
+    set("bytes", &buffer)?;
+    parent.post_message_with_transfer(&message, &origin, &Array::of1(&buffer)).map_err(|_| "could not post to the page".to_string())
 }
 
 /// The `cadcraft:open` payload, `{ name, bytes }` where `bytes` holds a drawing: it opens like a

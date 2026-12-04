@@ -76,8 +76,12 @@ pub struct Panel {
 /// What the host tells the panel, and asks of the host.
 #[derive(Clone, Debug, Default)]
 pub struct HostInfo {
-    /// There is a host that can run the agent connection (the desktop app). False on the web.
+    /// There is a host that can run the agent connection (the desktop app). On the web this is
+    /// true only while the embedding page has a coding agent connected.
     pub available: bool,
+    /// The connection is the embedding web page's (a relay the person allowed in their own
+    /// signed-in tab), not this app's: the panel only reports it.
+    pub web: bool,
     /// The connection is up.
     pub running: bool,
     /// How many agents are connected.
@@ -96,6 +100,26 @@ pub fn route(app: &mut CadApp, id: &str, _params: &Value) -> Option<Result<Value
         app.agent.connect.open = true;
         Ok(json!({"available": app.agent.host.available}))
     })
+}
+
+/// The embedding web page's word on whether the person allowed a coding agent in this tab:
+/// `{allowed, connected}`. It switches the agent on or off here (the page's consent strip is the
+/// person's click) and tells the panel and the status-bar pill. Only a page that stores an agent's
+/// saves is believed; nothing else on the web (and no agent) can reach this.
+pub fn consent(app: &mut CadApp, params: &Value) -> Result<Value, String> {
+    if !app.services.agent_save {
+        return Err("agent.consent: this copy of Craneye CAD is not embedded in a page that connects coding agents".to_string());
+    }
+    let flag = |k: &str| params.get(k).and_then(Value::as_bool).ok_or_else(|| format!("agent.consent: `{k}` must be true or false"));
+    let (allowed, connected) = (flag("allowed")?, flag("connected")?);
+    app.agent.settings.enabled = allowed;
+    let h = &mut app.agent.host;
+    h.available = connected || allowed;
+    h.web = true;
+    h.running = connected;
+    h.clients = usize::from(connected && allowed);
+    h.failed = None;
+    Ok(json!({"allowed": allowed, "connected": connected}))
 }
 
 // ---------- setup text ----------
@@ -232,6 +256,20 @@ fn panel(app: &mut CadApp, ctx: &egui::Context) {
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
+            if app.agent.host.web {
+                // The connection belongs to the page that embeds the editor: it is allowed and
+                // stopped there. Here only what it is doing.
+                let line = if app.agent.settings.enabled {
+                    crate::tl!("A coding agent is connected to this tab. Stop it with the Stop button above the editor.")
+                } else {
+                    crate::tl!("A coding agent is paired with this tab but not allowed. Nothing it sends runs.")
+                };
+                ui.label(line);
+                if ui.button(crate::tl!("Activity…")).clicked() {
+                    let _ = app.run(super::activity::SHOW, json!({}));
+                }
+                return;
+            }
             if !app.agent.host.available {
                 ui.label(crate::tl!(
                     "Coding agents connect to Craneye CAD in your browser through the Connect button in Craneye, beside the editor."

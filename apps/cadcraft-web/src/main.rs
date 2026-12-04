@@ -103,6 +103,12 @@ mod web {
         }
     }
 
+    /// Whether this page is inside another one (the relay frame of an embedding page): only then
+    /// is there somewhere to hand what a coding agent saves.
+    fn framed() -> bool {
+        web_sys::window().is_some_and(|w| w.parent().ok().flatten().is_some_and(|p| !web_sys::js_sys::Object::is(&p, &w)))
+    }
+
     fn query() -> String {
         web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default()
     }
@@ -117,8 +123,11 @@ mod web {
     /// drawing under its current name; `saveas {"path": "name.dxf"}` picks another name. There is
     /// no file system either, so a dropped file is opened from its contents and APPLOAD says to
     /// drop a `.lsp` file rather than asking for a name it cannot read.
-    fn services() -> Services {
-        Services { pick_save: Some(Box::new(|name: &str| Some(name.to_string()))), no_file_system: true, ..Services::default() }
+    ///
+    /// craneye: `hosted` (an embedding page frames the editor) turns on `agent_save`: what a
+    /// coding agent saves, after the person approves, is handed to that page, which keeps it.
+    fn services(hosted: bool) -> Services {
+        Services { pick_save: Some(Box::new(|name: &str| Some(name.to_string()))), no_file_system: true, agent_save: hosted, ..Services::default() }
     }
 
     pub fn start() {
@@ -168,6 +177,7 @@ mod web {
             }
             None => cadcraft_engine::cmd::file::set_deliver(crate::download::download),
         }
+        let hosted = bridge.is_some() && framed();
         let app_bridge = bridge.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
@@ -188,7 +198,7 @@ mod web {
                         // profile is read, in the units it asks for (MEASUREINIT), as on the desktop.
                         let session = Session::empty();
                         let control = crate::api::install(cc.egui_ctx.clone());
-                        let mut app = CadApp::new(session, services()).with_control(control);
+                        let mut app = CadApp::new(session, services(hosted)).with_control(control);
                         app.system_languages =
                             web_sys::window().map(|w| w.navigator().languages().iter().filter_map(|v| v.as_string()).collect()).unwrap_or_default();
                         if let Some(profile) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::options::PROFILE_KEY)) {
