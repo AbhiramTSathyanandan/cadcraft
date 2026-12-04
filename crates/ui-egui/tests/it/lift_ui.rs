@@ -1202,9 +1202,12 @@ fn import_draws_says_the_warnings_and_opens_the_checks_when_there_are_some() {
         .find(|l| l.starts_with("Lift plan panel-plan drawn: "))
         .cloned()
         .unwrap_or_else(|| panic!("{:?}", h.state().session.log));
-    assert!(said.contains("2 warnings") && said.ends_with("Figures supplied by the engineer; not checked by Craneye."), "{said}");
+    assert!(said.contains(" 2 warnings, ") && said.ends_with("Figures supplied by the engineer; not checked by Craneye."), "{said}");
+    let notes = r["warnings"].as_array().unwrap().iter().filter(|c| c["kind"] == json!("sheet")).count();
+    assert!(said.contains(&format!(", {notes} note")), "{said}");
     assert!(h.query_by_label("Lift plan checks").is_some(), "the checks panel opened");
-    // A plan with nothing to warn about says 0 and leaves the panel closed.
+    // The shipped example has no geometry warning but carries notes about its sheet (scale, a
+    // second sheet): they are said, and the panel opens for them too.
     let mut h = harness_with(Services::default());
     let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(
         h.state_mut(),
@@ -1214,8 +1217,14 @@ fn import_draws_says_the_warnings_and_opens_the_checks_when_there_are_some() {
     .unwrap();
     assert_eq!(r["ok"], json!(true));
     steps(&mut h, 3);
-    assert!(h.state().session.log.iter().any(|l| l.contains(" drawn: 0 warnings. ")), "{:?}", h.state().session.log);
-    assert!(h.query_by_label("Lift plan checks").is_none());
+    let notes = r["warnings"].as_array().unwrap().iter().filter(|c| c["kind"] == json!("sheet")).count();
+    assert!(notes > 0, "the example is expected to carry sheet notes");
+    assert!(
+        h.state().session.log.iter().any(|l| l.contains(" drawn: 0 warnings, ") && l.contains(&format!("{notes} note"))),
+        "{:?}",
+        h.state().session.log
+    );
+    assert!(h.query_by_label("Lift plan checks").is_some(), "the panel opens for notes");
 }
 
 #[test]
@@ -1260,4 +1269,19 @@ fn import_errors_dialog_renders_for_looking() {
     steps(&mut h, 4);
     std::fs::create_dir_all(&dir).unwrap();
     h.render().unwrap().save(dir.join("t6-import-errors.png")).unwrap();
+}
+
+#[test]
+fn a_big_file_picked_on_the_desktop_is_refused_before_it_is_read() {
+    let dir = std::env::temp_dir().join(format!("craneye-import-big-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("big.json");
+    std::fs::File::create(&path).unwrap().set_len(cadcraft_ui_egui::lift_ui::plan_import::MAX_BYTES as u64 + 1).unwrap();
+    let answer = path.to_string_lossy().into_owned();
+    let mut d = harness_with(Services { pick_open: Some(Box::new(move || Some(answer.clone()))), ..Services::default() });
+    let _ = d.state_mut().run("lift.plan.import", json!({}));
+    steps(&mut d, 3);
+    assert_eq!(tagged_entities(d.state()), 0);
+    assert!(d.state().session.log.iter().any(|l| l.contains("larger than 8 MiB")), "{:?}", d.state().session.log);
+    let _ = std::fs::remove_dir_all(&dir);
 }

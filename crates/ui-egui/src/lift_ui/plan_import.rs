@@ -20,8 +20,6 @@ pub const IMPORT: &str = "lift.plan.import";
 pub const DIALOG: &str = "lift-plan-import-errors";
 /// The most a plan file may be (bytes): a plan is a few kilobytes; this is for a wrong file.
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
-/// What the status line says after a draw, after the number of warnings.
-const DISCLAIMER: &str = "Figures supplied by the engineer; not checked by Craneye.";
 
 /// One error of a refused file.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +50,19 @@ pub fn route(app: &mut CadApp, id: &str, _params: &Value) -> Option<Result<Value
         });
     }
     let r = app.pick_then(Pick::Open, move |app, path| {
-        let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+        // The size first: a wrong file picked from "All files" is not read into memory to be refused.
+        let len = std::fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?.len();
+        if len > MAX_BYTES as u64 {
+            let e = too_large(&path);
+            app.session.echo(e.clone());
+            return Err(e);
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::fs::File::open(&path).map_err(|e| format!("{path}: {e}"))?, MAX_BYTES as u64 + 1),
+            &mut bytes,
+        )
+        .map_err(|e| format!("{path}: {e}"))?;
         let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(path);
         bring_in_bytes(app, &name, &bytes)
     });
@@ -62,7 +72,7 @@ pub fn route(app: &mut CadApp, id: &str, _params: &Value) -> Option<Result<Value
 /// Read, check and draw the lift-plan file `name` with these `bytes`.
 pub fn bring_in_bytes(app: &mut CadApp, name: &str, bytes: &[u8]) -> Result<Value, String> {
     if bytes.len() > MAX_BYTES {
-        let e = format!("{name} is larger than {} MiB, which no lift plan is", MAX_BYTES / 1024 / 1024);
+        let e = too_large(name);
         app.session.echo(e.clone());
         return Err(e);
     }
@@ -89,12 +99,27 @@ pub fn bring_in_bytes(app: &mut CadApp, name: &str, bytes: &[u8]) -> Result<Valu
         return Ok(drawn);
     }
     let id = drawn["planId"].as_str().unwrap_or_default().to_string();
-    let n = drawn["warnings"].as_array().map(|w| w.iter().filter(|c| c["kind"] != json!("sheet")).count()).unwrap_or(0);
-    app.session.echo(format!("Lift plan {id} drawn: {n} warning{}. {DISCLAIMER}", if n == 1 { "" } else { "s" }));
-    if n > 0 {
+    // Every notice counts: warnings about the geometry, and notes about the sheet (its scale, its
+    // second sheet, text cut short), which a person must see too.
+    let notices = drawn["warnings"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let notes = notices.iter().filter(|c| c["kind"] == json!("sheet")).count();
+    let warnings = notices.len() - notes;
+    let plural = |n: usize, one: &str, many: &str| if n == 1 { one.to_string() } else { many.to_string() };
+    app.session.echo(format!(
+        "Lift plan {id} drawn: {warnings} {}, {notes} {}. {}",
+        plural(warnings, "warning", "warnings"),
+        plural(notes, "note", "notes"),
+        drawn["disclaimer"].as_str().unwrap_or_default()
+    ));
+    if !notices.is_empty() {
         crate::lift_ui::plan_checks::open(app);
     }
     Ok(drawn)
+}
+
+/// What a file larger than [`MAX_BYTES`] is told.
+pub fn too_large(name: &str) -> String {
+    format!("{name} is larger than {} MiB, which no lift plan is", MAX_BYTES / 1024 / 1024)
 }
 
 fn rows_of(v: &Value) -> Vec<Row> {

@@ -131,6 +131,10 @@ impl Inbox {
         let len = if size.is_finite() && size >= 0.0 { size as u64 } else { u64::MAX };
         // craneye: a site plan's failures name the underlay, and go to the underlay queue.
         let (what, done): (&str, fn(&Inbox, Upload)) = if into { ("Site plan underlay", Inbox::push_into) } else { ("Open", Inbox::push) };
+        // craneye: a lift plan is a few kilobytes; a larger `.json` is refused before it is read.
+        if into && name.to_ascii_lowercase().ends_with(".json") && len > cadcraft_ui_egui::lift_ui::plan_import::MAX_BYTES as u64 {
+            return done(self, Err(cadcraft_ui_egui::lift_ui::plan_import::too_large(&name)));
+        }
         if let Some(e) = CadApp::open_size_error(&name, len) {
             return done(self, Err(if into { e.replacen("Open", what, 1) } else { e }));
         }
