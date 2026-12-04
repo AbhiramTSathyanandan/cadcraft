@@ -25,8 +25,6 @@ pub mod attentry;
 pub mod autosave;
 pub mod bedit;
 pub mod brand; // craneye: Craneye CAD identity (new file)
-pub mod desktop_session; // craneye: stage and account line for About (new file)
-pub mod host_lock; // craneye: the sign-in panel's lock on input (new file)
 pub mod canvas;
 pub mod capture;
 pub mod chrome;
@@ -36,11 +34,13 @@ pub mod cmdline;
 pub mod context_menu;
 pub mod control;
 pub mod credits;
+pub mod desktop_session; // craneye: stage and account line for About (new file)
 pub mod dialogs;
 pub mod docking;
 mod drawing_fonts;
 pub mod fault;
 pub mod framework;
+pub mod host_lock; // craneye: the sign-in panel's lock on input (new file)
 pub mod skin; // craneye: the Craneye design's chrome, cards and pills (new file)
 pub mod typeface; // craneye: Zalando Sans interface font (new file)
 // The Find and Replace window behind the FIND command.
@@ -329,6 +329,9 @@ pub struct CadApp {
     pub opening: opening::Opening,
     pub integrated_titlebar: bool,
     control_rx: Option<Receiver<ControlRequest>>,
+    /// craneye: the coding agent's server's queue, drained with `control_rx` (its requests carry
+    /// `Source::Agent`); the host sets and clears it with the agent switch.
+    agent_rx: Option<Receiver<ControlRequest>>,
     /// Fresh surface and identity snapshot (see [`capture`]).
     pub(crate) capture_geometry: Option<capture::CaptureGeometry>,
     /// Monotonic surface epoch, bumped whenever the window/viewport geometry changes.
@@ -445,6 +448,7 @@ impl CadApp {
             opening: opening::Opening::default(),
             integrated_titlebar: false,
             control_rx: None,
+            agent_rx: None, // craneye: the coding agent's queue
             capture_geometry: None,
             capture_epoch: 0,
             capture_identity_epoch: 0,
@@ -469,7 +473,7 @@ impl CadApp {
             shown_animations: None,
             frame_ms: 0.0,
             quit_requested: false,
-            input_locked: false,       // craneye: host_lock
+            input_locked: false,      // craneye: host_lock
             locked_opens: Vec::new(), // craneye: host_lock
             quit_confirmed: false,
             closing: None,
@@ -644,6 +648,12 @@ impl CadApp {
     pub fn with_control(mut self, rx: Receiver<ControlRequest>) -> Self {
         self.control_rx = Some(rx);
         self
+    }
+
+    /// craneye: the queue of the coding agent's control server (`None`: it is off). Requests still
+    /// waiting in the old queue are not run: the server that held them is gone.
+    pub fn set_agent_control(&mut self, rx: Option<Receiver<ControlRequest>>) {
+        self.agent_rx = rx;
     }
 
     /// Run a command programmatically (or a UI command).
@@ -1299,8 +1309,17 @@ impl CadApp {
 
     /// Drain each queued control request at most once (timed-out requests are skipped), dispatch it to `control::handle` or `capture::admit`, note the resulting capture identity and request a repaint.
     fn drain_control(&mut self, ctx: &egui::Context) {
-        let Some(rx) = self.control_rx.take() else { return };
-        while let Ok(req) = rx.try_recv() {
+        // craneye: two queues, the person's own (`--control`) and the coding agent's.
+        let (own, agents) = (self.control_rx.take(), self.agent_rx.take());
+        let mut queued = Vec::new();
+        for rx in [&own, &agents].into_iter().flatten() {
+            while let Ok(req) = rx.try_recv() {
+                queued.push(req);
+            }
+        }
+        self.control_rx = own;
+        self.agent_rx = agents;
+        for req in queued {
             // Timed out while queued: the client was told it did not run (#345).
             if !req.begin() {
                 continue;
@@ -1331,7 +1350,6 @@ impl CadApp {
             capture::note_identity(self, ctx);
             ctx.request_repaint();
         }
-        self.control_rx = Some(rx);
     }
 }
 

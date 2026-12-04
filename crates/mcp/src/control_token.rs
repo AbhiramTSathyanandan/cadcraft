@@ -91,6 +91,19 @@ pub fn read(port: u16) -> io::Result<String> {
 /// its owner only, so a file another account planted or left open is not taken as the credential.
 fn read_at(path: &std::path::Path) -> io::Result<String> {
     use std::io::Read;
+    let file = open_private(path)?;
+    let mut raw = String::new();
+    file.take(1024).read_to_string(&mut raw)?;
+    let token = raw.trim().to_string();
+    if token.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "empty control token"));
+    }
+    Ok(token)
+}
+
+/// Open a file the issuer wrote: not through a link, a plain file, and (Unix) readable by its
+/// owner only.
+fn open_private(path: &std::path::Path) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -107,13 +120,7 @@ fn read_at(path: &std::path::Path) -> io::Result<String> {
     if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o077 != 0 {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the control token file is readable by other users"));
     }
-    let mut raw = String::new();
-    file.take(1024).read_to_string(&mut raw)?;
-    let token = raw.trim().to_string();
-    if token.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "empty control token"));
-    }
-    Ok(token)
+    Ok(file)
 }
 
 /// Remove the token file (best effort), called when the server stops.
@@ -169,6 +176,108 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
     f.write_all(bytes)?;
     f.flush()
+}
+
+// craneye: the discovery file of the coding-agent connection (D4). The desktop app writes it
+// beside the token when the agent switch turns on and deletes it when it turns off or the app
+// exits; the `craneye-cad-mcp` launcher reads it. Same directory, same owner-only (0600), no-link
+// rules as the token.
+
+/// The most the launcher reads of a discovery file: a real one is about a hundred bytes.
+pub const MAX_DISCOVERY: usize = 4096;
+
+/// What the discovery file says: where the app's agent server listens and which token file holds
+/// its token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discovery {
+    pub port: u16,
+    /// The app's process id. Informational (`--status`): the launcher relies on the connection and
+    /// the token, since checking a process needs `unsafe` system calls the repo forbids.
+    pub pid: u32,
+    pub version: String,
+    pub token_file: PathBuf,
+}
+
+impl Discovery {
+    /// The discovery of this process listening on `port`.
+    pub fn for_port(port: u16, version: &str) -> io::Result<Self> {
+        Ok(Self { port, pid: std::process::id(), version: version.to_string(), token_file: token_path(port)? })
+    }
+}
+
+/// The discovery file of `stage` (`dev` or `prod`; nothing else names a file).
+pub fn discovery_path(stage: &str) -> io::Result<PathBuf> {
+    if !matches!(stage, "dev" | "prod") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the stage is dev or prod"));
+    }
+    Ok(private_dir()?.join(format!("craneye-cad-{stage}-agent.json")))
+}
+
+/// Write the discovery file of `stage`, owner-only, replacing any old one.
+pub fn write_discovery(stage: &str, d: &Discovery) -> io::Result<()> {
+    let body = serde_json::json!({
+        "v": 1,
+        "port": d.port,
+        "pid": d.pid,
+        "version": d.version,
+        "tokenFile": d.token_file.to_string_lossy(),
+    });
+    issue_at(&discovery_path(stage)?, body.to_string().as_bytes())
+}
+
+/// Read the discovery file of `stage`: a plain, owner-only file of at most [`MAX_DISCOVERY`]
+/// bytes that names a loopback port and that port's own token file, and nothing else.
+pub fn read_discovery(stage: &str) -> io::Result<Discovery> {
+    use std::io::Read;
+    let file = open_private(&discovery_path(stage)?)?;
+    let mut raw = String::new();
+    file.take(MAX_DISCOVERY as u64 + 1).read_to_string(&mut raw)?;
+    if raw.len() > MAX_DISCOVERY {
+        return Err(bad("the discovery file is too large"));
+    }
+    parse_discovery(&raw)
+}
+
+fn bad(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why.to_string())
+}
+
+/// The discovery in `text`, or why it is not one. Never trusts a path it names: the token file
+/// must be exactly the one `port` has.
+pub fn parse_discovery(text: &str) -> io::Result<Discovery> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|_| bad("the discovery file is not JSON"))?;
+    let o = v.as_object().ok_or_else(|| bad("the discovery file is not an object"))?;
+    if o.get("v").and_then(serde_json::Value::as_u64) != Some(1) {
+        return Err(bad("the discovery file has an unknown version"));
+    }
+    let port = o
+        .get("port")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p != 0)
+        .ok_or_else(|| bad("the discovery file has no valid port"))?;
+    let pid = o
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok())
+        .ok_or_else(|| bad("the discovery file has no valid process id"))?;
+    let version = o
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| s.len() <= 64)
+        .ok_or_else(|| bad("the discovery file has no valid version"))?;
+    let named = o.get("tokenFile").and_then(serde_json::Value::as_str).ok_or_else(|| bad("the discovery file names no token file"))?;
+    if std::path::Path::new(named) != token_path(port)? {
+        return Err(bad("the discovery file names a token file that is not this port's"));
+    }
+    Ok(Discovery { port, pid, version: version.to_string(), token_file: PathBuf::from(named) })
+}
+
+/// Remove the discovery file of `stage` (best effort).
+pub fn remove_discovery(stage: &str) {
+    if let Ok(path) = discovery_path(stage) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[cfg(test)]
@@ -240,5 +349,92 @@ mod tests {
         issue_at(&path, b"secret").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"secret");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // craneye: discovery file tests.
+
+    #[test]
+    fn discovery_round_trips_and_is_private() {
+        let d = Discovery::for_port(41234, "0.21.0").unwrap();
+        let path = discovery_path("dev").unwrap();
+        let had = std::fs::read(&path).ok();
+        write_discovery("dev", &d).unwrap();
+        assert_eq!(read_discovery("dev").unwrap(), d);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+        remove_discovery("dev");
+        assert!(read_discovery("dev").is_err());
+        if let Some(b) = had {
+            std::fs::write(&path, b).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_dev_and_prod_name_a_discovery_file() {
+        for stage in ["", "staging", "../dev", "dev/../prod", "DEV"] {
+            assert!(discovery_path(stage).is_err(), "{stage:?}");
+        }
+        assert_ne!(discovery_path("dev").unwrap(), discovery_path("prod").unwrap());
+    }
+
+    #[test]
+    fn hostile_discovery_files_are_refused_not_trusted() {
+        let good_token = token_path(41234).unwrap();
+        let ok = |port: &str, token: &str| format!(r#"{{"v":1,"port":{port},"pid":7,"version":"1","tokenFile":{}}}"#, serde_json::json!(token));
+        assert!(parse_discovery(&ok("41234", &good_token.to_string_lossy())).is_ok());
+        let huge_version = "x".repeat(100);
+        let cases = [
+            String::new(),
+            "garbage".into(),
+            "[]".into(),
+            "null".into(),
+            "{}".into(),
+            r#"{"v":2,"port":1,"pid":1,"version":"1","tokenFile":"x"}"#.into(),
+            ok("0", &good_token.to_string_lossy()),
+            ok("65536", &good_token.to_string_lossy()),
+            ok("-1", &good_token.to_string_lossy()),
+            ok("\"41234\"", &good_token.to_string_lossy()),
+            ok("41234", "../../etc/passwd"),
+            ok("41234", "/etc/passwd"),
+            ok("41234", ""),
+            ok("41234", &format!("{}/../x", good_token.display())),
+            format!(r#"{{"v":1,"port":41234,"pid":7,"version":"{huge_version}","tokenFile":{}}}"#, serde_json::json!(good_token.to_string_lossy())),
+            format!(r#"{{"v":1,"port":41234,"pid":-3,"version":"1","tokenFile":{}}}"#, serde_json::json!(good_token.to_string_lossy())),
+            format!(r#"{{"v":1,"port":41234,"pid":7,"version":5,"tokenFile":{}}}"#, serde_json::json!(good_token.to_string_lossy())),
+            r#"{"v":1,"port":41234,"pid":7,"version":"1","tokenFile":5}"#.to_string(),
+        ];
+        for c in cases {
+            assert!(parse_discovery(&c).is_err(), "{c}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_open_or_huge_discovery_file_is_not_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let had = std::fs::read(discovery_path("prod").unwrap()).ok();
+        let d = Discovery::for_port(41235, "1").unwrap();
+        let path = discovery_path("prod").unwrap();
+        write_discovery("prod", &d).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_discovery("prod").is_err(), "a group/other readable file was read");
+        std::fs::remove_file(&path).unwrap();
+        let elsewhere = std::env::temp_dir().join(format!("cadcraft-disc-{}", std::process::id()));
+        write_discovery("prod", &d).unwrap();
+        std::fs::rename(&path, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(read_discovery("prod").is_err(), "a link was followed");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&elsewhere, vec![b' '; MAX_DISCOVERY + 10]).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::rename(&elsewhere, &path).unwrap();
+        assert!(read_discovery("prod").is_err(), "an oversized file was read");
+        remove_discovery("prod");
+        if let Some(b) = had {
+            std::fs::write(&path, b).unwrap();
+        }
     }
 }

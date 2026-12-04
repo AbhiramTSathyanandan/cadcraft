@@ -11,6 +11,7 @@ use cadcraft_ui_egui::desktop_session::{self, SessionLine};
 use cadcraft_ui_egui::theme::{self, ThemePref, Tokens};
 use cadcraft_ui_egui::tl;
 
+use crate::agent_host::AgentHost;
 use crate::editor_seed::EditorSeed;
 use crate::gate_phase::{Notice, Phase, after_gate, recheck_due_after, recheck_every};
 use crate::gate_worker::{self, GateWorker, Job, Outcome};
@@ -175,6 +176,8 @@ pub(crate) struct Root<'a> {
     lock_shown: bool,
     /// The editor's unsaved-changes question appeared during a quit from the lock panel.
     saw_close_prompt: bool,
+    /// The coding agent's server (runs while the agent switch is on).
+    agent_host: AgentHost,
 }
 
 impl<'a> Root<'a> {
@@ -197,6 +200,7 @@ impl<'a> Root<'a> {
             theme,
             lock_shown: false,
             saw_close_prompt: false,
+            agent_host: AgentHost::new(crate::stage::STAGE),
         };
         root.start(&ctx, Job::Check);
         root
@@ -264,6 +268,16 @@ impl<'a> Root<'a> {
     }
 }
 
+/// What `agent.hello` tells a coding agent of the person signed in (nothing before sign-in).
+fn agent_identity(account: Option<&Account>) -> cadcraft_ui_egui::agent_ui::Identity {
+    cadcraft_ui_egui::agent_ui::Identity {
+        stage: crate::stage::STAGE.to_string(),
+        email: account.map(|a| a.email.clone()),
+        workspace: account.map(|a| a.tenant_name.clone()),
+        role: account.map(|a| a.role.clone()),
+    }
+}
+
 /// The interface theme the editor will choose, so the sign-in screen matches it: the saved
 /// preferences' choice, else the restored workspace's, else the default (the editor applies the
 /// workspace first and the preferences over it).
@@ -298,6 +312,10 @@ impl eframe::App for Root<'_> {
         if editor.cad.input_locked() != locked {
             editor.cad.set_input_locked(locked);
         }
+        // The coding agent: who is signed in, and whether its server runs (the switch).
+        editor.cad.agent.identity = agent_identity(self.gk.account.as_ref());
+        let agent_on = editor.cad.agent.settings.enabled;
+        self.agent_host.apply(&mut editor.cad, ctx, agent_on);
         editor.logic(ctx, frame);
         // A quit from the lock panel that the person cancelled at the unsaved-changes question.
         if self.gk.quitting() {
@@ -359,6 +377,7 @@ impl eframe::App for Root<'_> {
 
     fn on_exit(&mut self) {
         if let Some(editor) = &mut self.editor {
+            self.agent_host.stop(&mut editor.cad);
             editor.on_exit();
         }
     }

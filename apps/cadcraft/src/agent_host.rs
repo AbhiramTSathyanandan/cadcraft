@@ -1,0 +1,255 @@
+//! The host side of the coding-agent connection (plan D4). Craneye's own file.
+//!
+//! While the agent switch is on, the app listens on a random loopback port for requests that
+//! carry the session token, every one of them a coding agent's (`Source::Agent`, held to the agent
+//! policy), and says where in the discovery file `craneye-cad-<stage>-agent.json`, which the
+//! `craneye-cad-mcp` launcher reads. Turning the switch off, "Reset access" and leaving the app
+//! stop the server, close every connected client and delete both files.
+
+use std::io;
+use std::time::{Duration, Instant};
+
+use cadcraft_mcp::control_token;
+use cadcraft_ui_egui::{CadApp, Source};
+
+use crate::control_server::{self, Started};
+
+/// How long after a failure to start the server the next try waits.
+const RETRY: Duration = Duration::from_secs(10);
+
+/// The agent server of one app.
+pub(crate) struct AgentHost {
+    stage: &'static str,
+    running: Option<Started>,
+    /// A failed start is tried again after a while, not every frame.
+    retry_at: Option<Instant>,
+}
+
+impl AgentHost {
+    pub(crate) fn new(stage: &'static str) -> Self {
+        Self { stage, running: None, retry_at: None }
+    }
+
+    /// The port the agent server listens on, while it runs.
+    pub(crate) fn port(&self) -> Option<u16> {
+        self.running.as_ref().map(|s| s.port)
+    }
+
+    /// Make the server match `on`: start it (a new random port, a new token, a new discovery
+    /// file) or stop it. Called every frame; cheap when nothing changes.
+    pub(crate) fn apply(&mut self, cad: &mut CadApp, ctx: &egui::Context, on: bool) {
+        match (on, self.running.is_some()) {
+            (true, false) => {
+                if self.retry_at.is_some_and(|at| Instant::now() < at) {
+                    return;
+                }
+                match self.start(cad, ctx) {
+                    Ok(()) => {
+                        self.retry_at = None;
+                        log::info!("the coding-agent connection is on (port {})", self.port().unwrap_or(0));
+                    }
+                    Err(e) => {
+                        log::error!("the coding-agent connection could not start: {e}");
+                        self.retry_at = Some(Instant::now() + RETRY);
+                    }
+                }
+            }
+            (false, true) => self.stop(cad),
+            (false, false) => self.retry_at = None,
+            (true, true) => {}
+        }
+    }
+
+    /// "Reset access": every connected agent is dropped and the token is replaced (the new
+    /// server is on a new port, so an old token is good for nothing).
+    // Task 11's panel button calls this; until it exists only the tests do, so it is test-only.
+    #[cfg(test)]
+    pub(crate) fn reset_access(&mut self, cad: &mut CadApp, ctx: &egui::Context) {
+        if self.running.is_none() {
+            return;
+        }
+        self.stop(cad);
+        if let Err(e) = self.start(cad, ctx) {
+            log::error!("the coding-agent connection did not come back after a reset: {e}");
+            self.retry_at = Some(Instant::now() + RETRY);
+        }
+    }
+
+    fn start(&mut self, cad: &mut CadApp, ctx: &egui::Context) -> io::Result<()> {
+        let (started, requests) = control_server::listen(0, ctx.clone(), Source::Agent)?;
+        let port = started.port;
+        let written =
+            control_token::Discovery::for_port(port, env!("CARGO_PKG_VERSION")).and_then(|d| control_token::write_discovery(self.stage, &d));
+        if let Err(e) = written {
+            started.stop();
+            control_token::revoke(port);
+            return Err(e);
+        }
+        cad.set_agent_control(Some(requests));
+        self.running = Some(started);
+        Ok(())
+    }
+
+    /// Stop the server: no new client, the connected ones closed, both files deleted, and the app
+    /// stops reading its queue.
+    pub(crate) fn stop(&mut self, cad: &mut CadApp) {
+        cad.set_agent_control(None);
+        self.shut();
+    }
+
+    fn shut(&mut self) {
+        if let Some(started) = self.running.take() {
+            started.stop();
+            control_token::revoke(started.port);
+            control_token::remove_discovery(self.stage);
+        }
+    }
+}
+
+impl Drop for AgentHost {
+    /// Leaving the app (the window's exit hook, or the end of the process where it runs) takes
+    /// the files with it.
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
+
+/// The control port a launch really uses. `--control` and `CADCRAFT_CONTROL_PORT` open an
+/// unauthenticated-by-sign-in door that exists for debug builds and tests; a shipped (release)
+/// build ignores them, so the only way in on a shipped app is the agent switch.
+pub(crate) fn effective_control_port(requested: Option<u16>, release: bool) -> (Option<u16>, Option<&'static str>) {
+    match (requested, release) {
+        (Some(_), true) => (None, Some("the control port option is ignored in this build; coding agents connect through the agent switch")),
+        (port, _) => (port, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Mutex;
+
+    use cadcraft_engine::Session;
+    use cadcraft_ui_egui::Services;
+
+    /// The tests share the real per-stage files, so they run one at a time and put back what was
+    /// there.
+    static FILES: Mutex<()> = Mutex::new(());
+
+    struct Guard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        saved: Option<Vec<u8>>,
+    }
+
+    fn guard() -> Guard {
+        let lock = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let saved = control_token::discovery_path("dev").ok().and_then(|p| std::fs::read(p).ok());
+        control_token::remove_discovery("dev");
+        Guard { _lock: lock, saved }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            control_token::remove_discovery("dev");
+            if let (Some(bytes), Ok(path)) = (self.saved.take(), control_token::discovery_path("dev")) {
+                let _ = std::fs::write(path, bytes);
+            }
+        }
+    }
+
+    fn cad() -> CadApp {
+        CadApp::new(Session::empty(), Services::default())
+    }
+
+    #[test]
+    fn agent_server_binds_an_ephemeral_loopback_port() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let (mut a, mut b) = (AgentHost::new("dev"), AgentHost::new("dev"));
+        a.apply(&mut cad, &ctx, true);
+        let port = a.port().expect("it started");
+        assert_ne!(port, 0);
+        // Loopback only: the listener's own address.
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
+        let d = control_token::read_discovery("dev").unwrap();
+        assert_eq!(d.port, port);
+        // A second one gets another port, not a fixed one.
+        b.apply(&mut cad, &ctx, true);
+        assert_ne!(b.port(), Some(port));
+        b.stop(&mut cad);
+        a.stop(&mut cad);
+    }
+
+    #[test]
+    fn discovery_file_is_private_and_removed_on_switch_off_and_exit() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let mut host = AgentHost::new("dev");
+        host.apply(&mut cad, &ctx, true);
+        let path = control_token::discovery_path("dev").unwrap();
+        let port = host.port().unwrap();
+        assert!(path.exists() && control_token::token_path(port).unwrap().exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for p in [&path, &control_token::token_path(port).unwrap()] {
+                assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o077, 0, "{}", p.display());
+            }
+        }
+        // The switch goes off: both files go, and nothing listens.
+        host.apply(&mut cad, &ctx, false);
+        assert!(!path.exists() && !control_token::token_path(port).unwrap().exists());
+        assert!(host.port().is_none());
+        // On again, then the app exits (the host is dropped): the files go with it.
+        host.apply(&mut cad, &ctx, true);
+        let port = host.port().unwrap();
+        assert!(path.exists());
+        drop(host);
+        assert!(!path.exists() && !control_token::token_path(port).unwrap().exists());
+    }
+
+    #[test]
+    fn reset_access_rotates_the_token_and_drops_clients() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let mut host = AgentHost::new("dev");
+        host.apply(&mut cad, &ctx, true);
+        let (old_port, old_token) = (host.port().unwrap(), control_token::read(host.port().unwrap()).unwrap());
+        let mut client = TcpStream::connect(("127.0.0.1", old_port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // The client is connected and past the check: its request waits in the app's queue.
+        writeln!(client, "{}", serde_json::json!({"id": 1, "method": "ping", "token": old_token})).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+
+        host.reset_access(&mut cad, &ctx);
+        let new_port = host.port().expect("it came back");
+        let new_token = control_token::read(new_port).unwrap();
+        assert_ne!(new_token, old_token, "the token was not replaced");
+        assert_eq!(control_token::read_discovery("dev").unwrap().port, new_port);
+        // The old client was dropped: its connection ends.
+        let mut rest = Vec::new();
+        let ended = BufReader::new(&client).read_until(0, &mut rest).map(|_| true).or_else(|e| match e.kind() {
+            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe => Ok::<bool, std::io::Error>(true),
+            _ => Ok(false),
+        });
+        assert!(ended.unwrap(), "the old client stayed connected");
+        let mut byte = [0u8; 1];
+        assert!(matches!(client.read(&mut byte), Ok(0) | Err(_)));
+        // The old token file is gone (it belonged to the old port), and the old token opens nothing.
+        if new_port != old_port {
+            assert!(control_token::read(old_port).is_err());
+            assert!(TcpStream::connect(("127.0.0.1", old_port)).is_err(), "the old port still listens");
+        }
+        host.stop(&mut cad);
+    }
+
+    #[test]
+    fn release_build_ignores_the_control_flag() {
+        assert_eq!(effective_control_port(Some(5000), true).0, None);
+        assert!(effective_control_port(Some(5000), true).1.is_some());
+        assert_eq!(effective_control_port(Some(5000), false), (Some(5000), None));
+        assert_eq!(effective_control_port(None, true), (None, None));
+    }
+}

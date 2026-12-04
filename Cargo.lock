@@ -2113,6 +2113,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craneye-cad-mcp"
+version = "0.21.0"
+dependencies = [
+ "cadcraft-mcp",
+ "serde_json",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

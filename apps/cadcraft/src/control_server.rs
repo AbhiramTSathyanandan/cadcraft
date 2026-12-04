@@ -9,10 +9,10 @@
 //! blocked on a write.
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cadcraft_ui_egui::{ControlRequest, Source};
@@ -71,29 +71,86 @@ pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
 // craneye: the same server for any source: a server made for a coding agent passes
 // `Source::Agent`, and every request it queues is the agent's.
 fn start_as(port: u16, ctx: egui::Context, source: Source) -> Receiver<ControlRequest> {
-    match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => {
-            // Loopback TCP cannot tell local users apart, so issue an unguessable per-session
-            // token in an owner-only file and require it on every request (CWE-306). A client
-            // (the MCP bridge) reads it from the file, which needs the desktop user's filesystem
-            // access; another local account cannot.
-            let token = match cadcraft_mcp::control_token::issue(port) {
-                Ok(t) => Arc::new(t),
-                Err(e) => {
-                    log::error!("control server not started: could not write the control token: {e}");
-                    return sync_channel::<ControlRequest>(0).1;
-                }
-            };
-            if let Ok(path) = cadcraft_mcp::control_token::token_path(port) {
-                log::info!("control server listening on 127.0.0.1:{port} (token in {})", path.display());
-            }
-            serve_listener(l, Limits { source, ..Limits::default() }, ctx, token)
-        }
+    match listen(port, ctx, source) {
+        Ok((_, requests)) => requests,
         Err(e) => {
-            log::error!("control server failed to bind 127.0.0.1:{port}: {e}");
+            log::error!("control server not started: {e}");
             sync_channel::<ControlRequest>(0).1
         }
     }
+}
+
+/// A running control server that can be stopped (craneye: the coding-agent server comes and goes
+/// with its switch; the person's own `--control` server never stops).
+pub struct Started {
+    /// The port it listens on (`127.0.0.1` only): the bound one when asked for port 0.
+    pub port: u16,
+    stop: Arc<Stop>,
+}
+
+impl Started {
+    /// Stop accepting, close every connected client, and drop the request queue's sender.
+    pub fn stop(&self) {
+        self.stop.trigger();
+    }
+}
+
+/// What stopping a server needs: a flag the accept loop reads, the connections to close, and the
+/// address to touch so a blocked accept wakes up.
+struct Stop {
+    stopped: AtomicBool,
+    conns: Mutex<Vec<(u64, TcpStream)>>,
+    next: AtomicUsize,
+    wake: Option<SocketAddr>,
+}
+
+impl Stop {
+    fn new(wake: Option<SocketAddr>) -> Arc<Self> {
+        Arc::new(Self { stopped: AtomicBool::new(false), conns: Mutex::new(Vec::new()), next: AtomicUsize::new(0), wake })
+    }
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+    fn trigger(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let conns = std::mem::take(&mut *self.conns.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (_, c) in conns {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(addr) = self.wake {
+            let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(500));
+        }
+    }
+    /// Remember `stream` so a stop can close it; the id is given back to [`Stop::forget`].
+    fn track(&self, stream: &TcpStream) -> Option<u64> {
+        let id = self.next.fetch_add(1, Ordering::SeqCst) as u64;
+        let clone = stream.try_clone().ok()?;
+        self.conns.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, clone));
+        Some(id)
+    }
+    fn forget(&self, id: u64) {
+        self.conns.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(i, _)| *i != id);
+    }
+}
+
+/// Bind `127.0.0.1:port` (0 picks a free port), issue a fresh token for the bound port, and serve.
+pub fn listen(port: u16, ctx: egui::Context, source: Source) -> std::io::Result<(Started, Receiver<ControlRequest>)> {
+    let listener =
+        TcpListener::bind(("127.0.0.1", port)).map_err(|e| std::io::Error::new(e.kind(), format!("failed to bind 127.0.0.1:{port}: {e}")))?;
+    let addr = listener.local_addr()?;
+    let port = addr.port();
+    // Loopback TCP cannot tell local users apart, so issue an unguessable per-session
+    // token in an owner-only file and require it on every request (CWE-306). A client
+    // (the MCP bridge) reads it from the file, which needs the desktop user's filesystem
+    // access; another local account cannot.
+    let token =
+        cadcraft_mcp::control_token::issue(port).map_err(|e| std::io::Error::new(e.kind(), format!("could not write the control token: {e}")))?;
+    if let Ok(path) = cadcraft_mcp::control_token::token_path(port) {
+        log::info!("control server listening on 127.0.0.1:{port} (token in {})", path.display());
+    }
+    let stop = Stop::new(Some(addr));
+    let requests = serve_listener_with(listener, Limits { source, ..Limits::default() }, ctx, Arc::new(token), Arc::clone(&stop));
+    Ok((Started { port, stop }, requests))
 }
 
 /// How long the accepting thread waits after a failed accept. Accepting can keep failing, for
@@ -107,9 +164,15 @@ fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>, mut wait: imp
 }
 
 /// Accept connections on `listener` under `limits`; requests arrive on the returned receiver.
+#[cfg(test)]
 fn serve_listener(listener: TcpListener, limits: Limits, ctx: egui::Context, token: Arc<String>) -> Receiver<ControlRequest> {
+    serve_listener_with(listener, limits, ctx, token, Stop::new(None))
+}
+
+// craneye: the same, stoppable through `stop`.
+fn serve_listener_with(listener: TcpListener, limits: Limits, ctx: egui::Context, token: Arc<String>, stop: Arc<Stop>) -> Receiver<ControlRequest> {
     let (tx, rx) = sync_channel::<ControlRequest>(limits.queue.max(1));
-    std::thread::spawn(move || accept_loop(listener, tx, ctx, limits, token));
+    std::thread::spawn(move || accept_loop(listener, tx, ctx, limits, token, stop));
     rx
 }
 
@@ -124,10 +187,14 @@ impl Drop for Slot {
 }
 
 /// Accept clients within the connection limit and give each worker the same session token.
-fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui::Context, limits: Limits, token: Arc<String>) {
+fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui::Context, limits: Limits, token: Arc<String>, stop: Arc<Stop>) {
     let open = Arc::new(AtomicUsize::new(0));
     let budget = Budget::new(limits.total_bytes);
     for mut stream in accepted(listener.incoming(), || std::thread::sleep(ACCEPT_RETRY)) {
+        // craneye: stopped (the wake-up connection, or a client that raced the stop): leave.
+        if stop.is_stopped() {
+            break;
+        }
         let _ = stream.set_write_timeout(Some(limits.write_timeout));
         if open.fetch_add(1, Ordering::SeqCst) >= limits.max_clients {
             open.fetch_sub(1, Ordering::SeqCst);
@@ -139,9 +206,18 @@ fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui:
         let ctx = ctx.clone();
         let token = Arc::clone(&token);
         let budget = budget.clone();
+        let tracked = stop.track(&stream);
+        let stop = Arc::clone(&stop);
         let _ = std::thread::Builder::new().spawn(move || {
             let _slot = slot;
+            // A stop that came between the accept and the tracking closes this one too.
+            if stop.is_stopped() {
+                return;
+            }
             serve(stream, &tx, &ctx, limits, &token, budget);
+            if let Some(id) = tracked {
+                stop.forget(id);
+            }
         });
     }
 }

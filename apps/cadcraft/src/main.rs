@@ -15,6 +15,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 #[cfg(any(target_os = "macos", test))]
+mod agent_host; // craneye: the coding agent's loopback server and its discovery file
 mod apple_events;
 #[cfg(test)]
 mod build_channel;
@@ -531,6 +532,8 @@ fn main() -> eframe::Result {
     } else {
         control_port
     };
+    // craneye: a shipped build has no `--control`: coding agents come in through the agent switch.
+    let (control_port, ignored) = agent_host::effective_control_port(control_port, !cfg!(debug_assertions));
     // The log file lives under the settings directory; opened after the arguments, so `--version`
     // leaves no file behind. Records logged until now are written to it first.
     if let Some(logger) = logger {
@@ -542,6 +545,9 @@ fn main() -> eframe::Result {
                 log::warn!("no log file: no settings directory (an empty CADCRAFT_CONFIG_DIR turns it off)");
             }
         }
+    }
+    if let Some(note) = ignored {
+        log::warn!("{note}");
     }
     // A launch that only names files hands them to the CADCraft already running and exits.
     let handed = single_instance::absolute(&files);

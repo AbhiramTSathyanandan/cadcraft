@@ -50,6 +50,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("account", Class::Exempt), // craneye: native-only sign-in crate; kept out of the wasm check
     // apps and tooling
     ("cadcraft", Class::Exempt),
+    ("craneye-cad-mcp", Class::Exempt), // craneye: the coding-agent launcher (console program)
     ("cli", Class::Exempt),
     ("web", Class::Exempt),
     ("xtask", Class::Exempt),

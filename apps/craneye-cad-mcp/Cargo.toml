@@ -1,0 +1,23 @@
+[package]
+name = "craneye-cad-mcp"
+description = "Craneye CAD coding-agent launcher: stdio MCP to the signed-in Craneye CAD app on this computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "craneye_cad_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "craneye-cad-mcp"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The MCP server, the Craneye profile and the remote backend. No drawing session is ever made here.
+cadcraft-mcp = { workspace = true }
+serde_json = { workspace = true }
