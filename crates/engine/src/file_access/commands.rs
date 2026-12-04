@@ -570,6 +570,9 @@ pub const NO_FILES: &[&str] = &[
     "lift.titleblock.a3",
     "lift.titleblock.a1",
     "lift.underlay.scale",
+    // craneye: lift.plan.validate and lift.plan.draw (cmd/lift/plan): a plan as data, no path.
+    "lift.plan.validate",
+    "lift.plan.draw",
 ];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force everything may.

@@ -19,6 +19,7 @@ pub(crate) mod follow;
 mod grip;
 mod parts;
 mod place;
+mod plan;
 mod radius;
 mod rig;
 mod titleblock;
@@ -77,6 +78,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(dim::specs());
     v.extend(titleblock::specs());
     v.extend(underlay::specs());
+    v.extend(plan::specs());
     v
 }
 

@@ -12,6 +12,7 @@ workspace = true
 cadcraft-geom = { workspace = true }
 cadcraft-color = { workspace = true }
 cadcraft-doc = { workspace = true }
+cadcraft-liftplan = { workspace = true } # craneye: the lift-plan file format
 craft-mime = { workspace = true }
 craft-dxf = { workspace = true }
 craft-csv = { workspace = true }

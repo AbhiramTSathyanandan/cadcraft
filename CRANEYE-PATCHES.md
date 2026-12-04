@@ -257,3 +257,7 @@ UI polish (2026-12-02): metric new drawings, placement in view, dialogs.
 | `xtask/src/layers.rs` (Task 1) | `("liftplan", Class::Layer(0))` in `TABLE`; the intra-layer chain `geom` → `lift` → `liftplan` | The lift-plan crate sits on `lift` at L0 and is in the wasm set. |
 | `ATTRIBUTION.md` (Task 1) | Rows for the lift-plan schema and the three example files | Craneye's own files; listed so their provenance is recorded. |
 | `crates/engine/src/file_access/commands.rs` (Agent MCP, after pair A) | `lift.rig`, `lift.zone*`, `lift.dim*`, `lift.titleblock*`, `lift.underlay.scale` in `NO_FILES` | Phases 3-5 registered them without classifying them, so `every_command_is_classified` failed; none reads or writes a file. |
+| `crates/engine/Cargo.toml` (Task 3) | Dependency `cadcraft-liftplan = { workspace = true }`, marked `# craneye:` | `lift.plan.validate` and `lift.plan.draw` read and check lift-plan files. |
+| `crates/engine/tests/it/main.rs` (Task 3) | `mod lift_plan;` (the tests of the two commands, new file) | One integration binary per crate. |
+| `crates/engine/src/file_access/commands.rs` (Task 3) | `lift.plan.validate`, `lift.plan.draw` in `NO_FILES` | A plan arrives as data, not as a path; every registered command must be classified. |
+| `crates/ui-egui/src/i18n/zh.tsv` (Task 3) | Chinese labels for "Validate Lift Plan" and "Draw Lift Plan" | Every command label must be in the Chinese catalog. |

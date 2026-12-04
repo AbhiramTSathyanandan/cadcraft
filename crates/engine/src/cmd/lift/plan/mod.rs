@@ -1,0 +1,99 @@
+//! `lift.plan.validate` and `lift.plan.draw`: a Craneye lift-plan file checked, or drawn as a
+//! whole sheet in one command and one undo step.
+//!
+//! The file is the engineer's (`cadcraft_liftplan`): its figures are drawn as typed and never
+//! computed with. The sheet is built only from the registered lift commands, run inside this one
+//! (`lift.place`, `lift.set`, `lift.radius`, `lift.rig`, `lift.attach`, `lift.zone`, `lift.dim`,
+//! `lift.titleblock`, `text`), so it is drawn exactly as a person would draw it by hand, and a
+//! failure anywhere puts the drawing back as it was.
+
+mod draw;
+mod sheet;
+pub(crate) mod store;
+
+use cadcraft_liftplan::{DISCLAIMER, LiftPlan, Problem};
+use serde_json::{Value, json};
+
+use super::{CommandSpec, bad};
+use crate::{Result, Session};
+
+const VALIDATE: &str = "lift.plan.validate";
+const DRAW: &str = "lift.plan.draw";
+
+pub(crate) fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new(VALIDATE, "Validate Lift Plan", run_validate)
+            .params(
+                "{plan: a Craneye lift plan as an object | text: the same plan as JSON text} → {ok, errors: [{code, pointer, \
+                 message}], warnings, summary: {cranes, loads, stages}, disclaimer}. Checks the plan without drawing anything: \
+                 every error, each with the JSON pointer of its place in the plan",
+            )
+            .noundo(),
+        CommandSpec::new(DRAW, "Draw Lift Plan", run_draw).params(
+            "{plan: a Craneye lift plan as an object | text: the same plan as JSON text, replace?: true (default) | false} → {ok, \
+             planId, layout, handles: {cranes: {craneId: {stageId: {elevation, plan}}}, loads, rigging, site, zones, dims, \
+             titleBlock}, warnings, overwritten, disclaimer} or {ok: false, errors}. Draws the whole sheet in one undo step: each \
+             crane in plan at its site position and in elevation once per stage, loads and rigging on the hooks, site objects, zones, \
+             dimensions and the title block. Drawing the same plan id again replaces what it drew before (overwritten lists what \
+             had been changed by hand); anything else in the drawing is left alone. An invalid plan draws nothing",
+        ),
+    ]
+}
+
+/// The file the request carries: `plan` (an object) or `text` (JSON text), read and checked.
+fn read(cmd: &str, p: &Value) -> Result<std::result::Result<LiftPlan, Vec<Problem>>> {
+    let bytes = match (p.get("plan"), p.get("text")) {
+        (Some(plan), None) => serde_json::to_vec(plan).map_err(|e| bad(cmd, format!("`plan` could not be read: {e}")))?,
+        (None, Some(Value::String(t))) => t.clone().into_bytes(),
+        (None, Some(_)) => return Err(bad(cmd, "`text` must be the lift-plan file as JSON text")),
+        (Some(_), Some(_)) => return Err(bad(cmd, "give the file once: `plan` (an object) or `text` (JSON text), not both")),
+        (None, None) => return Err(bad(cmd, "`plan` (the lift-plan file as an object) or `text` (as JSON text) is required")),
+    };
+    Ok(cadcraft_liftplan::parse(&bytes))
+}
+
+fn refused(errors: &[Problem]) -> Value {
+    json!({ "ok": false, "errors": errors, "warnings": [], "disclaimer": DISCLAIMER })
+}
+
+fn run_validate(_s: &mut Session, p: &Value) -> Result<Value> {
+    Ok(match read(VALIDATE, p)? {
+        Err(errors) => refused(&errors),
+        Ok(plan) => json!({
+            "ok": true,
+            "errors": [],
+            "warnings": [],
+            "summary": { "cranes": plan.cranes.len(), "loads": plan.loads.len(), "stages": plan.stages.len() },
+            "disclaimer": DISCLAIMER,
+        }),
+    })
+}
+
+fn run_draw(s: &mut Session, p: &Value) -> Result<Value> {
+    let replace = match p.get("replace") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad(DRAW, "`replace` must be true or false")),
+    };
+    let plan = match read(DRAW, p)? {
+        Err(errors) => return Ok(refused(&errors)),
+        Ok(plan) => plan,
+    };
+    let text = serde_json::to_string(&plan).map_err(|e| bad(DRAW, format!("the plan could not be kept: {e}")))?;
+    let saved = s.state()?.doc.clone();
+    let space = s.space();
+    match draw::draw(s, &plan, &text, replace) {
+        Ok(v) => Ok(v),
+        Err(problem) => {
+            s.state_mut()?.doc = saved;
+            if s.space() != space {
+                let name = match &space {
+                    cadcraft_doc::Space::Model => "Model".to_string(),
+                    cadcraft_doc::Space::Paper(n) => n.clone(),
+                };
+                let _ = crate::find_command("layout.set").map(|c| (c.run)(s, &json!({ "name": name })));
+            }
+            Ok(refused(&[problem]))
+        }
+    }
+}

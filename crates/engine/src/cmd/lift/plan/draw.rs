@@ -1,0 +1,723 @@
+//! Drawing a whole lift plan: the steps, in order, each one a registered lift command run inside
+//! `lift.plan.draw`, so the sheet is exactly what a person would draw by hand and the whole thing
+//! is one undo step.
+//!
+//! Order: the site and every stage's cranes, loads and rigging in plan at the site's own
+//! coordinates; then, left of the plan, an elevation for every crane in every stage with its
+//! ground line and caption; zones and dimensions; the plan's file kept in marker points; the title
+//! block last, so its viewport shows everything. Everything drawn is tagged (`store::APP`) with the
+//! plan's id, so drawing the same plan again removes exactly that and draws it afresh.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadcraft_doc::lift::{LiftParams, View, anchors, metres_scale};
+use cadcraft_doc::{Common, EntityKind, Handle, Point, Space, set_xdata_app};
+use cadcraft_geom::Vec3;
+use cadcraft_liftplan::{Crane, DISCLAIMER, LiftPlan, Load, Paper, Pose, Problem, Rigging};
+use serde_json::{Map, Value, json};
+
+use super::sheet::{self, CAPTION_H_M, CAPTION_LIFT_M, MARGIN_M};
+use super::store;
+use crate::Session;
+
+type R<T> = std::result::Result<T, Problem>;
+
+fn fail(code: &'static str, pointer: &str, e: impl std::fmt::Display) -> Problem {
+    Problem::new(code, pointer, e.to_string())
+}
+
+fn word<T: serde::Serialize>(t: &T) -> String {
+    serde_json::to_value(t).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// The layer a stage's crane objects are drawn on.
+fn stage_layer(stage_id: &str) -> String {
+    format!("LIFT-STAGE-{stage_id}")
+}
+
+fn rigging_for<'p>(plan: &'p LiftPlan, crane_id: &str, load_id: &str) -> Option<&'p Rigging> {
+    plan.rigging.iter().find(|r| r.crane == crane_id && r.load == load_id)
+}
+
+fn load_named<'p>(plan: &'p LiftPlan, id: &str) -> Option<&'p Load> {
+    plan.loads.iter().find(|l| l.id == id)
+}
+
+struct Ctx<'a> {
+    s: &'a mut Session,
+    plan: &'a LiftPlan,
+    k: f64,
+    /// Every entity this plan drew: handle, role, source pointer.
+    tracked: Vec<(Handle, String, String)>,
+    warnings: Vec<Value>,
+    /// crane id → stage id → (elevation, plan).
+    cranes: BTreeMap<String, BTreeMap<String, (Option<Handle>, Option<Handle>)>>,
+    loads: Vec<Value>,
+    rigging: Vec<Value>,
+    site: Map<String, Value>,
+    zones: Vec<Value>,
+    dims: Vec<Value>,
+}
+
+pub(super) fn draw(s: &mut Session, plan: &LiftPlan, text: &str, replace: bool) -> R<Value> {
+    let k = metres_scale(s.doc().map_err(|e| fail("draw_failed", "", e))?.header.i64("INSUNITS", 0));
+    if !(k.is_finite() && k > 0.0) {
+        return Err(fail("draw_failed", "", "the drawing's units have no length"));
+    }
+    let mut c = Ctx {
+        s,
+        plan,
+        k,
+        tracked: Vec::new(),
+        warnings: Vec::new(),
+        cranes: BTreeMap::new(),
+        loads: Vec::new(),
+        rigging: Vec::new(),
+        site: Map::new(),
+        zones: Vec::new(),
+        dims: Vec::new(),
+    };
+    c.run(text, replace)
+}
+
+impl Ctx<'_> {
+    fn doc(&self) -> R<&cadcraft_doc::Drawing> {
+        self.s.doc().map_err(|e| fail("draw_failed", "", e))
+    }
+
+    /// Runs command `id`; every entity it makes is tracked under `role` and `pointer`.
+    fn cmd(&mut self, id: &str, params: Value, role: &str, pointer: &str) -> R<Value> {
+        let before = store::handles(self.doc()?);
+        let spec = crate::cmd::find_command(id).ok_or_else(|| fail("draw_failed", pointer, format!("no command {id}")))?;
+        let r = (spec.run)(self.s, &params).map_err(|e| fail("draw_failed", pointer, format!("{id}: {e}")))?;
+        let made: Vec<Handle> = store::entities(self.doc()?).filter(|e| !before.contains(&e.handle)).map(|e| e.handle).collect();
+        self.tracked.extend(made.into_iter().map(|h| (h, role.to_string(), pointer.to_string())));
+        Ok(r)
+    }
+
+    fn handle(r: &Value, key: &str, pointer: &str) -> R<Handle> {
+        r.get(key)
+            .and_then(Value::as_str)
+            .and_then(Handle::parse_hex)
+            .ok_or_else(|| fail("draw_failed", pointer, format!("a command gave no `{key}`")))
+    }
+
+    fn inspect(&mut self, h: Handle, pointer: &str) -> R<Value> {
+        let spec = crate::cmd::find_command("lift.inspect").ok_or_else(|| fail("draw_failed", pointer, "no command lift.inspect"))?;
+        (spec.run)(self.s, &json!({ "handle": h.hex() })).map_err(|e| fail("draw_failed", pointer, e))
+    }
+
+    fn params_of(&self, h: Handle) -> Option<LiftParams> {
+        self.s.doc().ok()?.lift_of(h).cloned()
+    }
+
+    /// Puts `h` on `layer`.
+    fn on_layer(&mut self, h: Handle, layer: &str, pointer: &str) -> R<()> {
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", pointer, e))?;
+        d.ensure_layer(layer);
+        d.modify_entity(h, |e| e.common.layer = layer.to_string()).map_err(|e| fail("draw_failed", pointer, e))
+    }
+
+    /// The layer of stage `index`: later stages dashed when the drawing has a dashed linetype.
+    fn make_stage_layer(&mut self, name: &str, later: bool) {
+        if let Ok(d) = self.s.doc_mut() {
+            d.ensure_layer(name);
+            let dashed = later && d.linetype("DASHED").is_some();
+            if let Some(l) = d.layer_mut(name) {
+                l.linetype = if dashed { "DASHED".into() } else { "Continuous".into() };
+            }
+        }
+    }
+
+    fn run(&mut self, text: &str, replace: bool) -> R<Value> {
+        let plan = self.plan;
+        let id = plan.id.clone();
+        // What the plan drew before.
+        let d = self.doc()?;
+        let drawn_before: Vec<Handle> = store::entities(d).filter(|e| store::tag_of(e).is_some_and(|(p, _, _)| p == id)).map(|e| e.handle).collect();
+        if !drawn_before.is_empty() && !replace {
+            return Err(Problem::new("plan_exists", "/id", format!("a plan \"{id}\" is already drawn here; draw it with `replace` to redraw it")));
+        }
+        let overwritten: Vec<String> = drawn_before
+            .iter()
+            .filter_map(|h| d.entity(*h))
+            .filter(|e| store::tag_of(e).is_some_and(|(_, role, print)| role != "data" && print != store::fingerprint(d, e)))
+            .map(|e| e.handle.hex())
+            .collect();
+        let layout_of_role = |role: &str| {
+            drawn_before
+                .iter()
+                .filter(|h| d.entity(**h).is_some_and(|e| store::tag_of(e).is_some_and(|t| t.1 == role)))
+                .find_map(|h| d.layouts.iter().find(|l| l.entities.iter().any(|e| e.handle == *h)).map(|l| l.name.clone()))
+        };
+        let old_layout = layout_of_role("titleBlock");
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?;
+        for h in &drawn_before {
+            d.remove_entity(*h);
+        }
+        self.cmd("layout.set", json!({ "name": "Model" }), "", "")?;
+
+        self.site()?;
+        self.plan_view()?;
+        self.elevations()?;
+        self.zones_and_dims()?;
+        self.keep_file(text)?;
+        let (layout, title) = self.title_block(old_layout)?;
+        self.tag_everything()?;
+
+        let cranes_json: Map<String, Value> = self
+            .cranes
+            .iter()
+            .map(|(c, st)| {
+                let stages: Map<String, Value> =
+                    st.iter().map(|(sid, (e, p))| (sid.clone(), json!({ "elevation": e.map(|h| h.hex()), "plan": p.map(|h| h.hex()) }))).collect();
+                (c.clone(), Value::Object(stages))
+            })
+            .collect();
+        Ok(json!({
+            "ok": true,
+            "planId": id,
+            "layout": layout,
+            "handles": {
+                "cranes": cranes_json,
+                "loads": self.loads,
+                "rigging": self.rigging,
+                "site": self.site,
+                "zones": self.zones,
+                "dims": self.dims,
+                "titleBlock": title.hex(),
+            },
+            "warnings": self.warnings,
+            "overwritten": overwritten,
+            "disclaimer": DISCLAIMER,
+        }))
+    }
+
+    fn wants(&self, view: &str) -> bool {
+        match &self.plan.sheet {
+            Some(sh) if !sh.views.is_empty() => sh.views.iter().any(|v| word(v) == view),
+            _ => true,
+        }
+    }
+
+    fn site(&mut self) -> R<()> {
+        let Some(site) = self.plan.site.as_ref() else { return Ok(()) };
+        if !self.wants("plan") {
+            return Ok(());
+        }
+        self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?.ensure_layer("LIFT-SITE");
+        for (i, o) in site.objects.iter().enumerate() {
+            let ptr = format!("/site/objects/{i}");
+            let mut params = Map::new();
+            params.insert("kind".into(), json!(word(&o.kind)));
+            params.insert("widthM".into(), json!(o.width_m));
+            if let Some(v) = o.depth_m {
+                params.insert("depthM".into(), json!(v));
+            }
+            if let Some(v) = o.height_m {
+                params.insert("heightM".into(), json!(v));
+            }
+            let r = self.cmd(
+                "lift.place",
+                json!({ "type": "site", "view": "plan", "at": [o.at[0] * self.k, o.at[1] * self.k], "rotation": o.rotation_deg.unwrap_or(0.0), "params": params }),
+                "site",
+                &ptr,
+            )?;
+            let h = Self::handle(&r, "handle", &ptr)?;
+            self.on_layer(h, "LIFT-SITE", &ptr)?;
+            self.site.insert(o.id.clone(), json!(h.hex()));
+            if let Some(label) = &o.label {
+                self.caption(label, o.at[0], o.at[1], &ptr, "siteLabel")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A line of text at site metres `(x, y)` on the captions layer.
+    fn caption(&mut self, text: &str, x: f64, y: f64, pointer: &str, role: &str) -> R<()> {
+        let n = self.tracked.len();
+        self.cmd("text", json!({ "at": [x * self.k, y * self.k], "text": text, "height": CAPTION_H_M * self.k }), role, pointer)?;
+        let made: Vec<Handle> = self.tracked.get(n..).unwrap_or_default().iter().map(|t| t.0).collect();
+        for h in made {
+            self.on_layer(h, "LIFT-PLAN-CAPTIONS", pointer)?;
+        }
+        Ok(())
+    }
+
+    /// The parameters of `c` posed as `pose`, as `lift.place` takes them.
+    fn crane_params(c: &Crane, pose: &Pose) -> Value {
+        let mut p = Map::new();
+        if let Some(v) = pose.slew_deg {
+            p.insert("slewDeg".into(), json!(v));
+        }
+        let mut boom = Map::new();
+        let cfg = c.configuration.as_ref();
+        if let Some(b) = cfg.and_then(|g| g.boom.as_ref()) {
+            boom.insert("lengthM".into(), json!(b.length_m));
+            if let Some(n) = b.sections {
+                boom.insert("sections".into(), json!(n));
+            }
+        }
+        if let Some(v) = pose.boom_angle_deg {
+            boom.insert("angleDeg".into(), json!(v));
+        }
+        if let Some(v) = pose.trolley_m {
+            boom.insert("trolleyM".into(), json!(v));
+        }
+        if !boom.is_empty() {
+            p.insert("boom".into(), Value::Object(boom));
+        }
+        if let Some(j) = cfg.and_then(|g| g.jib.as_ref()) {
+            let mut jib = Map::new();
+            jib.insert("lengthM".into(), json!(j.length_m));
+            if let Some(kind) = j.kind {
+                jib.insert("kind".into(), json!(word(&kind)));
+            }
+            if let Some(v) = pose.jib_offset_deg {
+                jib.insert("offsetDeg".into(), json!(v));
+            }
+            p.insert("jib".into(), Value::Object(jib));
+        }
+        if let Some(w) = cfg.and_then(|g| g.counterweight.as_ref()) {
+            let mut cw = Map::new();
+            if let Some(n) = w.slabs {
+                cw.insert("slabs".into(), json!(n));
+            }
+            if let Some(b) = w.carbody {
+                cw.insert("carbody".into(), json!(b));
+            }
+            if !cw.is_empty() {
+                p.insert("counterweight".into(), Value::Object(cw));
+            }
+        }
+        if let Some(sl) = cfg.and_then(|g| g.superlift.as_ref()) {
+            p.insert("superlift".into(), json!({ "kind": word(&sl.kind) }));
+        }
+        if let Some(o) = cfg.and_then(|g| g.outriggers.as_ref()) {
+            let mut out = Map::new();
+            if let Some(v) = o.position {
+                out.insert("position".into(), json!(word(&v)));
+            }
+            if let Some(v) = o.pad_m {
+                out.insert("padM".into(), json!(v));
+            }
+            if let Some(v) = o.mats {
+                out.insert("mats".into(), json!(v));
+            }
+            if !out.is_empty() {
+                p.insert("outriggers".into(), Value::Object(out));
+            }
+        }
+        if let Some(v) = pose.articulation_deg {
+            p.insert("chassis".into(), json!({ "articulationDeg": v }));
+        }
+        if let Some(Value::Object(d)) = c.dims.as_ref().and_then(|d| serde_json::to_value(d).ok()) {
+            let d: Map<String, Value> = d.into_iter().filter(|(k, v)| !k.starts_with("x-") && !v.is_null()).collect();
+            if !d.is_empty() {
+                p.insert("dims".into(), Value::Object(d));
+            }
+        }
+        Value::Object(p)
+    }
+
+    /// One crane in one stage drawn in plan: placed at its site position and heading, posed by
+    /// the radius where the file gives one, its hook height set.
+    fn plan_crane(&mut self, c: &Crane, stage_ix: usize, m: usize, stage_id: &str) -> R<Handle> {
+        let ptr = format!("/stages/{stage_ix}/cranes/{m}");
+        let Some(sc) = self.plan.stages.get(stage_ix).and_then(|s| s.cranes.get(m)) else {
+            return Err(fail("draw_failed", &ptr, "no such stage entry"));
+        };
+        let pose = &sc.pose;
+        let type_name = word(&c.crane_type);
+        let r = self.cmd(
+            "lift.place",
+            json!({
+                "type": type_name, "view": "plan",
+                "at": [c.position.at[0] * self.k, c.position.at[1] * self.k],
+                "rotation": c.position.heading_deg.unwrap_or(0.0),
+                "params": Self::crane_params(c, pose),
+            }),
+            "crane",
+            &ptr,
+        )?;
+        let h = Self::handle(&r, "handle", &ptr)?;
+        self.on_layer(h, &stage_layer(stage_id), &ptr)?;
+        if let Some(radius) = pose.radius_m {
+            let by_angle = pose.boom_angle_deg.is_some() || pose.trolley_m.is_some();
+            if !by_angle {
+                let spec = crate::cmd::find_command("lift.radius").ok_or_else(|| fail("draw_failed", &ptr, "no command lift.radius"))?;
+                (spec.run)(self.s, &json!({ "handle": h.hex(), "radiusM": radius }))
+                    .map_err(|e| fail("radius_unreachable", &format!("{ptr}/pose/radiusM"), e))?;
+            } else if let Some(p) = self.params_of(h) {
+                // Both given: drawn by the angle (or trolley); the radius is checked, never forced.
+                let got = anchors(&p).radius_m;
+                if (got - radius).abs() > 0.05_f64.max(0.005 * radius.abs()) {
+                    self.warnings.push(json!({
+                        "code": "radius_differs_from_pose",
+                        "pointer": format!("{ptr}/pose"),
+                        "message": format!("the pose's radius is {radius} m but drawn by its angle (or trolley) the hook is at {got:.3} m; drawn as the angle says"),
+                    }));
+                }
+            }
+        }
+        if let Some(height) = pose.hook_height_m {
+            self.hook_height(h, height, &ptr)?;
+        }
+        Ok(h)
+    }
+
+    /// Lowers or raises the hook to `height` metres above the ground, from where the hoist line
+    /// leaves the crane; warns when that is not a drop the crane can make.
+    fn hook_height(&mut self, h: Handle, height: f64, ptr: &str) -> R<()> {
+        let Some(mut p) = self.params_of(h) else { return Ok(()) };
+        p.view = View::Elevation;
+        let hang = anchors(&p).hang.y;
+        let drop = hang - height;
+        if !(0.0..=hang.max(0.0)).contains(&drop) {
+            self.warnings.push(json!({
+                "code": "hook_height_out_of_reach",
+                "pointer": format!("{ptr}/pose/hookHeightM"),
+                "message": format!("the hoist line leaves the crane {hang:.3} m above the ground, so a hook at {height} m is out of reach; the hook is drawn at the nearest height it can have"),
+            }));
+        }
+        self.cmd("lift.set", json!({ "handle": h.hex(), "params": { "hookDropM": drop.max(0.0) } }), "", ptr)?;
+        Ok(())
+    }
+
+    fn hook_world(&mut self, crane: Handle, ptr: &str) -> R<[f64; 2]> {
+        let i = self.inspect(crane, ptr)?;
+        match (i["anchors"]["hook"][0].as_f64(), i["anchors"]["hook"][1].as_f64()) {
+            (Some(x), Some(y)) => Ok([x, y]),
+            _ => Err(fail("draw_failed", ptr, "the crane's hook is not a point in the drawing")),
+        }
+    }
+
+    fn place_load(&mut self, l: &Load, view: &str, at: [f64; 2], ptr: &str) -> R<Handle> {
+        let r = self.cmd(
+            "lift.place",
+            json!({
+                "type": "load", "view": view, "at": at,
+                "params": { "shape": word(&l.shape), "lengthM": l.length_m, "widthM": l.width_m, "heightM": l.height_m, "label": l.label.clone().unwrap_or_default() },
+            }),
+            "load",
+            ptr,
+        )?;
+        Self::handle(&r, "handle", ptr)
+    }
+
+    /// Rigging hung from `crane`'s hook as the file describes it (the first crane's also holds
+    /// `load` by its pick points), placed by hand for a shackle, which `lift.rig` does not make.
+    fn hang_rigging(&mut self, view: &str, crane: Handle, load: Option<Handle>, rg: Option<&Rigging>, ptr: &str) -> R<Handle> {
+        let kind = rg.map(|r| word(&r.kind)).unwrap_or_else(|| "sling2Leg".into());
+        let mut extra = Map::new();
+        if let Some(r) = rg {
+            for (key, v) in [("spreadM", r.spread_m), ("spreadWidthM", r.spread_width_m), ("dropM", r.drop_m)] {
+                if let Some(v) = v {
+                    extra.insert(key.into(), json!(v));
+                }
+            }
+        }
+        let leg = rg.and_then(|r| r.leg_m);
+        let rig = match (load, kind.as_str()) {
+            (Some(load), k) if k != "shackle" => {
+                let mut p = json!({ "crane": crane.hex(), "load": load.hex(), "kind": kind });
+                if let Some(v) = leg {
+                    p["legM"] = json!(v);
+                }
+                let r = self.cmd("lift.rig", p, "rigging", ptr)?;
+                let rig = Self::handle(&r, "rigging", ptr)?;
+                if !extra.is_empty() {
+                    self.cmd("lift.set", json!({ "handle": rig.hex(), "params": extra }), "", ptr)?;
+                }
+                rig
+            }
+            _ => {
+                let hook = self.hook_world(crane, ptr)?;
+                let mut params = extra;
+                params.insert("kind".into(), json!(kind));
+                if let Some(v) = leg {
+                    params.insert("lengthM".into(), json!(v));
+                }
+                let r = self.cmd("lift.place", json!({ "type": "rigging", "view": view, "at": hook, "params": params }), "rigging", ptr)?;
+                let rig = Self::handle(&r, "handle", ptr)?;
+                self.cmd("lift.attach", json!({ "handle": rig.hex(), "to": crane.hex(), "anchor": "hook" }), "", ptr)?;
+                if let Some(load) = load {
+                    self.cmd("lift.attach", json!({ "handle": load.hex(), "to": rig.hex(), "anchor": "bottom" }), "", ptr)?;
+                }
+                rig
+            }
+        };
+        Ok(rig)
+    }
+
+    fn plan_view(&mut self) -> R<()> {
+        if !self.wants("plan") {
+            return Ok(());
+        }
+        let plan = self.plan;
+        for (j, stage) in plan.stages.iter().enumerate() {
+            let layer = stage_layer(&stage.id);
+            self.make_stage_layer(&layer, j > 0);
+            let mut hung: BTreeMap<&str, Handle> = BTreeMap::new();
+            for (m, sc) in stage.cranes.iter().enumerate() {
+                let Some(crane) = plan.cranes.iter().find(|c| c.id == sc.crane) else { continue };
+                let ptr = format!("/stages/{j}/cranes/{m}");
+                let h = self.plan_crane(crane, j, m, &stage.id)?;
+                self.cranes.entry(crane.id.clone()).or_default().entry(stage.id.clone()).or_default().1 = Some(h);
+                let Some(load_id) = sc.load.as_deref() else { continue };
+                let Some(load) = load_named(plan, load_id) else { continue };
+                let rg = rigging_for(plan, &crane.id, load_id);
+                match hung.get(load_id).copied() {
+                    None => {
+                        let hook = self.hook_world(h, &ptr)?;
+                        let lh = self.place_load(load, "plan", hook, &ptr)?;
+                        let rig = self.hang_rigging("plan", h, Some(lh), rg, &ptr)?;
+                        self.on_layer(lh, &layer, &ptr)?;
+                        self.on_layer(rig, &layer, &ptr)?;
+                        self.loads.push(json!({ "handle": lh.hex(), "stage": stage.id, "view": "plan", "crane": crane.id, "load": load_id }));
+                        self.rigging.push(json!({ "handle": rig.hex(), "stage": stage.id, "view": "plan", "crane": crane.id, "load": load_id }));
+                        hung.insert(load_id, lh);
+                    }
+                    Some(_) => {
+                        // A tandem lift: this crane's rigging hangs from its own hook; the load
+                        // is held by the first crane's.
+                        let rig = self.hang_rigging("plan", h, None, rg, &ptr)?;
+                        self.on_layer(rig, &layer, &ptr)?;
+                        self.rigging.push(json!({ "handle": rig.hex(), "stage": stage.id, "view": "plan", "crane": crane.id, "load": load_id }));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn elevations(&mut self) -> R<()> {
+        if !self.wants("elevation") {
+            return Ok(());
+        }
+        let plan = self.plan;
+        // Each elevation to draw: which crane, which stage entry, its crane parameters (from
+        // the plan crane when there is one, else placed afresh below), and its slot.
+        struct Item {
+            j: usize,
+            m: usize,
+            crane_ix: usize,
+            params: LiftParams,
+            bounds: sheet::Bounds,
+        }
+        let mut items: Vec<Item> = Vec::new();
+        let mut order: Vec<(usize, usize, usize)> = Vec::new();
+        for (ci, c) in plan.cranes.iter().enumerate() {
+            for (j, st) in plan.stages.iter().enumerate() {
+                if let Some(m) = st.cranes.iter().position(|sc| sc.crane == c.id) {
+                    order.push((ci, j, m));
+                }
+            }
+        }
+        for (ci, j, m) in order {
+            let Some(crane) = plan.cranes.get(ci) else { continue };
+            let Some(stage) = plan.stages.get(j) else { continue };
+            let ptr = format!("/stages/{j}/cranes/{m}");
+            let existing = self.cranes.get(&crane.id).and_then(|s| s.get(&stage.id)).and_then(|(_, p)| *p);
+            let params = match existing.and_then(|h| self.params_of(h)) {
+                Some(p) => p,
+                None => {
+                    // No plan was drawn (the sheet shows elevations only): pose a crane here.
+                    let h = self.plan_crane(crane, j, m, &stage.id)?;
+                    let p = self.params_of(h).ok_or_else(|| fail("draw_failed", &ptr, "the crane has no parameters"))?;
+                    let d = self.s.doc_mut().map_err(|e| fail("draw_failed", &ptr, e))?;
+                    d.remove_entity(h);
+                    self.tracked.retain(|t| t.0 != h);
+                    p
+                }
+            };
+            let load_half = stage
+                .cranes
+                .get(m)
+                .and_then(|sc| sc.load.as_deref())
+                .and_then(|l| load_named(plan, l))
+                .map_or(0.0, |l| l.length_m.max(l.width_m) / 2.0);
+            let Some(bounds) = sheet::elevation_bounds(&params, load_half) else { continue };
+            items.push(Item { j, m, crane_ix: ci, params, bounds });
+        }
+        // The plan's left edge, in site metres.
+        let mut min_x = f64::INFINITY;
+        for (ci, c) in plan.cranes.iter().enumerate() {
+            let _ = ci;
+            if let Some(p) = items.iter().find(|i| plan.cranes.get(i.crane_ix).is_some_and(|x| x.id == c.id)).map(|i| &i.params) {
+                min_x = min_x.min(c.position.at[0] - sheet::plan_reach(p));
+            }
+        }
+        for o in plan.site.iter().flat_map(|s| s.objects.iter()) {
+            min_x = min_x.min(o.at[0] - o.width_m.hypot(o.depth_m.unwrap_or(o.width_m)) / 2.0);
+        }
+        if !min_x.is_finite() {
+            min_x = 0.0;
+        }
+        let widths: Vec<f64> = items.iter().map(|i| i.bounds.max_x - i.bounds.min_x + 2.0 * MARGIN_M).collect();
+        let starts = sheet::slots(&widths, min_x);
+        self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?.ensure_layer("LIFT-PLAN-CAPTIONS");
+        for ((item, width), left) in items.iter().zip(&widths).zip(&starts) {
+            let Some(crane) = plan.cranes.get(item.crane_ix) else { continue };
+            let Some(stage) = plan.stages.get(item.j) else { continue };
+            let ptr = format!("/stages/{}/cranes/{}", item.j, item.m);
+            let layer = stage_layer(&stage.id);
+            self.make_stage_layer(&layer, item.j > 0);
+            // The crane as the plan drew it, drawn again in elevation, its slew centre placed so
+            // its left-most point is a margin inside the slot.
+            let x = left + MARGIN_M - item.bounds.min_x;
+            let mut body = serde_json::to_value(&item.params.kind).unwrap_or(Value::Null);
+            if let Some(o) = body.as_object_mut() {
+                o.insert("view".into(), json!("elevation"));
+            }
+            let r = self.cmd(
+                "lift.place",
+                json!({ "type": word(&crane.crane_type), "view": "elevation", "at": [x * self.k, 0.0], "params": body }),
+                "crane",
+                &ptr,
+            )?;
+            let h = Self::handle(&r, "handle", &ptr)?;
+            self.on_layer(h, &layer, &ptr)?;
+            self.cranes.entry(crane.id.clone()).or_default().entry(stage.id.clone()).or_default().0 = Some(h);
+            // The ground under it.
+            let gl = self.cmd(
+                "lift.place",
+                json!({ "type": "site", "view": "elevation", "at": [(left + width / 2.0) * self.k, 0.0], "params": { "kind": "groundLine", "widthM": width.max(0.1), "heightM": 0.5 } }),
+                "ground",
+                &ptr,
+            )?;
+            let gh = Self::handle(&gl, "handle", &ptr)?;
+            self.on_layer(gh, "LIFT-SITE", &ptr)?;
+            if let Some(load_id) = stage.cranes.get(item.m).and_then(|sc| sc.load.as_deref())
+                && let Some(load) = load_named(plan, load_id)
+            {
+                let rg = rigging_for(plan, &crane.id, load_id);
+                let hook = self.hook_world(h, &ptr)?;
+                let lh = self.place_load(load, "elevation", hook, &ptr)?;
+                let rig = self.hang_rigging("elevation", h, Some(lh), rg, &ptr)?;
+                self.on_layer(lh, &layer, &ptr)?;
+                self.on_layer(rig, &layer, &ptr)?;
+                self.loads.push(json!({ "handle": lh.hex(), "stage": stage.id, "view": "elevation", "crane": crane.id, "load": load_id }));
+                self.rigging.push(json!({ "handle": rig.hex(), "stage": stage.id, "view": "elevation", "crane": crane.id, "load": load_id }));
+            }
+            let name = crane.label.clone().unwrap_or_else(|| crane.id.clone());
+            let stage_name = stage.name.clone().unwrap_or_else(|| stage.id.clone());
+            self.caption(&format!("{name} \u{b7} Stage: {stage_name}"), left + MARGIN_M, item.bounds.max_y + CAPTION_LIFT_M, &ptr, "caption")?;
+        }
+        Ok(())
+    }
+
+    fn zones_and_dims(&mut self) -> R<()> {
+        let plan = self.plan;
+        let first = plan.stages.first().map(|s| s.id.clone()).unwrap_or_default();
+        for (i, z) in plan.zones.iter().enumerate() {
+            let ptr = format!("/zones/{i}");
+            let stage = z.stage.clone().unwrap_or_else(|| first.clone());
+            let Some(h) = self.cranes.get(&z.crane).and_then(|s| s.get(&stage)).and_then(|(_, p)| *p) else {
+                self.warnings.push(json!({ "code": "zone_needs_plan", "pointer": ptr, "message": "a zone is drawn on the plan, and this sheet shows no plan of that crane in that stage" }));
+                continue;
+            };
+            let mut p = json!({ "crane": h.hex(), "kind": word(&z.kind) });
+            if let Some(m) = z.margin_m {
+                p["marginM"] = json!(m);
+            }
+            let r = self.cmd("lift.zone", p, "zone", &ptr)?;
+            self.zones.push(r["handle"].clone());
+        }
+        for (i, dm) in plan.dimensions.iter().enumerate() {
+            let ptr = format!("/dimensions/{i}");
+            let stage = dm.stage.clone().unwrap_or_else(|| first.clone());
+            let what = word(&dm.what);
+            let in_plan = matches!(what.as_str(), "radius" | "tailSwing");
+            let pair = self.cranes.get(&dm.crane).and_then(|s| s.get(&stage)).copied();
+            let Some(h) = pair.and_then(|(e, p)| if in_plan { p } else { e }) else {
+                self.warnings.push(json!({ "code": "dimension_needs_view", "pointer": ptr, "message": format!("a {what} dimension is drawn on the {}, which this sheet does not show for that crane", if in_plan { "plan" } else { "elevation" }) }));
+                continue;
+            };
+            let r = self.cmd("lift.dim", json!({ "crane": h.hex(), "what": what }), "dimension", &ptr)?;
+            self.dims.push(r["handle"].clone());
+        }
+        Ok(())
+    }
+
+    /// The plan's file kept in the drawing on marker points, so it can be read back, and the
+    /// plan found and replaced later.
+    fn keep_file(&mut self, text: &str) -> R<()> {
+        let id = self.plan.id.clone();
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "", e))?;
+        d.ensure_layer(store::DATA_LAYER);
+        if let Some(l) = d.layer_mut(store::DATA_LAYER) {
+            l.plot = false;
+        }
+        for tags in store::markers(&id, text) {
+            let mut common = Common { layer: store::DATA_LAYER.into(), ..Common::default() };
+            set_xdata_app(&mut common.xdata, store::APP, Some(&tags));
+            d.add(&Space::Model, common, EntityKind::Point(Point { p: Vec3::ZERO, angle: 0.0 })).map_err(|e| fail("draw_failed", "", e))?;
+        }
+        Ok(())
+    }
+
+    fn title_block(&mut self, old_layout: Option<String>) -> R<(String, Handle)> {
+        let plan = self.plan;
+        let paper = match plan.sheet.as_ref().and_then(|s| s.paper) {
+            Some(Paper::A1) => "A1",
+            _ => "A3",
+        };
+        let default = format!("Lift plan {paper}");
+        let layout = match old_layout {
+            Some(n) => n,
+            None if self.doc()?.layout(&default).is_some() => format!("{default} - {}", plan.id),
+            None => default,
+        };
+        let mut values = Map::new();
+        if let Some(t) = &plan.title_block {
+            for (tag, v) in [
+                ("PROJECT", &t.project),
+                ("CLIENT", &t.client),
+                ("TITLE", &t.title),
+                ("DRAWING_NO", &t.drawing_no),
+                ("REVISION", &t.revision),
+                ("SCALE", &t.scale),
+                ("SHEET", &t.sheet),
+                ("DATE", &t.date),
+                ("DRAWN_BY", &t.drawn_by),
+                ("CHECKED_BY", &t.checked_by),
+                ("APPROVED_BY", &t.approved_by),
+            ] {
+                if let Some(v) = v {
+                    values.insert(tag.into(), json!(v));
+                }
+            }
+        }
+        let r = self.cmd("lift.titleblock", json!({ "paper": paper, "layout": layout, "values": values }), "titleBlock", "/titleBlock")?;
+        let h = Self::handle(&r, "handle", "/titleBlock")?;
+        let name = r["layout"].as_str().unwrap_or(&layout).to_string();
+        Ok((name, h))
+    }
+
+    /// Tags everything drawn with the plan's id, role, source pointer and what it looks like now.
+    fn tag_everything(&mut self) -> R<()> {
+        let id = self.plan.id.clone();
+        let mut seen = BTreeSet::new();
+        let tracked: Vec<(Handle, String, String)> = std::mem::take(&mut self.tracked);
+        for (h, role, pointer) in tracked {
+            if !seen.insert(h) {
+                continue;
+            }
+            let print = {
+                let d = self.doc()?;
+                match d.entity(h) {
+                    Some(e) => store::fingerprint(d, e),
+                    None => continue,
+                }
+            };
+            let tags = store::tag(&id, &role, &pointer, &print);
+            self.s
+                .doc_mut()
+                .map_err(|e| fail("draw_failed", "", e))?
+                .modify_entity(h, |e| set_xdata_app(&mut e.common.xdata, store::APP, Some(&tags)))
+                .map_err(|e| fail("draw_failed", &pointer, e))?;
+        }
+        Ok(())
+    }
+}

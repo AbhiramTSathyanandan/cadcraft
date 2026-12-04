@@ -817,6 +817,7 @@ dependencies = [
  "cadcraft-fonts",
  "cadcraft-geom",
  "cadcraft-io",
+ "cadcraft-liftplan",
  "cadcraft-render",
  "craft-csv",
  "craft-docpath",
