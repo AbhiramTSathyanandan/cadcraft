@@ -1263,3 +1263,1235 @@ fn a_lift_plan_command_with_a_path_is_a_file_command_and_without_one_is_not() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+// ---------- security review r2 ----------
+
+/// I3: a request's time is counted from its arrival, not from when its turn at the question comes:
+/// its caller gave up on its own schedule.
+#[test]
+fn a_held_request_is_refused_when_its_budget_from_arrival_is_spent() {
+    io_hooks();
+    let w = folder("arrival-budget");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    r.app_mut().agent.ask.deadline_ms = 600.0;
+    let a = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    let b = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    assert!(ask_visible(&r) && b.try_reply().is_none());
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    r.h.get_by_label("Deny").click();
+    r.h.run_steps(4);
+    assert!(is_not_run(&a.try_reply().expect("A was answered")));
+    // B now has the question, with what is left of its own 600 ms. Wait past it, and press Allow
+    // if the question is still there.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    if let Some(allow) = r.h.query_by_label("Allow") {
+        allow.click();
+    }
+    r.h.run_steps(6);
+    let reply = b.try_reply().expect("B was answered");
+    assert!(is_not_run(&reply), "{reply}");
+    assert!(!w.join("b.dxf").exists(), "B ran after its caller's time was spent");
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// I1: the question is asked where the file is written, so every way of writing one shows it:
+/// by id, by alias, typed, scripted, with dashes, and over the person's own file.
+#[test]
+fn ask_before_save_covers_every_route_to_a_write() {
+    io_hooks();
+    let w = folder("ask-routes");
+    let mut r = rig();
+    assert!(r.app().agent.settings.ask_before_save);
+    with_folders(&mut r, None, Some(&w));
+    person_circle(&mut r, 0);
+    let p = |name: &str| w.join(name).to_string_lossy().into_owned();
+    let typed = |cmd: &str, name: &str| format!("{cmd} {}", json!({"path": p(name)}));
+    let routes: Vec<(&str, Value, &str)> = vec![
+        ("engine.execute", json!({"command": "export", "params": {"path": p("e1.dxf")}}), "e1.dxf"),
+        ("engine.execute", json!({"command": " EXPORT ", "params": {"path": p("e2.dxf")}}), "e2.dxf"),
+        ("engine.execute", json!({"command": "saveas", "params": {"path": p("e3.dxf")}}), "e3.dxf"),
+        ("cmdline.input", json!({"text": typed("export", "t1.dxf")}), "t1.dxf"),
+        ("cmdline.script", json!({"text": format!("{}\n", typed("export", "t2.dxf"))}), "t2.dxf"),
+        ("cmdline.input", json!({"text": typed("  EXPORT", "t3.dxf")}), "t3.dxf"),
+        ("cmdline.input", json!({"text": typed("wblock", "t4.dxf")}), "t4.dxf"),
+        ("cmdline.input", json!({"text": typed("qsave", "t5.dxf")}), "t5.dxf"),
+        ("cmdline.script", json!({"text": format!("circle 9,9 1\n{}\n", typed("export", "t7.dxf"))}), "t7.dxf"),
+    ];
+    let mut bad: Vec<String> = Vec::new();
+    for (method, params, file) in routes {
+        let n = r.entities();
+        let pending = queue(&mut r, method, params.clone());
+        r.h.run_steps(5);
+        if !ask_visible(&r) {
+            bad.push(format!("{method} {params}: no question (reply {:?}, written {})", pending.try_reply(), w.join(file).exists()));
+            continue;
+        }
+        if w.join(file).exists() {
+            bad.push(format!("{method} {params}: the file was written before the answer"));
+        }
+        r.h.get_by_label("Deny").click();
+        r.h.run_steps(4);
+        let reply = pending.try_reply().expect("answered");
+        if !is_not_run(&reply) || w.join(file).exists() || r.entities() != n {
+            bad.push(format!("{method} {params}: after Deny: {reply}, written {}, entities {} -> {}", w.join(file).exists(), n, r.entities()));
+        }
+    }
+    assert!(bad.is_empty(), "{} routes:\n{}", bad.len(), bad.join("\n"));
+    // Allow runs it, once, and the file is there.
+    let pending = queue(&mut r, "cmdline.input", json!({"text": typed("export", "ok.dxf")}));
+    r.h.run_steps(5);
+    assert!(ask_visible(&r));
+    r.h.get_by_label("Allow").click();
+    r.h.run_steps(5);
+    assert_eq!(pending.try_reply().expect("answered")["ok"], json!(true));
+    assert!(w.join("ok.dxf").exists());
+    // The person's own file, inside the folder, saved with no path.
+    let mine = p("mine.dxf");
+    r.app_mut().session.open_drawing(Drawing::new_metric(), "Mine", Some(mine.clone()));
+    let pending = queue(&mut r, "cmdline.input", json!({"text": "qsave"}));
+    r.h.run_steps(5);
+    assert!(ask_visible(&r), "saving the person's own drawing over its file asks too");
+    assert!(!std::path::Path::new(&mine).exists());
+    r.h.get_by_label("Deny").click();
+    r.h.run_steps(4);
+    assert!(is_not_run(&pending.try_reply().expect("answered")));
+    // Ask off: no question.
+    r.app_mut().agent.settings.ask_before_save = false;
+    let reply = r.agent("cmdline.input", json!({"text": typed("export", "free.dxf")}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert!(w.join("free.dxf").exists() && !ask_visible(&r));
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// m2: while the person's command runs, nothing that changes a view, a mode or the drawing gets
+/// in under it; only what reads does.
+#[test]
+fn an_agent_waits_for_the_persons_command_unless_it_only_reads() {
+    let mut r = rig();
+    r.local("cmdline.input", json!({"text": "line"}));
+    assert!(r.app().session.running.is_some());
+    let started = r.app().session.commands_started;
+    for (command, params) in [
+        ("zoom", json!({})),
+        ("zoom.extents", json!({})),
+        ("regen", json!({})),
+        ("select", json!({})),
+        ("ortho", json!({})),
+        ("pan", json!({})),
+        ("layer.new", json!({"name": "A"})),
+        ("circle", json!({"center": [3, 3], "radius": 1})),
+        ("setvar", json!({"name": "CIRCLERAD", "value": 2})),
+    ] {
+        let reply = r.exec(command, params);
+        assert!(is_not_run(&reply) && error_of(&reply) == policy::PERSON_RUNNING, "{command}: {reply}");
+    }
+    for read in ["list", "entities", "status", "getvar"] {
+        let reply = r.exec(read, json!({"name": "CLAYER"}));
+        assert_ne!(error_of(&reply), policy::PERSON_RUNNING, "{read} reads, it may run: {reply}");
+    }
+    assert_eq!(r.agent("drawing.inspect", json!({}))["ok"], json!(true));
+    assert_eq!(r.app().session.running.as_ref().map(|c| c.id.clone()).as_deref(), Some("line"));
+    assert_eq!(r.app().session.commands_started, started);
+    assert_eq!(r.entities(), 0);
+}
+
+/// m3: read-only means it: `dist` stores DISTANCE, so it is not on the list.
+#[test]
+fn read_only_mode_does_not_run_dist() {
+    let mut r = rig();
+    r.app_mut().agent.settings.read_only = true;
+    let reply = r.exec("dist", json!({"p1": [0, 0], "p2": [3, 4]}));
+    assert!(is_not_run(&reply) && error_of(&reply) == policy::READ_ONLY, "{reply}");
+    assert!(!policy::READ_ONLY_COMMANDS.contains(&"dist"));
+}
+
+/// m6: a request that fails changes nothing, the revision included (a drawing that did not change
+/// is not drawn again).
+#[test]
+fn a_refused_or_failed_request_does_not_bump_the_revision() {
+    let mut r = rig();
+    person_circle(&mut r, 0);
+    let rev = |r: &Rig| r.app().session.state().unwrap().revision;
+    let before = rev(&r);
+    for (command, params) in
+        [("circle", json!({"center": "x", "radius": -1})), ("line", json!({"points": "none"})), ("undo", json!({})), ("layer.new", json!({}))]
+    {
+        let reply = r.exec(command, params);
+        assert_eq!(reply["ok"], json!(false), "{command}: {reply}");
+        assert_eq!(rev(&r), before, "{command} moved the revision");
+    }
+    // One that did something and was taken back is another matter: it moves on.
+    assert_eq!(r.exec("circle", json!({"center": [5, 5], "radius": 1}))["ok"], json!(true));
+    assert!(rev(&r) > before);
+}
+
+/// The lock checks each stand on their own: the one when the request arrives, the one when the
+/// queue is gone through, and the one when the question is answered.
+#[test]
+fn each_lock_check_stands_alone() {
+    io_hooks();
+    let w = folder("lock-alone");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let ctx = r.h.ctx.clone();
+    let n = r.entities();
+    // dispatch alone: a request handed straight to the policy while locked.
+    r.app_mut().agent.locked = true;
+    let (req, pending) =
+        ControlRequest::with_source(Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    assert!(req.begin());
+    policy::dispatch(r.app_mut(), &ctx, req);
+    let reply = pending.try_reply().expect("dispatch answered");
+    assert!(is_not_run(&reply) && error_of(&reply) == policy::LOCKED, "{reply}");
+    // tick alone: a request already waiting, the app locks, only the frame's tick runs.
+    r.app_mut().agent.locked = false;
+    let (req, waiting) =
+        ControlRequest::with_source(Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [1, 1], "radius": 1}}));
+    assert!(req.begin());
+    r.app_mut().agent.ask.waiting.push_back((cadcraft_ui_egui::now_ms(), req));
+    r.app_mut().agent.locked = true;
+    cadcraft_ui_egui::agent_ui::tick(r.app_mut(), &ctx);
+    let reply = waiting.try_reply().expect("tick answered the queue");
+    assert!(is_not_run(&reply) && error_of(&reply) == policy::LOCKED, "{reply}");
+    assert_eq!(r.entities(), n, "something ran in a locked app");
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+// ---------- the reviewer's hostile tests (security review r2), folded in ----------
+impl Rig {
+    fn log_mark(&self) -> u64 {
+        self.app().session.log_mark()
+    }
+    fn ran(&self, mark: u64, id: &str) -> bool {
+        let want = format!("Command: {}", id.to_ascii_uppercase());
+        self.app().session.log_since(mark).iter().any(|l| l.starts_with(&want))
+    }
+}
+
+fn files_names() -> Vec<(String, String)> {
+    let mut v = vec![];
+    for spec in cadcraft_engine::command_specs() {
+        if cadcraft_engine::file_access::commands::FILES.contains(&spec.id) {
+            v.push((spec.id.to_string(), spec.id.to_string()));
+            for a in spec.aliases {
+                v.push((spec.id.to_string(), a.to_string()));
+            }
+        }
+    }
+    v
+}
+
+/// Typed forms: which spellings of a FILES-class command start it though the policy let them by.
+#[test]
+fn t1_web_typed_prefix_forms() {
+    let mut r = web_rig();
+    let prefixes = ["", "-_", "_-", "-.", ".-", "-'", "'-", "_'", "'_", "-", "--", "_.", "-_-", "._", "'", "-_.", "__", "..", "-\u{200b}"];
+    let mut bypass: Vec<String> = vec![];
+    for (id, name) in files_names() {
+        // The lift-plan commands that check their path where they read it are allowed by design.
+        if cadcraft_engine::file_access::commands::AGENT_CHECKED_INSIDE.contains(&id.as_str()) {
+            continue;
+        }
+        for p in prefixes {
+            for m in ["cmdline.input", "cmdline.script"] {
+                let text = format!("{p}{name} x.dxf");
+                let mark = r.log_mark();
+                let reply = r.agent(m, json!({"text": text}));
+                r.agent("cmdline.key", json!({"key": "escape"}));
+                let not_run = reply["state"] == json!("not-run");
+                if !not_run && r.ran(mark, &id) {
+                    bypass.push(format!("{m} {text:?} -> started {id}: {reply}"));
+                }
+            }
+        }
+    }
+    for b in bypass.iter().take(40) {
+        println!("BYPASS {b}");
+    }
+    println!("BYPASS COUNT {}", bypass.len());
+    assert!(bypass.is_empty(), "{} bypasses", bypass.len());
+}
+
+#[test]
+fn t2_web_odd_unicode_and_nul() {
+    let mut r = web_rig();
+    let forms = [
+        "ｏｐｅｎ x",
+        "OPEN\u{0}",
+        "op\u{200b}en x",
+        "open\u{a0}x",
+        "ＯＰＥＮ",
+        "\u{212a}",
+        "open\u{2028}x",
+        "o\u{0301}pen",
+        "ΟΠΕΝ x",
+        "οπεν x",
+        "ope\u{3a}n",
+        "OPEN%20x",
+        "\"open\" x",
+        "open\"",
+        "'(open)",
+        "\\open",
+        "^C^C_open",
+        "^C^C-open x",
+        "*open",
+        "+open",
+        "open;",
+        ";open",
+        "  OPEN  x",
+    ];
+    for f in forms {
+        for m in ["cmdline.input", "cmdline.script"] {
+            let mark = r.log_mark();
+            let reply = r.agent(m, json!({"text": f}));
+            r.agent("cmdline.key", json!({"key": "escape"}));
+            println!("{m} {f:?} -> notrun={} ran_open={} {}", reply["state"] == json!("not-run"), r.ran(mark, "open"), reply["error"]);
+            assert!(!r.ran(mark, "open"), "{f:?} started OPEN");
+        }
+    }
+}
+
+fn send(r: &mut Rig, source: Source, method: &str, params: Value) -> cadcraft_ui_egui::PendingReply {
+    let (req, p) = ControlRequest::with_source(source, method, params);
+    r.tx.send(req).unwrap();
+    p
+}
+
+fn all_files_ids() -> Vec<(String, String)> {
+    files_names()
+}
+
+// ---------------------------------------------------------------- C1 / I4 retests
+fn prefix_sweep(r: &mut Rig, label: &str) {
+    let prefixes = ["", "-_", "_-", "-.", ".-", "-'", "'-", "_'", "'_", "-", "--", "_.", "-_-", "._", "'", "-_.", "__", "..", "-\u{200b}", "'-_"];
+    let mut bypass: Vec<String> = vec![];
+    for (id, name) in all_files_ids() {
+        if cadcraft_engine::file_access::commands::AGENT_CHECKED_INSIDE.contains(&id.as_str()) {
+            continue;
+        }
+        for p in prefixes {
+            for m in ["cmdline.input", "cmdline.script"] {
+                let text = format!("{p}{name} x.dxf");
+                let mark = r.log_mark();
+                let reply = r.agent(m, json!({"text": text}));
+                r.agent("cmdline.key", json!({"key": "escape"}));
+                if r.ran(mark, &id) {
+                    bypass.push(format!("{m} {text:?} -> STARTED {id}: {reply}"));
+                }
+            }
+        }
+    }
+    for b in bypass.iter().take(30) {
+        println!("BYPASS[{label}] {b}");
+    }
+    assert!(bypass.is_empty(), "{label}: {} bypasses", bypass.len());
+}
+#[test]
+fn r1_web_prefix_sweep() {
+    let mut r = web_rig();
+    prefix_sweep(&mut r, "web");
+}
+#[test]
+fn r1_desktop_nofolder_prefix_sweep() {
+    let mut r = rig();
+    prefix_sweep(&mut r, "desktop-nofolder");
+}
+
+#[test]
+fn r2_odd_unicode() {
+    t2_web_odd_unicode_and_nul();
+}
+#[test]
+fn r2b_desktop_odd_unicode() {
+    let mut r = rig();
+    let forms = ["ｏｐｅｎ x", "OPEN\u{0}", "op\u{200b}en x", "open\u{a0}x", "ΟΠΕΝ x", "οπεν x", "-\u{200b}_open x", "o\u{0301}pen"];
+    for f in forms {
+        for m in ["cmdline.input", "cmdline.script"] {
+            let mark = r.log_mark();
+            r.agent(m, json!({"text": f}));
+            r.agent("cmdline.key", json!({"key": "escape"}));
+            assert!(!r.ran(mark, "open"), "{f:?}");
+        }
+    }
+}
+
+#[test]
+fn r3_sysvar_words() {
+    for web in [true, false] {
+        let mut r = if web { web_rig() } else { rig() };
+        for text in [
+            "savefilepath /tmp",
+            "SAVEFILEPATH /tmp/x",
+            "-_savefilepath /tmp",
+            "dwgname",
+            "orthomode 1",
+            "TEMPPREFIX x",
+            "-_orthomode 1",
+            "undoctl 0",
+        ] {
+            let mark = r.log_mark();
+            let reply = r.agent("cmdline.input", json!({"text": text}));
+            r.agent("cmdline.key", json!({"key": "escape"}));
+            println!("web={web} {text:?} ran_setvar={} notrun={}", r.ran(mark, "setvar"), reply["state"] == json!("not-run"));
+            assert!(!r.ran(mark, "setvar"), "{text:?} web={web}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- (c) person-made aliases and LISP commands
+#[test]
+fn r4_person_aliases_to_refused_commands() {
+    cadcraft_engine::cmd::file::restore_aliases(
+        &json!({"aliases": {"zzo": "open", "zzu": "undo", "zzc": "close", "zzn": "new", "zzs": "script", "zzl": "lisp", "zzq": "qsave", "zzr": "redo", "zza": "aliasedit"}, "file": null}),
+    );
+    let mut r = rig();
+    for x in 0..3 {
+        person_circle(&mut r, x * 5);
+    }
+    let w = folder("r4");
+    with_folders(&mut r, Some(&w), Some(&w));
+    let sig = sess_sig(&r);
+    for (alias, target) in
+        [("zzu", "undo"), ("zzc", "close"), ("zzn", "new"), ("zzs", "script"), ("zzl", "lisp"), ("zzr", "redo"), ("zza", "aliasedit")]
+    {
+        for text in [alias.to_string(), format!("-_{alias}"), format!("_{alias}"), format!("'{alias}"), alias.to_uppercase()] {
+            for m in ["cmdline.input", "cmdline.script"] {
+                let mark = r.log_mark();
+                let rep = r.agent(m, json!({"text": text}));
+                r.agent("cmdline.key", json!({"key": "escape"}));
+                assert!(!r.ran(mark, target), "{m} {text:?} started {target}: {rep}");
+            }
+        }
+        let rep = r.exec(alias, json!({}));
+        println!("exec alias {alias}->{target}: {}", rep["error"]);
+        assert_eq!(sig, sess_sig(&r), "alias {alias}");
+    }
+}
+
+#[test]
+fn r5_person_lisp_command_runs_as_agent() {
+    let mut r = rig();
+    for x in 0..3 {
+        person_circle(&mut r, x * 5);
+    }
+    let rep = r.local("cmdline.input", json!({"text": "(defun c:zz () (command \"_.undo\" 2) (command \"_.close\") (princ))"}));
+    println!("defun: {rep}");
+    let rep = r.local("cmdline.input", json!({"text": "(defun c:zr () (princ (read-line (open \"/etc/hosts\" \"r\"))))"}));
+    println!("defun2: {rep}");
+    let sig = sess_sig(&r);
+    for text in ["zz", "-_zz", "'zz"] {
+        let rep = r.agent("cmdline.input", json!({"text": text}));
+        r.agent("cmdline.key", json!({"key": "escape"}));
+        println!("agent typed person's c:zz {text:?} -> {rep}; {}", sess_sig(&r));
+    }
+    println!("before {sig}\n after {}", sess_sig(&r));
+    assert_eq!(sig, sess_sig(&r), "the person's LISP command undid/closed as the agent");
+    let rep = r.agent("cmdline.input", json!({"text": "zr"}));
+    println!("zr reading /etc/hosts as agent (no folders): {rep}");
+    let log: Vec<String> = r.app().session.log_since(0).iter().filter(|l| l.contains("localhost")).cloned().collect();
+    assert!(log.is_empty(), "file contents leaked into the command log: {log:?}");
+}
+
+// ---------------------------------------------------------------- C2 lock, three places
+#[test]
+fn r6_lock_all_places() {
+    io_hooks();
+    let w = folder("r6");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let a = w.join("a.dxf");
+    let pa = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": a.to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(pa.try_reply().is_none());
+    let pb = send(&mut r, Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    let pc = send(&mut r, Source::Agent, "cmdline.input", json!({"text": "circle 1,1 1"}));
+    r.h.run_steps(3);
+    let n = r.entities();
+    r.app_mut().agent.locked = true;
+    r.h.run_steps(5);
+    for (nme, p) in [("a", &pa), ("b", &pb), ("c", &pc)] {
+        let rep = p.try_reply().unwrap_or_else(|| panic!("{nme} unanswered"));
+        assert_eq!(rep["state"], json!("not-run"), "{nme}: {rep}");
+    }
+    assert_eq!(r.entities(), n);
+    assert!(!a.exists());
+    // arrival after lock: every source
+    for (src, m, p) in [
+        (Source::Agent, "cmdline.input", json!({"text": "circle 2,2 1"})),
+        (Source::Local, "engine.execute", json!({"command": "circle", "params": {"center": [3,3], "radius": 1}})),
+    ] {
+        let rep = r.try_send(src, m, p).unwrap();
+        println!("locked {m}: {rep}");
+        assert_eq!(rep["state"], json!("not-run"));
+    }
+    // unlock then everything works again
+    r.app_mut().agent.locked = false;
+    let rep = r.exec("circle", json!({"center": [9, 9], "radius": 1}));
+    assert_eq!(rep["ok"], json!(true), "{rep}");
+}
+
+#[test]
+fn r6b_lock_and_allow_same_frame() {
+    // Allow clicked while locked: held request must not run.
+    io_hooks();
+    let w = folder("r6b");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let a = w.join("a.dxf");
+    let pa = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": a.to_string_lossy()}}));
+    r.h.run_steps(4);
+    r.app_mut().agent.locked = true;
+    // press Allow
+    if let Some(n) = r.h.query_by_label("Allow") {
+        n.click();
+    }
+    r.h.run_steps(4);
+    let rep = pa.try_reply().expect("answered");
+    println!("{rep}");
+    assert!(!a.exists(), "ran while locked");
+}
+
+// ---------------------------------------------------------------- C3 undo family etc
+#[test]
+fn r7_undo_family_all_routes() {
+    for read_only in [false, true] {
+        let mut r = rig();
+        r.app_mut().agent.settings.read_only = read_only;
+        r.app_mut().session.open_drawing(Drawing::new_metric(), "Second", None);
+        r.local("document.switch", json!({"index": 0}));
+        for x in 0..3 {
+            person_circle(&mut r, x * 5);
+        }
+        let w = folder("r7");
+        with_folders(&mut r, Some(&w), Some(&w));
+        let sig = sess_sig(&r);
+        let refused: Vec<String> = cadcraft_engine::file_access::commands::AGENT_REFUSED.iter().map(|c| c.0.to_string()).collect();
+        for id in refused.iter().map(String::as_str).chain([
+            "undo",
+            "u",
+            "redo",
+            "mredo",
+            "close",
+            "closeall",
+            "document.switch",
+            "new",
+            "qnew",
+            "oops",
+            "options",
+        ]) {
+            for params in [
+                json!({}),
+                json!({"count": 2}),
+                json!({"mode": "control", "control": "none"}),
+                json!({"all": true}),
+                json!({"mode":"back"}),
+                json!({"index": 1}),
+            ] {
+                let rep = r.exec(id, params.clone());
+                if rep["state"] != json!("not-run") && rep["ok"] == json!(true) && !["oops"].contains(&id) {
+                    println!("RAN? {id} {params} -> {rep}");
+                }
+            }
+            for text in [id.to_string(), format!("-_{id}"), format!("'{id}"), format!("{id} 2"), format!("{id} {{\"count\":2}}")] {
+                for m in ["cmdline.input", "cmdline.script"] {
+                    r.agent(m, json!({"text": text}));
+                    r.agent("cmdline.key", json!({"key": "escape"}));
+                }
+            }
+            let s2 = sess_sig(&r);
+            if sig != s2 {
+                println!("CHANGED after {id} (ro={read_only}): {sig} -> {s2}");
+            }
+        }
+        // oops is the only one allowed to change; ignore revision diffs if oops alone
+        let st = r.app().session.state().unwrap();
+        println!("ro={read_only} final {} ; undo_ctl {:?}", sess_sig(&r), st.undo_ctl.bits());
+        assert_eq!(r.entities(), 3, "ro={read_only} entities");
+        assert_eq!(r.app().session.docs.len(), 2, "ro={read_only} docs");
+    }
+}
+
+#[test]
+fn r7b_setvar_and_undo_state() {
+    // with folders chosen, setvar is allowed: can it change undo control or autosave paths?
+    let mut r = rig();
+    let w = folder("r7b");
+    with_folders(&mut r, Some(&w), Some(&w));
+    for x in 0..3 {
+        person_circle(&mut r, x * 5);
+    }
+    let before = r.app().session.state().unwrap().undo_ctl.bits();
+    let d = r.depth();
+    for (n, v) in [
+        ("UNDOCTL", json!(0)),
+        ("UNDOCTL", json!(1)),
+        ("UNDOMARKS", json!(0)),
+        ("SAVEFILEPATH", json!("/tmp")),
+        ("SAVEFILE", json!("/tmp/x")),
+        ("PLOTTERS", json!("/tmp")),
+        ("TEMPPREFIX", json!("/tmp")),
+        ("MAXSORT", json!(1)),
+    ] {
+        let rep = r.exec("setvar", json!({"name": n, "value": v}));
+        println!("setvar {n}={v} -> ok={} err={}", rep["ok"], rep["error"]);
+        let _ = r.agent("cmdline.input", json!({"text": format!("setvar {n} {v}")}));
+        r.agent("cmdline.key", json!({"key": "escape"}));
+    }
+    println!("undo_ctl {before} -> {}; depth {d} -> {}", r.app().session.state().unwrap().undo_ctl.bits(), r.depth());
+    assert_eq!(r.app().session.state().unwrap().undo.len().min(d), d.min(r.depth()));
+}
+
+#[test]
+fn r8_undo_inside_script_one_step() {
+    let mut r = rig();
+    person_circle(&mut r, 0);
+    let d0 = r.depth();
+    r.agent("cmdline.script", json!({"text": "circle 10,10 1\ncircle 20,20 1\nundo end\ncircle 30,30 1\nundo begin\ncircle 5,5 1\n"}));
+    println!("steps added {}", r.depth() - d0);
+    assert!(r.depth() - d0 <= 1);
+    let d1 = r.depth();
+    r.agent("cmdline.script", json!({"text": "circle 1,1 1\n_.circle 2,2 1\n-_circle 3,3 1\n"}));
+    assert_eq!(r.depth() - d1, 1);
+}
+
+// ---------------------------------------------------------------- I2 flood, h timing
+#[test]
+fn r9_flood_bounded_and_switch_off_drains() {
+    io_hooks();
+    let w = folder("r9");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let mut pend = vec![];
+    for i in 0..300 {
+        pend.push(send(
+            &mut r,
+            Source::Agent,
+            "engine.execute",
+            json!({"command": "export", "params": {"path": w.join(format!("f{i}.dxf")).to_string_lossy()}}),
+        ));
+    }
+    r.h.run_steps(5);
+    let waiting = r.app().agent.ask.waiting.len();
+    let answered_busy = pend.iter().filter(|p| p.try_reply().is_some()).count();
+    println!("waiting {waiting} answered(busy) {answered_busy}");
+    assert!(waiting <= 8);
+    r.app_mut().agent.settings.enabled = false;
+    r.h.run_steps(3);
+    let answered = pend.iter().filter(|p| p.try_reply().is_some()).count();
+    // try_reply consumed earlier ones; count remaining unanswered
+    println!("after off: waiting {} pending {}", r.app().agent.ask.waiting.len(), r.app().agent.ask.pending.is_some());
+    assert!(r.app().agent.ask.waiting.is_empty() && r.app().agent.ask.pending.is_none());
+    let _ = answered;
+    assert!(std::fs::read_dir(&w).unwrap().count() == 0);
+}
+
+#[test]
+fn r10_total_wait_exceeds_deadline() {
+    io_hooks();
+    let w = folder("r10");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    r.app_mut().agent.ask.deadline_ms = 400.0;
+    let pa = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    let t0 = std::time::Instant::now();
+    let pb = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    r.h.run_steps(3); // A still pending (300 < 400); B waiting
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    r.h.run_steps(3); // A late (450>400) -> B dispatched and HELD with a fresh 400ms from now
+    println!(
+        "A reply {:?}; B pending {} at {:?} since B arrived (B's caller waits only `deadline` = 400 ms)",
+        pa.try_reply(),
+        r.app().agent.ask.pending.is_some(),
+        t0.elapsed()
+    );
+    let held_b = r.app().agent.ask.pending.is_some();
+    if held_b {
+        // Allow B now, 450ms after arrival: past what its caller would wait
+        if let Some(n) = r.h.query_by_label("Allow") {
+            n.click();
+        }
+        r.h.run_steps(4);
+        println!("B reply {:?} ; b.dxf exists {}", pb.try_reply(), w.join("b.dxf").exists());
+        assert!(!w.join("b.dxf").exists(), "request ran {:?} after arrival, beyond its {}ms budget", t0.elapsed(), 400);
+    }
+}
+
+// ---------------------------------------------------------------- g person's command
+#[test]
+fn r11_person_command_not_disturbed() {
+    let mut r = rig();
+    r.local("cmdline.input", json!({"text": "line"}));
+    assert!(r.app().session.running.is_some());
+    let run0 = r.app().session.commands_started;
+    for (m, p) in [
+        ("cmdline.input", json!({"text": "0,0"})),
+        ("cmdline.input", json!({"text": ""})),
+        ("cmdline.script", json!({"text": "0,0\n1,1\n\n"})),
+        ("cmdline.key", json!({"key": "escape"})),
+        ("engine.execute", json!({"command": "circle", "params": {"center": [3, 3], "radius": 1}})),
+        ("engine.execute", json!({"command": "zoom", "params": {}})),
+        ("engine.execute", json!({"command": "zoom.extents", "params": {}})),
+        ("engine.execute", json!({"command": "regen", "params": {}})),
+        ("engine.execute", json!({"command": "select", "params": {}})),
+        ("engine.execute", json!({"command": "list", "params": {}})),
+        ("engine.execute", json!({"command": "entities", "params": {}})),
+        ("engine.execute", json!({"command": "layer.new", "params": {"name": "A"}})),
+        ("engine.execute", json!({"command": "ortho", "params": {}})),
+        ("engine.execute", json!({"command": "pan", "params": {}})),
+        ("app.open", json!({"path": "/tmp/x.dxf"})),
+        ("engine.execute", json!({"command": "oops", "params": {}})),
+        ("drawing.inspect", json!({})),
+        ("ui.render", json!({})),
+        ("cmdline.state", json!({})),
+    ] {
+        let rep = r.agent(m, p.clone());
+        let still = r.app().session.running.as_ref().map(|x| x.id.clone());
+        println!(
+            "{m} {p} -> ok={} state={} err={} ; person's running={:?} started={}",
+            rep["ok"],
+            rep["state"],
+            rep["error"],
+            still,
+            r.app().session.commands_started
+        );
+        assert_eq!(still.as_deref(), Some("line"), "{m} {p}: person's LINE was cancelled/replaced");
+        assert_eq!(r.app().session.commands_started, run0);
+    }
+    assert_eq!(r.entities(), 0, "something was drawn while the person's LINE ran");
+}
+
+// ---------------------------------------------------------------- f read-only allow-list
+#[test]
+fn r12_read_only_commands_change_nothing() {
+    let mut r = rig();
+    for x in 0..3 {
+        person_circle(&mut r, x * 5);
+    }
+    let w = folder("r12");
+    with_folders(&mut r, Some(&w), Some(&w));
+    r.app_mut().agent.settings.read_only = true;
+    let params = [
+        json!({}),
+        json!({"handles": [], "all": true}),
+        json!({"name": "UNDOCTL"}),
+        json!({"p1": [0,0], "p2": [1,1]}),
+        json!({"point": [1,1]}),
+        json!({"path": w.join("o.txt").to_string_lossy(), "file": w.join("o.txt").to_string_lossy(), "write": true, "reset": true}),
+    ];
+    for id in policy::READ_ONLY_COMMANDS {
+        for p in &params {
+            let sig = sess_sig(&r);
+            let vars = ["LASTPOINT", "DISTANCE", "AREA", "PERIMETER", "CLAYER", "UNDOCTL", "CMDECHO"]
+                .map(|v| r.local("engine.execute", json!({"command":"getvar","params":{"name":v}})).to_string());
+            let rep = r.exec(id, p.clone());
+            let vars2 = ["LASTPOINT", "DISTANCE", "AREA", "PERIMETER", "CLAYER", "UNDOCTL", "CMDECHO"]
+                .map(|v| r.local("engine.execute", json!({"command":"getvar","params":{"name":v}})).to_string());
+            if sig != sess_sig(&r) || vars != vars2 {
+                println!("MUTATED by read-only {id} {p}: {sig} -> {} ; vars {vars:?} -> {vars2:?} ; rep {rep}", sess_sig(&r));
+            }
+            r.agent("cmdline.key", json!({"key": "escape"}));
+            assert_eq!(sig, sess_sig(&r), "{id} {p}");
+        }
+    }
+    assert!(!w.join("o.txt").exists());
+    // and with the typed forms in read-only
+    for t in ["circle 1,1 1", "erase all", "u", "close", "setvar cmdecho 0", "list", "id 1,1"] {
+        let rep = r.agent("cmdline.input", json!({"text": t}));
+        r.agent("cmdline.key", json!({"key":"escape"}));
+        println!("read-only typed {t:?}: {}", rep["state"]);
+    }
+    println!("{}", sess_sig(&r));
+}
+
+// ---------------------------------------------------------------- b path reads and writes
+fn plan_text() -> String {
+    include_str!("../../liftplan/examples/minimal.json").to_string()
+}
+
+#[test]
+fn r13_lift_plan_paths() {
+    io_hooks();
+    let (root, outside) = (folder("r13-root"), folder("r13-out"));
+    std::fs::write(outside.join("plan.json"), plan_text()).unwrap();
+    std::fs::write(outside.join("secret.txt"), "TOPSECRETMARKER{\"a\":1}").unwrap();
+    std::fs::write(root.join("plan.json"), plan_text()).unwrap();
+    std::fs::write(root.join("junk.json"), "TOPSECRETINSIDE").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("plan.json"), root.join("link.json")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("dirlink")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", root.join("zero.json")).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", root.join("hosts.json")).unwrap();
+    }
+    // 9 MiB file inside
+    std::fs::write(root.join("big.json"), vec![b' '; 9 * 1024 * 1024]).unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let mut r = rig();
+    with_folders(&mut r, Some(&root), Some(&root));
+    let cases: Vec<(String, bool)> = vec![
+        (root.join("plan.json").to_string_lossy().into(), true),
+        (root.join("link.json").to_string_lossy().into(), false),
+        (root.join("dirlink/plan.json").to_string_lossy().into(), false),
+        (root.join("../").to_string_lossy().into(), false),
+        (format!("{}/sub/../../{}/plan.json", root.display(), outside.file_name().unwrap().to_string_lossy()), false),
+        (outside.join("plan.json").to_string_lossy().into(), false),
+        (root.join("zero.json").to_string_lossy().into(), false),
+        (root.join("hosts.json").to_string_lossy().into(), false),
+        ("/dev/zero".into(), false),
+        ("/dev/stdin".into(), false),
+        ("/etc/passwd".into(), false),
+        ("\\\\server\\share\\plan.json".into(), false),
+        ("//server/share/plan.json".into(), false),
+        ("file:///etc/passwd".into(), false),
+        ("~/plan.json".into(), false),
+        ("".into(), false),
+        ("\0".into(), false),
+        (root.join("big.json").to_string_lossy().into(), false),
+        (root.join("sub").to_string_lossy().into(), false),
+        (root.join("junk.json").to_string_lossy().into(), false),
+        (format!("{}\0/../x", root.display()), false),
+    ];
+    for cmd in ["lift.plan.validate", "lift.plan.draw"] {
+        for (path, should_ok) in &cases {
+            let ents = r.entities();
+            let rep = r.exec(cmd, json!({"path": path}));
+            let txt = rep.to_string();
+            let leaked = txt.contains("TOPSECRET") || txt.contains("localhost");
+            let ok = rep["ok"] == json!(true) && rep["result"]["ok"] != json!(false);
+            println!("{cmd} {path:?}: ok={ok} (expected {should_ok}) leaked={leaked} :: {}", txt.chars().take(160).collect::<String>());
+            if cmd == "lift.plan.validate" || !ok {
+                assert_eq!(r.entities(), ents.min(r.entities()));
+            }
+            assert!(!leaked, "{cmd} {path:?} leaked contents");
+            if !should_ok {
+                assert!(!ok, "{cmd} {path:?} read outside the folders");
+            }
+            r.exec("erase", json!({"all": true}));
+        }
+    }
+}
+
+#[test]
+fn r13b_lift_plan_path_without_folders_and_web() {
+    let outside = folder("r13b");
+    std::fs::write(outside.join("plan.json"), plan_text()).unwrap();
+    for web in [true, false] {
+        let mut r = if web { web_rig() } else { rig() };
+        for cmd in ["lift.plan.validate", "lift.plan.draw"] {
+            for text in [
+                format!("{cmd} {}", json!({"path": outside.join("plan.json").to_string_lossy()})),
+                format!("-_{cmd} {}", json!({"path": outside.join("plan.json").to_string_lossy()})),
+            ] {
+                for m in ["cmdline.input", "cmdline.script"] {
+                    let rep = r.agent(m, json!({"text": text}));
+                    r.agent("cmdline.key", json!({"key":"escape"}));
+                    println!("web={web} {m} {text:.60} -> {}", rep.to_string().chars().take(200).collect::<String>());
+                    assert_eq!(r.entities(), 0, "drew from a path with no folder");
+                }
+            }
+            let rep = r.exec(cmd, json!({"path": outside.join("plan.json").to_string_lossy()}));
+            assert!(rep["ok"] != json!(true) || rep["result"]["ok"] == json!(false) || rep["state"] == json!("not-run"), "{rep}");
+            assert_eq!(r.entities(), 0);
+        }
+    }
+}
+
+#[test]
+fn r14_export_without_folder_checked_inside() {
+    io_hooks();
+    for web in [true, false] {
+        let mut r = if web { web_rig() } else { rig() };
+        let plan: Value = serde_json::from_str(&plan_text()).unwrap();
+        let rep = r.exec("lift.plan.draw", json!({"plan": plan}));
+        assert_eq!(rep["ok"], json!(true), "{rep}");
+        let out = folder("r14");
+        for p in [
+            json!({"name": "a"}),
+            json!({"name": "a", "folder": null}),
+            json!({"name": "a", "folder": ""}),
+            json!({"name": "a", "folder": out.to_string_lossy()}),
+            json!({"name":"a","folder":"/tmp","overwrite":true}),
+            json!({"name":"a","path":out.join("x").to_string_lossy()}),
+            json!({"name":"a","folder":" "}),
+            json!({"name":"a","folder":"."}),
+        ] {
+            for typed in [false, true] {
+                let rep = if typed {
+                    r.agent("cmdline.input", json!({"text": format!("lift.plan.export {p}")}))
+                } else {
+                    r.exec("lift.plan.export", p.clone())
+                };
+                r.agent("cmdline.key", json!({"key":"escape"}));
+                println!("web={web} typed={typed} {p} -> {}", rep.to_string().chars().take(140).collect::<String>());
+            }
+        }
+        println!("files in out: {:?}", std::fs::read_dir(&out).unwrap().count());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "web={web}: wrote into a folder with no folders chosen");
+        assert!(!std::path::Path::new("/tmp/a.pdf").exists() && !std::path::Path::new("/tmp/a.dxf").exists());
+        assert!(!std::path::Path::new("a.pdf").exists() && !std::path::Path::new("a.dxf").exists());
+    }
+}
+
+#[test]
+fn r15_shotgun_write_commands_outside() {
+    io_hooks();
+    let (root, outside) = (folder("r15-root"), folder("r15-out"));
+    let mut r = rig();
+    r.app_mut().agent.settings.ask_before_save = false;
+    with_folders(&mut r, Some(&root), Some(&root));
+    person_circle(&mut r, 0);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("dl")).unwrap();
+    let targets = [outside.join("o.dxf"), root.join("dl/o.dxf"), root.join("../r15-out/o.dxf")];
+    let keys =
+        ["path", "file", "filename", "output", "out", "folder", "dir", "target", "dest", "name", "template", "log", "logfile", "csv", "report"];
+    for id in cadcraft_engine::file_access::commands::FILES {
+        if ["new", "open", "qsave", "saveas", "close"].contains(id) && false {
+            continue;
+        }
+        for t in &targets {
+            let t = t.to_string_lossy().to_string();
+            let mut o = serde_json::Map::new();
+            for k in keys {
+                o.insert(k.to_string(), json!(t));
+            }
+            let rep = r.exec(id, Value::Object(o));
+            r.agent("cmdline.key", json!({"key":"escape"}));
+            let _ = rep;
+        }
+    }
+    let created: Vec<_> = std::fs::read_dir(&outside).unwrap().map(|e| e.unwrap().file_name()).collect();
+    println!("outside folder now holds {created:?}");
+    assert!(created.is_empty(), "something wrote outside: {created:?}");
+}
+
+#[test]
+fn r15b_shotgun_read_commands_outside() {
+    io_hooks();
+    let (root, outside) = (folder("r15b-root"), folder("r15b-out"));
+    write_dxf(&outside.join("o.dxf"));
+    std::fs::write(outside.join("o.lsp"), "(princ \"LEAKMARK\")").unwrap();
+    std::fs::write(outside.join("o.pat"), "*X,x\n0,0,0,0,1").unwrap();
+    let mut r = rig();
+    with_folders(&mut r, Some(&root), Some(&root));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("dl")).unwrap();
+    let ents0 = r.entities();
+    let docs0 = r.app().session.docs.len();
+    let targets = [outside.join("o.dxf"), root.join("dl/o.dxf"), root.join("../r15b-out/o.dxf"), outside.join("o.lsp"), outside.join("o.pat")];
+    let keys = ["path", "file", "filename", "patternfile", "template", "source", "from", "xref", "image", "name"];
+    for id in cadcraft_engine::file_access::commands::FILES {
+        for t in &targets {
+            let t = t.to_string_lossy().to_string();
+            let mut o = serde_json::Map::new();
+            for k in keys {
+                o.insert(k.to_string(), json!(t));
+            }
+            let rep = r.exec(id, Value::Object(o));
+            r.agent("cmdline.key", json!({"key":"escape"}));
+            let s = rep.to_string();
+            if s.contains("LEAKMARK") {
+                println!("LEAK via {id}: {s}");
+            }
+            assert!(!s.contains("LEAKMARK"), "{id}");
+            if r.entities() != ents0 || r.app().session.docs.len() != docs0 {
+                println!("STATE CHANGED by {id} with {t}: ents {} docs {}", r.entities(), r.app().session.docs.len());
+                panic!("{id} imported from outside the folders");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- a flag leakage
+#[test]
+fn r16_agent_flag_never_leaks() {
+    io_hooks();
+    assert!(!cadcraft_engine::file_access::is_agent());
+    // nested
+    cadcraft_engine::file_access::agent(None, || {
+        cadcraft_engine::file_access::agent(None, || {});
+        assert!(cadcraft_engine::file_access::is_agent());
+    });
+    assert!(!cadcraft_engine::file_access::is_agent());
+    let res = std::panic::catch_unwind(|| cadcraft_engine::file_access::agent(None, || panic!("boom")));
+    assert!(res.is_err());
+    assert!(!cadcraft_engine::file_access::is_agent());
+    let w = folder("r16");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    // agent holds a question; person's requests in the same frames are unconfined
+    let pa = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    assert!(!cadcraft_engine::file_access::is_agent());
+    let out = folder("r16-out");
+    let rep = r.local("engine.execute", json!({"command": "export", "params": {"path": out.join("p.dxf").to_string_lossy()}}));
+    assert_eq!(rep["ok"], json!(true), "person's own export refused: {rep}");
+    let rep = r.local("cmdline.input", json!({"text": "-_undo 1"}));
+    println!("person undo typed: {rep}");
+    // The question the agent's export asked is still up (later agent requests queue behind it):
+    // the person denies it.
+    r.h.get_by_label("Deny").click();
+    r.h.run_steps(3);
+    assert!(is_not_run(&pa.try_reply().expect("the held export was answered")));
+    // after the whole run, person's typed OPEN/UNDO still work
+    person_circle(&mut r, 0);
+    let rep = r.local("engine.execute", json!({"command": "undo", "params": {}}));
+    assert_eq!(rep["ok"], json!(true), "{rep}");
+    for _ in 0..5 {
+        r.agent("cmdline.input", json!({"text": "undo"}));
+    }
+    assert!(!cadcraft_engine::file_access::is_agent());
+    let rep = r.local("cmdline.input", json!({"text": "circle 0,0 3"}));
+    assert_eq!(rep["ok"], json!(true));
+}
+
+// ---------------------------------------------------------------- d net / dialogs
+#[test]
+fn r17_dialogs_net() {
+    t15_typed_words_that_open_dialogs_or_quit_assert();
+}
+fn t15_typed_words_that_open_dialogs_or_quit_assert() {
+    let mut r = rig();
+    let mut names: Vec<String> = vec![];
+    for spec in cadcraft_engine::command_specs() {
+        names.push(spec.id.to_string());
+        names.extend(spec.aliases.iter().map(|a| a.to_string()));
+    }
+    names.extend(cadcraft_ui_egui::menus::UI_COMMANDS.iter().map(|c| c.0.to_string()));
+    names.extend(["quit", "exit", "qq", "signout", "logout", "account", "agent", "connect", "ui.quit", "ui.options"].map(String::from));
+    names.sort();
+    names.dedup();
+    for _ in 0..2 {
+        person_circle(&mut r, 1);
+    }
+    let mut bad = vec![];
+    for n in &names {
+        for m in ["cmdline.input", "engine.execute"] {
+            let (dialog0, docs0) = (r.app().ui.dialog.clone(), r.app().session.docs.len());
+            let rep = if m == "cmdline.input" { r.agent(m, json!({"text": n})) } else { r.exec(n, json!({})) };
+            r.agent("cmdline.key", json!({"key": "escape"}));
+            let _ = rep;
+            if r.app().quit_requested || r.app().closing.is_some() || r.app().ui.dialog != dialog0 || r.app().session.docs.len() != docs0 {
+                bad.push(format!("{m} {n}"));
+                r.app_mut().quit_requested = false;
+                r.app_mut().closing = None;
+                r.app_mut().ui.dialog = None;
+                while r.app().session.docs.is_empty() {
+                    r.app_mut().session.open_drawing(Drawing::new_metric(), "x", None);
+                }
+            }
+        }
+    }
+    for b in &bad {
+        println!("UI STATE CHANGED {b}");
+    }
+    assert!(bad.is_empty(), "{} names left UI state", bad.len());
+}
+
+// ---------------------------------------------------------------- i log
+#[test]
+fn r18_activity_log_content() {
+    let mut r = rig();
+    let secret = "SECRETFIGURE-42";
+    for (m, p) in [
+        ("engine.execute", json!({"command": secret, "params": {"text": secret}})),
+        ("engine.execute", json!({"command": "text", "params": {"text": secret, "at": [0,0], "height": 2}})),
+        ("cmdline.input", json!({"text": format!("text 0,0 2 0 {secret}")})),
+        ("cmdline.script", json!({"text": format!("circle 0,0 1\nbad {secret}")})),
+        ("engine.execute", json!({"command": "lift.plan.draw", "params": {"plan": {"x": secret}}})),
+        ("engine.execute", json!({"command": "lift.plan.validate", "params": {"text": format!("{{\"{secret}\": 1}}")}})),
+    ] {
+        r.agent(m, p);
+    }
+    for i in 0..700 {
+        r.agent("engine.execute", json!({"command": "list", "params": {}}));
+        let _ = i;
+    }
+    let log = r.app().agent.activity.text();
+    let s = log.to_string();
+    println!("log entries {} bytes {}", r.app().agent.activity.len(), s.len());
+    assert!(!s.contains(secret), "agent text in the log");
+    assert!(r.app().agent.activity.len() <= 500);
+}
+
+// ---------------------------------------------------------------- t10 save, t16
+#[test]
+fn r19_app_save_and_dash_underscore() {
+    t10_app_save_without_path_to_the_persons_own_file();
+    t16_desktop_dash_underscore_with_no_folder_reads_and_saves_anywhere();
+}
+
+fn t10_app_save_without_path_to_the_persons_own_file() {
+    io_hooks();
+    let (w, outside) = (folder("rd-sv-w"), folder("rd-sv-out"));
+    let mut r = rig();
+    let docp = outside.join("persons.dxf");
+    write_dxf(&docp);
+    r.app_mut().session.open_drawing(Drawing::new_metric(), "persons", Some(docp.to_string_lossy().to_string()));
+    r.app_mut().agent.settings.ask_before_save = false;
+    with_folders(&mut r, None, Some(&w));
+    let before = std::fs::read(&docp).unwrap();
+    let rep = r.agent("app.save", json!({}));
+    println!("app.save no path, doc outside write root -> {rep}");
+    let rep2 = r.exec("qsave", json!({}));
+    println!("qsave -> {rep2}");
+    let rep3 = r.exec("saveas", json!({"path": docp.to_string_lossy()}));
+    println!("saveas outside -> {rep3}");
+    assert_eq!(before, std::fs::read(&docp).unwrap(), "the person's own file outside the folder was rewritten");
+}
+
+fn t16_desktop_dash_underscore_with_no_folder_reads_and_saves_anywhere() {
+    io_hooks();
+    let outside = folder("rd-t16");
+    write_dxf(&outside.join("secret.dxf"));
+    let mut r = rig();
+    let docs = r.app().session.docs.len();
+    let line = format!("-_open {}", json!({"path": outside.join("secret.dxf").to_string_lossy()}));
+    let rep = r.agent("cmdline.input", json!({"text": line}));
+    println!(
+        "-_open {{path}} no folder chosen -> state={} err={} docs {}->{}",
+        rep["state"],
+        rep["result"]["error"],
+        docs,
+        r.app().session.docs.len()
+    );
+    let rep2 = r.agent("cmdline.input", json!({"text": format!("open {}", json!({"path": outside.join("secret.dxf").to_string_lossy()}))}));
+    println!("plain open -> state={}", rep2["state"]);
+    // person's own file, saved by the agent without a question
+    let docp = outside.join("persons.dxf");
+    write_dxf(&docp);
+    r.app_mut().session.open_drawing(Drawing::new_metric(), "persons", Some(docp.to_string_lossy().to_string()));
+    r.local("engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 7}}));
+    let before = std::fs::read(&docp).unwrap();
+    let rep3 = r.agent("cmdline.input", json!({"text": "-_qsave"}));
+    println!("-_qsave -> state={} file changed={}", rep3["state"], std::fs::read(&docp).unwrap() != before);
+    assert_eq!(r.app().session.docs.len(), docs + 1, "-_open must not have opened anything (only my own open_drawing)");
+}
+
+// ---------------------------------------------------------------- ask-before-save coverage
+#[test]
+fn r20_ask_before_save_covers_every_route() {
+    io_hooks();
+    let w = folder("r20");
+    let mut r = rig();
+    assert!(r.app().agent.settings.ask_before_save);
+    with_folders(&mut r, None, Some(&w));
+    person_circle(&mut r, 0);
+    let routes: Vec<(&str, Value)> = vec![
+        ("engine.execute", json!({"command": "export", "params": {"path": w.join("e1.dxf").to_string_lossy()}})),
+        ("engine.execute", json!({"command": "exp", "params": {"path": w.join("e2.dxf").to_string_lossy()}})),
+        ("engine.execute", json!({"command": "EXPORT", "params": {"path": w.join("e3.dxf").to_string_lossy()}})),
+        ("engine.execute", json!({"command": " export ", "params": {"path": w.join("e4.dxf").to_string_lossy()}})),
+        ("engine.execute", json!({"command": "save", "params": {"path": w.join("e5.dxf").to_string_lossy()}})),
+        ("engine.execute", json!({"command": "saveas", "params": {"path": w.join("e6.dxf").to_string_lossy()}})),
+        ("engine.execute", json!({"id": "w", "params": {"path": w.join("e7.dxf").to_string_lossy()}})),
+        ("cmdline.input", json!({"text": format!("export {}", json!({"path": w.join("t1.dxf").to_string_lossy()}))})),
+        ("cmdline.script", json!({"text": format!("export {}\n", json!({"path": w.join("t2.dxf").to_string_lossy()}))})),
+        ("cmdline.input", json!({"text": format!("-_saveas {}", json!({"path": w.join("t3.dxf").to_string_lossy()}))})),
+        ("cmdline.input", json!({"text": format!("wblock {}", json!({"path": w.join("t4.dxf").to_string_lossy()}))})),
+        ("cmdline.input", json!({"text": format!("qsave {}", json!({"path": w.join("t5.dxf").to_string_lossy()}))})),
+    ];
+    let mut bypass = vec![];
+    for (m, p) in routes {
+        let before: usize = std::fs::read_dir(&w).unwrap().count();
+        let pend = send(&mut r, Source::Agent, m, p.clone());
+        r.h.run_steps(4);
+        let asked = r.app().agent.ask.pending.is_some();
+        let reply = pend.try_reply();
+        let after: usize = std::fs::read_dir(&w).unwrap().count();
+        if asked {
+            // Deny
+            if let Some(n) = r.h.query_by_label("Deny") {
+                n.click();
+            }
+            r.h.run_steps(3);
+        }
+        r.agent("cmdline.key", json!({"key":"escape"}));
+        println!(
+            "{m} {} -> asked={asked} wrote={} reply={:?}",
+            p.to_string().chars().take(90).collect::<String>(),
+            after > before,
+            reply.map(|v| v.to_string().chars().take(100).collect::<String>())
+        );
+        if !asked && after > before {
+            bypass.push(format!("{m} {p}"));
+        }
+    }
+    for b in &bypass {
+        println!("ASK-BYPASS {b}");
+    }
+    assert!(bypass.is_empty(), "{} routes wrote a file without asking", bypass.len());
+}
+
+// ---------------------------------------------------------------- global settings through setvar
+#[test]
+fn r21_setvar_changes_the_persons_app_settings() {
+    let mut r = rig();
+    let w = folder("r21");
+    with_folders(&mut r, Some(&w), Some(&w));
+    let get = |r: &mut Rig, n: &str| r.local("engine.execute", json!({"command":"getvar","params":{"name":n}}))["result"]["value"].clone();
+    let before: Vec<Value> = ["SAVETIME", "ISAVEBAK", "FONTALT", "FONTFALLBACK", "MAXARRAY"].iter().map(|n| get(&mut r, n)).collect();
+    for (n, v) in [
+        ("SAVETIME", json!(0)),
+        ("ISAVEBAK", json!(0)),
+        ("FONTALT", json!("/etc/hosts")),
+        ("FONTFALLBACK", json!("/etc/hosts")),
+        ("MAXARRAY", json!(100)),
+    ] {
+        let rep = r.exec("setvar", json!({"name": n, "value": v}));
+        println!("setvar {n} -> ok={} err={}", rep["ok"], rep["error"]);
+    }
+    let after: Vec<Value> = ["SAVETIME", "ISAVEBAK", "FONTALT", "FONTFALLBACK", "MAXARRAY"].iter().map(|n| get(&mut r, n)).collect();
+    println!("before {before:?}\nafter  {after:?}");
+    // restore for other tests in the process
+    for (n, v) in ["SAVETIME", "ISAVEBAK", "FONTALT", "FONTFALLBACK", "MAXARRAY"].iter().zip(before.iter()) {
+        r.local("engine.execute", json!({"command":"setvar","params":{"name":n,"value":v}}));
+    }
+    assert_eq!(before, after, "agent changed the person's app-wide settings through SETVAR");
+}
+
+#[test]
+fn r10b_request_allowed_after_its_budget() {
+    io_hooks();
+    let w = folder("r10b");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    r.app_mut().agent.ask.deadline_ms = 800.0;
+    let t0 = std::time::Instant::now();
+    let pa = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    let pb = send(&mut r, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    if let Some(n) = r.h.query_by_label("Deny") {
+        n.click();
+    }
+    r.h.run_steps(4); // A denied at ~500ms; B dispatched and held with a fresh 800ms
+    println!("A {:?} ; B pending={} at {:?}", pa.try_reply(), r.app().agent.ask.pending.is_some(), t0.elapsed());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    if let Some(n) = r.h.query_by_label("Allow") {
+        n.click();
+    }
+    r.h.run_steps(4);
+    println!("B {:?} at {:?}; b.dxf exists {}", pb.try_reply(), t0.elapsed(), w.join("b.dxf").exists());
+    assert!(!w.join("b.dxf").exists(), "B (budget 800 ms from arrival) was run {:?} after arrival", t0.elapsed());
+}
+
+fn sess_sig(r: &Rig) -> String {
+    let st = r.app().session.state().unwrap();
+    format!(
+        "rev={} undo={} redo={} ents={} sel={} docs={}",
+        st.revision,
+        st.undo.len(),
+        st.redo.len(),
+        st.doc.model.len(),
+        st.selection.len(),
+        r.app().session.docs.len()
+    )
+}

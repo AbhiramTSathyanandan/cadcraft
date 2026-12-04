@@ -1570,3 +1570,52 @@ fn a_plan_can_be_read_from_a_path_inside_the_read_folder_and_nowhere_else() {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+/// m5: a path that is not a plain file is refused before it is opened: a pipe would hold the
+/// caller until someone writes to it.
+#[cfg(unix)]
+#[test]
+fn a_plan_path_that_is_a_pipe_or_a_device_is_refused_without_blocking() {
+    let dir = std::env::temp_dir().join(format!("craneye-plan-fifo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("plan.fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status().map(|s| s.success()).unwrap_or(false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let targets = if made { vec![fifo.to_string_lossy().into_owned(), "/dev/null".into()] } else { vec!["/dev/null".into()] };
+    for target in targets {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut s = Session::new();
+            let _ = tx.send((target.clone(), s.execute("lift.plan.validate", &json!({ "path": target })).err().map(|e| e.to_string())));
+        });
+    }
+    drop(tx);
+    let mut seen = 0;
+    while let Ok((target, err)) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
+        let err = err.unwrap_or_default();
+        assert!(err.contains("not a plain file"), "{target}: {err}");
+        seen += 1;
+    }
+    assert!(seen >= 1 && (!made || seen == 2), "a path blocked the command ({seen} answered)");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With no folder chosen for it an agent's export names none: the engine itself refuses a `folder`
+/// (not only the policy in front of it), and writes nothing.
+#[test]
+fn an_agents_export_with_a_folder_and_no_roots_is_refused_by_the_engine() {
+    real_io();
+    let dir = scratch_folder("agent-no-roots");
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let e = cadcraft_engine::file_access::agent(None, || {
+        s.execute("lift.plan.export", &json!({"name": "agent-out", "formats": ["dxf"], "folder": dir.to_string_lossy()}))
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("folder") || e.contains("files"), "{e}");
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "a file was written");
+    // Without a folder the same request returns the files in the reply.
+    let r = cadcraft_engine::file_access::agent(None, || s.execute("lift.plan.export", &json!({"name": "agent-out", "formats": ["dxf"]}))).unwrap();
+    assert!(r["files"][0]["bytes"].is_string() || r["files"][0]["base64"].is_string() || r["files"][0].is_object(), "{r:#}");
+}
