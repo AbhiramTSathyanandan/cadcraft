@@ -14,13 +14,15 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-#[cfg(any(target_os = "macos", test))]
 mod agent_host; // craneye: the coding agent's loopback server and its discovery file
 mod agent_settings; // craneye: what the person allows a coding agent, kept between runs
+#[cfg(any(target_os = "macos", test))]
 mod apple_events;
 #[cfg(test)]
 mod build_channel;
 mod build_flavor;
+#[cfg(test)]
+mod cfg_audit; // craneye: the platform gates stay on their modules
 mod control_server;
 mod desktop_theme;
 mod editor_seed; // craneye: what the editor needs from the window, captured for after sign-in
@@ -226,6 +228,7 @@ fn services() -> Services {
         // APPLOAD: AutoLISP routines only, starting where the last one was loaded from.
         pick_lisp: Some(Box::new(|dir: &str| file_dialog(&Pick::Lisp(dir.into())).pick_file().map(|p| p.to_string_lossy().to_string()))),
         no_file_system: false,
+        agent_save: false, // craneye: only an embedding web page stores what an agent saves
         pick_pgp: Some(Box::new(|dir: Option<&str>| {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
