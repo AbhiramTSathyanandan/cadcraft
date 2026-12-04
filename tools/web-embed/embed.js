@@ -22,6 +22,32 @@
     'https://craneye-admin.pages.dev', 'https://craneye-admin-dev.pages.dev'
   ];
 
+  // The pages that may pair a coding agent with the editor (Task 15): the ERP web origins of each stage
+  // and the local dev server, exactly. Not the admin sites and not preview deployments: a coding
+  // agent reaches the editor only through the page the person signed in to.
+  var AGENT_ORIGINS = [
+    'https://erp.craneye.com', 'https://app.craneye.com', 'https://devapp.craneye.com',
+    'https://craneye-erp-app.pages.dev', 'https://craneye-erp-app-dev.pages.dev',
+    'http://localhost:3000', 'http://127.0.0.1:3000'
+  ];
+  // The methods a coding agent may call through the page (the page's own list; the editor's agent
+  // policy is the gate that matters, this only keeps anything else from ever reaching it).
+  var AGENT_METHODS = [
+    'agent.hello', 'app.save', 'cmdline.input', 'cmdline.key', 'cmdline.script', 'drawing.inspect',
+    'engine.commands', 'engine.execute', 'ui.inspect', 'ui.render', 'ui.screenshot'
+  ];
+  var AGENT_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+  var MAX_AGENT_REQUEST = 8 * 1024 * 1024; // bytes of params
+  var MAX_AGENT_FILE = 25 * 1024 * 1024;
+  var MAX_AGENT_QUEUE = 8;
+  var MAX_AGENT_ERROR = 4000;
+  var AGENT_QUEUE_MS = 90000; // a request that waited this long is not started: its caller gave up
+  var AGENT_SAVE_MS = 30000;
+
+  function agentOrigin(origin) {
+    return AGENT_ORIGINS.indexOf(origin) !== -1;
+  }
+
   function allowed(origin) {
     if (ALLOWED.indexOf(origin) !== -1) return true;
     return /^https:\/\/[a-z0-9-]+\.craneye-(erp-app|erp-app-dev|admin|admin-dev)\.pages\.dev$/.test(origin);
@@ -56,6 +82,13 @@
 
     var ready = false;
     var queue = []; // commands that arrived before the inner frame said cadcraft:ready
+
+    // The coding agent (Task 15). The page owns the relay socket and the person's consent; this is
+    // told `{connected, allowed}` and runs requests only while allowed, one at a time, through the
+    // editor's agent entry point `window.cadcraft.agentRequest`, which holds them to the agent policy.
+    var agent = { known: false, connected: false, allowed: false };
+    var agentQueue = [];
+    var agentRunning = null; // {id, filed: bool, waiting: {reply} | null}
 
     function toParent(msg, transfer) {
       if (!parentOrigin || win.parent === win) return;
@@ -106,8 +139,149 @@
       answer(line).then(reply);
     }
 
+    // ---- coding agent ----
+    function agentApi() {
+      var api = inner.contentWindow && inner.contentWindow.cadcraft;
+      return api && typeof api.agentRequest === 'function' ? api : null;
+    }
+
+    function agentReply(id, ok, rest) {
+      toParent(Object.assign({ type: 'cadcraft:agent-reply', id: id, ok: ok }, rest));
+    }
+
+    function notRun(id, why) {
+      agentReply(id, false, { error: why, state: 'not-run' });
+    }
+
+    // Tell the editor whether a coding agent is allowed here (it switches its agent policy on or off).
+    function applyConsent() {
+      if (!agent.known || !ready) return;
+      var api = inner.contentWindow && inner.contentWindow.cadcraft;
+      if (!api || typeof api.request !== 'function') return;
+      try {
+        Promise.resolve(api.request('agent.consent', { allowed: agent.allowed, connected: agent.connected })).catch(function () {});
+      } catch (e) { /* the editor is not ready: the next cadcraft:ready asks again */ }
+    }
+
+    function cut(text) {
+      var s = String(text == null ? 'error' : text);
+      return s.length > MAX_AGENT_ERROR ? s.slice(0, MAX_AGENT_ERROR) : s;
+    }
+
+    function finishAgent(item, reply) {
+      var run = agentRunning;
+      var send = function (r) {
+        agentRunning = null;
+        if (r.ok) agentReply(item.id, true, r.result === undefined ? {} : { result: r.result });
+        else agentReply(item.id, false, r.state === 'not-run' ? { error: r.error, state: 'not-run' } : { error: r.error });
+        pumpAgent();
+      };
+      if (run && run.filed) {
+        // A drawing went to the page: the agent hears how it was stored.
+        run.waiting = { reply: reply, send: send };
+        var timer = setTimeout(function () {
+          if (run.waiting) { run.waiting = null; send({ ok: false, error: 'the page did not say whether the drawing was stored' }); }
+        }, AGENT_SAVE_MS);
+        if (timer && timer.unref) timer.unref();
+        return;
+      }
+      send(reply);
+    }
+
+    function pumpAgent() {
+      while (!agentRunning && agentQueue.length) {
+        var item = agentQueue.shift();
+        if (!agent.allowed) { notRun(item.id, 'the person has not allowed a coding agent in this tab'); continue; }
+        if (Date.now() - item.at > AGENT_QUEUE_MS) { notRun(item.id, 'waited too long for its turn in the editor'); continue; }
+        var api = agentApi();
+        if (!api) { notRun(item.id, 'the editor is not ready for a coding agent'); continue; }
+        agentRunning = { id: item.id, filed: false, waiting: null };
+        var call;
+        try {
+          call = Promise.resolve(api.agentRequest(item.method, item.params));
+        } catch (e) {
+          call = Promise.reject(e);
+        }
+        (function (it) {
+          call.then(
+            function (r) {
+              if (r && typeof r === 'object' && r.ok === true) finishAgent(it, { ok: true, result: r.result });
+              else finishAgent(it, { ok: false, error: cut(r && r.error), state: r && r.state === 'not-run' ? 'not-run' : undefined });
+            },
+            function (err) { finishAgent(it, { ok: false, error: cut((err && err.message) || err) }); }
+          );
+        })(item);
+      }
+    }
+
+    function dropAgentQueue(why) {
+      var q3 = agentQueue;
+      agentQueue = [];
+      q3.forEach(function (it) { notRun(it.id, why); });
+    }
+
+    function handleAgentRequest(d) {
+      var id = typeof d.id === 'string' && AGENT_ID.test(d.id) ? d.id : null;
+      if (id === null) return; // nothing to answer to
+      var size = 0;
+      var params = d.params === undefined ? {} : d.params;
+      var okParams = params !== null && typeof params === 'object' && !Array.isArray(params);
+      if (okParams) {
+        try { size = JSON.stringify(params).length; } catch (e) { okParams = false; }
+      }
+      if (typeof d.method !== 'string' || AGENT_METHODS.indexOf(d.method) === -1) return notRun(id, 'not available to a coding agent');
+      if (!okParams) return notRun(id, 'bad request: params must be an object');
+      if (size > MAX_AGENT_REQUEST) return notRun(id, 'request too large');
+      if (!agent.allowed) return notRun(id, 'the person has not allowed a coding agent in this tab');
+      if (agentQueue.length >= MAX_AGENT_QUEUE) return notRun(id, 'too many requests are waiting in the editor');
+      agentQueue.push({ id: id, method: d.method, params: params, at: Date.now() });
+      pumpAgent();
+    }
+
+    // A message from the page that framed us. Only the ERP origins, only the framing window.
+    function handleAgentFromParent(ev, d) {
+      if (ev.source !== win.parent || !agentOrigin(ev.origin) || parentOrigin !== ev.origin) return;
+      switch (d.type) {
+        case 'cadcraft:agent-probe':
+          if (agentApi()) toParent({ type: 'cadcraft:agent-supported', version: 1 });
+          return;
+        case 'cadcraft:agent-state':
+          if (typeof d.allowed !== 'boolean' || typeof d.connected !== 'boolean') return;
+          agent.known = true;
+          agent.connected = d.connected;
+          agent.allowed = d.allowed && d.connected;
+          applyConsent();
+          if (!agent.allowed) dropAgentQueue('the person stopped the coding agent');
+          return;
+        case 'cadcraft:agent-request':
+          handleAgentRequest(d);
+          return;
+        case 'cadcraft:agent-save-result':
+          if (agentRunning && agentRunning.waiting && d.id === agentRunning.id && typeof d.ok === 'boolean') {
+            var w = agentRunning.waiting;
+            agentRunning.waiting = null;
+            if (d.ok) w.send(w.reply);
+            else w.send({ ok: false, error: cut('saving to the plan failed: ' + (typeof d.error === 'string' ? d.error : 'unknown error')) });
+          }
+          return;
+        default:
+          return; // anything else of ours is not the page's to send
+      }
+    }
+
+    // The editor handing the page a drawing while it runs an agent request: the page stores it as
+    // that request's save. Only while a request is running and allowed, one file per request.
+    function handleAgentFile(d) {
+      if (!agentRunning || !agent.allowed || agentRunning.filed) return;
+      if (typeof d.name !== 'string' || !d.name || d.name.length > 200) return;
+      if (!(d.bytes instanceof ArrayBuffer) || d.bytes.byteLength > MAX_AGENT_FILE) return;
+      agentRunning.filed = true;
+      toParent({ type: 'cadcraft:agent-save', id: agentRunning.id, name: d.name, bytes: d.bytes }, [d.bytes]);
+    }
+
     function markReady() {
       ready = true;
+      applyConsent();
       var q2 = queue;
       queue = [];
       q2.forEach(function (item) { answer(item.line).then(item.reply); });
@@ -119,8 +293,17 @@
 
       if (inner.contentWindow && ev.source === inner.contentWindow && ev.origin === win.location.origin) {
         // inner CADCraft -> outer parent
+        if (d.type === 'cadcraft:agent-file') return handleAgentFile(d);
+        // Nothing else of the agent protocol is the editor's to say to the page.
+        if (d.type.indexOf('cadcraft:agent-') === 0) return;
         if (d.type === 'cadcraft:ready') markReady();
         toParent(d, d.bytes instanceof ArrayBuffer ? [d.bytes] : []);
+        return;
+      }
+
+      if (d.type.indexOf('cadcraft:agent-') === 0) {
+        // The agent protocol is answered here and never passed on to the editor frame.
+        if (ev.source === win.parent) handleAgentFromParent(ev, d);
         return;
       }
 
@@ -180,7 +363,7 @@
     return { handleMessage: handleMessage, answer: answer, socket: socket };
   }
 
-  var api = { createEmbed: createEmbed, controlTarget: controlTarget, allowed: allowed };
+  var api = { createEmbed: createEmbed, controlTarget: controlTarget, allowed: allowed, agentOrigin: agentOrigin };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CadcraftEmbed = api;
 })(typeof window !== 'undefined' ? window : globalThis);

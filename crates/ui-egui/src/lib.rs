@@ -267,6 +267,9 @@ pub struct Services {
     /// Pick a folder, starting in the given one (craneye: the folders a coding agent may use).
     /// `None` where there is no native folder dialog.
     pub pick_folder: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    /// The web page that embeds the editor stores what a coding agent saves (the host's own Save
+    /// path), so `app.save` is allowed to an agent once the person has approved it (craneye).
+    pub agent_save: bool,
     /// The app binary's last step as the app leaves, run once at the end of its `on_exit`. On
     /// macOS every quit ends the process inside AppKit's terminate, after `on_exit`, so code
     /// after `eframe::run_native` never runs there (the Nightly session record is finished here).

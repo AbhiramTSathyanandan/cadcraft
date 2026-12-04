@@ -14,6 +14,11 @@ const REVOKE_AFTER_MS: i32 = 60_000;
 /// `Ok` once the download was triggered. Where it lands (or whether the user cancels a "save as"
 /// prompt of the browser) is up to the browser and can't be observed from the page.
 pub fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+    // craneye: a coding agent never makes the browser download a file; with no page to keep it
+    // there is nowhere for its save to go.
+    if cadcraft_engine::file_access::is_agent() {
+        return Err("a coding agent cannot save a download".into());
+    }
     if name.trim().is_empty() {
         return Err("a file name is required".into());
     }

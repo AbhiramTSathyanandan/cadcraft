@@ -2510,7 +2510,15 @@ fn signed_in(r: &mut Rig, role: &str) {
         workspace: Some("Acme Lifting".into()),
         role: Some(role.into()),
     };
-    a.host = HostInfo { available: true, running: false, clients: 0, launcher_path: Some(LAUNCHER.into()), failed: None, reset_requested: false };
+    a.host = HostInfo {
+        available: true,
+        web: false,
+        running: false,
+        clients: 0,
+        launcher_path: Some(LAUNCHER.into()),
+        failed: None,
+        reset_requested: false,
+    };
 }
 
 fn open_panel(r: &mut Rig) {
@@ -2804,6 +2812,203 @@ fn connect_panel_renders_for_looking() {
     r.h.run_steps(3);
     r.h.render().unwrap().save(dir.join("t11-connect-locked-dark.png")).unwrap();
     let _ = std::fs::remove_dir_all(&w);
+}
+
+// ---------- pairing a browser tab (Task 15) ----------
+
+/// What the page that embeds the editor was handed.
+static HANDED: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+fn page_rig() -> Rig {
+    io_hooks();
+    cadcraft_engine::cmd::file::set_deliver(|name, _mime, bytes| {
+        HANDED.lock().unwrap().push((name.to_string(), bytes.to_vec()));
+        Ok(())
+    });
+    rig_with(Services { no_file_system: true, agent_save: true, ..Services::default() })
+}
+
+fn handed() -> Vec<(String, Vec<u8>)> {
+    HANDED.lock().unwrap().clone()
+}
+
+fn consent(r: &mut Rig, allowed: bool, connected: bool) -> Value {
+    r.local("agent.consent", json!({"allowed": allowed, "connected": connected}))
+}
+
+#[test]
+fn a_tab_runs_nothing_for_an_agent_until_the_page_says_the_person_allowed_it() {
+    let mut r = page_rig();
+    r.app_mut().agent.settings.enabled = false;
+    let n = r.entities();
+    let reply = r.exec("circle", json!({"center": [0, 0], "radius": 1}));
+    assert!(is_not_run(&reply) && error_of(&reply) == policy::SWITCHED_OFF, "{reply}");
+    // Paired but not allowed: still nothing.
+    assert_eq!(consent(&mut r, false, true)["ok"], json!(true));
+    assert!(is_not_run(&r.exec("circle", json!({"center": [0, 0], "radius": 1}))));
+    assert_eq!(r.entities(), n);
+    // Allowed: it runs, as one undo step. Disconnect: it stops again.
+    assert_eq!(consent(&mut r, true, true)["ok"], json!(true));
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 1}))["ok"], json!(true));
+    assert_eq!(r.entities(), n + 1);
+    consent(&mut r, false, false);
+    let reply = r.exec("circle", json!({"center": [1, 1], "radius": 1}));
+    assert!(is_not_run(&reply), "{reply}");
+    assert_eq!(r.entities(), n + 1);
+}
+
+#[test]
+fn only_a_page_that_stores_agent_saves_can_switch_the_agent_on_and_no_agent_can() {
+    // A plain web copy (or the desktop) takes no word about consent.
+    let mut plain = web_rig();
+    plain.app_mut().agent.settings.enabled = false;
+    let reply = plain.local("agent.consent", json!({"allowed": true, "connected": true}));
+    assert_eq!(reply["ok"], json!(false), "{reply}");
+    assert!(!plain.app().agent.settings.enabled);
+    // An agent cannot say it: by id, as a method, or typed.
+    let mut r = page_rig();
+    consent(&mut r, false, false);
+    for (method, params) in [
+        ("agent.consent", json!({"allowed": true, "connected": true})),
+        ("engine.execute", json!({"command": "agent.consent", "params": {"allowed": true, "connected": true}})),
+        ("cmdline.input", json!({"text": "agent.consent"})),
+    ] {
+        let _ = r.try_send(Source::Agent, method, params);
+    }
+    assert!(!r.app().agent.settings.enabled, "an agent switched itself on");
+    // Bad values are refused, not guessed.
+    for bad in [json!({}), json!({"allowed": "yes", "connected": true}), json!({"allowed": true}), json!({"allowed": 1, "connected": 1})] {
+        assert_eq!(r.local("agent.consent", bad)["ok"], json!(false));
+    }
+    assert!(!r.app().agent.settings.enabled);
+}
+
+#[test]
+fn a_tab_saves_for_an_agent_only_after_the_person_approves_and_only_to_the_page() {
+    let mut r = page_rig();
+    consent(&mut r, true, true);
+    r.exec("circle", json!({"center": [0, 0], "radius": 2}));
+    let before = handed().len();
+    let pending = queue(&mut r, "app.save", json!({}));
+    r.h.run_steps(5);
+    assert!(ask_visible(&r), "the person is asked");
+    assert!(r.h.query_by_label_contains("this lift plan in Craneye").is_some());
+    assert_eq!(handed().len(), before, "handed over before the answer");
+    r.h.get_by_label("Deny").click();
+    r.h.run_steps(4);
+    assert!(is_not_run(&pending.try_reply().expect("answered")));
+    assert_eq!(handed().len(), before);
+    let pending = queue(&mut r, "app.save", json!({}));
+    r.h.run_steps(5);
+    r.h.get_by_label("Allow").click();
+    r.h.run_steps(5);
+    let reply = pending.try_reply().expect("answered");
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    let now = handed();
+    assert_eq!(now.len(), before + 1);
+    let (name, bytes) = now.last().unwrap();
+    assert_eq!(name, "Agent.dxf");
+    assert!(bytes.windows(7).any(|w| w == b"SECTION"), "a DXF was handed over");
+    // Ask off: at once. Read-only, a path, or no consent: never.
+    r.app_mut().agent.settings.ask_before_save = false;
+    assert_eq!(r.agent("app.save", json!({}))["ok"], json!(true));
+    assert_eq!(handed().len(), before + 2);
+    for params in [json!({"path": "x.dxf"}), json!({"path": "/tmp/x.dxf"})] {
+        let reply = r.agent("app.save", params);
+        assert!(is_not_run(&reply), "{reply}");
+    }
+    r.app_mut().agent.settings.read_only = true;
+    assert!(is_not_run(&r.agent("app.save", json!({}))));
+    r.app_mut().agent.settings.read_only = false;
+    consent(&mut r, false, false);
+    assert!(is_not_run(&r.agent("app.save", json!({}))));
+    r.app_mut().agent.locked = true;
+    consent(&mut r, true, true);
+    assert!(is_not_run(&r.agent("app.save", json!({}))), "a locked tab saves nothing");
+    assert_eq!(handed().len(), before + 2);
+}
+
+#[test]
+fn a_tab_with_no_page_to_keep_saves_refuses_an_agents_save() {
+    let mut r = web_rig();
+    r.app_mut().agent.settings.ask_before_save = false;
+    let reply = r.agent("app.save", json!({}));
+    assert!(is_not_run(&reply) && error_of(&reply).contains("browser tab"), "{reply}");
+}
+
+#[test]
+fn host_save_names_are_plain() {
+    for (title, want) in [
+        ("Plan A", "Plan A.dxf"),
+        ("Plan.dxf", "Plan.dxf"),
+        ("../../etc/passwd", "_.._etc_passwd.dxf"),
+        ("a\\b:c*d?e\"f<g>h|i", "a_b_c_d_e_f_g_h_i.dxf"),
+        ("", "Drawing.dxf"),
+        ("...", "Drawing.dxf"),
+        ("x\u{0}\n y", "x__ y.dxf"),
+    ] {
+        assert_eq!(policy::host_save_name(title), want, "{title:?}");
+    }
+    assert!(policy::host_save_name(&"n".repeat(500)).len() <= 104);
+    assert!(!policy::host_save_name("a/b").contains('/'));
+}
+
+#[test]
+fn the_tab_shows_a_pill_and_its_panel_only_reports_a_connection_the_page_owns() {
+    let mut r = page_rig();
+    consent(&mut r, false, false);
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Agent connected").is_none() && r.h.query_by_label("Agent on").is_none());
+    consent(&mut r, true, true);
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Agent connected").is_some());
+    r.h.get_by_label("Agent connected").click();
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label_contains("Stop button above the editor").is_some());
+    // The panel offers no switch, setup text or folders here: the page owns the connection.
+    assert!(r.h.query_by_label(SWITCH).is_none() && r.h.query_by_role(egui::accesskit::Role::MultilineTextInput).is_none());
+    assert!(r.h.query_by_label("Choose…").is_none() && r.h.query_by_label("Reset access").is_none());
+    r.h.get_by_label("Activity…").click();
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Copy log").is_some());
+    // Paired but not allowed says so.
+    consent(&mut r, false, true);
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label_contains("not allowed").is_some());
+}
+
+#[test]
+fn a_tab_holds_an_agents_requests_to_the_same_policy_as_the_desktop() {
+    let mut r = page_rig();
+    consent(&mut r, true, true);
+    // No UI input, no undo, no files by path, no dialogs: the same refusals, in a tab.
+    let ui = ui_snapshot(&r);
+    let n = r.entities();
+    for (method, params) in [
+        ("ui.click", json!({"label": "Save"})),
+        ("engine.execute", json!({"command": "undo", "params": {}})),
+        ("engine.execute", json!({"command": "export", "params": {"path": "/x.dxf"}})),
+        ("engine.execute", json!({"command": "open", "params": {"path": "/x.dxf"}})),
+        ("cmdline.input", json!({"text": "open /x.dxf"})),
+        ("cmdline.script", json!({"text": "export /x.dxf\n"})),
+        ("engine.execute", json!({"command": "setvar", "params": {"name": "SAVETIME", "value": 0}})),
+        ("engine.execute", json!({"command": "ui.dialog.about", "params": {}})),
+    ] {
+        let reply = r.agent(method, params.clone());
+        // A typed line is answered with the command line's state; what matters is that it did nothing.
+        if !method.starts_with("cmdline") {
+            assert_ne!(reply["ok"], json!(true), "{method} {params}: {reply}");
+        }
+        r.agent("cmdline.key", json!({"key": "escape"}));
+    }
+    assert_eq!(r.entities(), n);
+    assert_eq!(ui_snapshot(&r), ui);
+    // A lift plan drawn from the request itself works, as one undo step, and comes back as bytes.
+    let plan: Value = serde_json::from_str(include_str!("../../liftplan/examples/minimal.json")).unwrap();
+    let depth = r.depth();
+    let reply = r.exec("lift.plan.draw", json!({"plan": plan}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(r.depth(), depth + 1, "one undo step");
 }
 
 // craneye: desktop. The host's own lock (the sign-in panel over the editor) is the same lock as

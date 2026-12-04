@@ -157,6 +157,9 @@ pub struct Plan {
     pub session: bool,
     /// Whether it writes a file, and which.
     pub write: Option<Write>,
+    /// A web save: the drawing goes to the page that embeds the editor, which stores it with the
+    /// plan, and nowhere else (craneye).
+    pub host_save: bool,
     /// Paths the request gives that the folders must hold, with how they are used.
     pub paths: Vec<(String, Access)>,
 }
@@ -182,6 +185,17 @@ pub fn shown(s: &str) -> String {
         out.push('…');
     }
     out
+}
+
+/// The name a web save is stored under: the drawing's title as a plain `.dxf` name.
+pub fn host_save_name(title: &str) -> String {
+    let stem: String = title
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .take(100)
+        .collect();
+    let stem = stem.trim().trim_end_matches(".dxf").trim().trim_matches('.');
+    format!("{}.dxf", if stem.is_empty() { "Drawing" } else { stem })
 }
 
 /// Whether `id` is a file command that writes a file (the person is asked first).
@@ -319,6 +333,15 @@ pub fn classify(app: &CadApp, req: &ControlRequest) -> Result<Plan, String> {
             plan.files = true;
             plan.session = true;
             plan.paths.push((path, Access::Read));
+        }
+        // On the web a save with no path goes to the embedding page, which keeps it with the plan:
+        // a file only in the sense that the person is asked first. A path names a file, which
+        // there are none of.
+        "app.save" if web && app.services.agent_save && path_param(p).is_none() => {
+            plan.session = true;
+            plan.host_save = true;
+            let title = app.session.state().map(|st| st.title.clone()).map_err(|e| e.to_string())?;
+            plan.write = Some(Write { names: shown(&host_save_name(&title)), folder: shown(crate::tl!("this lift plan in Craneye")) });
         }
         "app.save" => {
             plan.files = true;
@@ -470,6 +493,28 @@ fn summary_of(plan: &Plan, reply: &Value) -> String {
     parts.join(", ")
 }
 
+/// Hand the active drawing, as a DXF, to the page that embeds the editor (it stores it with the lift
+/// plan). Called only once the person has approved, or ask-before-save is off.
+fn host_save(app: &mut CadApp) -> Value {
+    let title = match app.session.state() {
+        Ok(st) => st.title.clone(),
+        Err(e) => return json!({"ok": false, "error": e.to_string()}),
+    };
+    let name = host_save_name(&title);
+    let bytes = match app.session.execute("document.bytes", &json!({"format": "dxf"})) {
+        Ok(v) => v.get("data").and_then(Value::as_str).and_then(cadcraft_engine::cmd::file::base64_decode),
+        Err(e) => return json!({"ok": false, "error": e.to_string()}),
+    };
+    let Some(bytes) = bytes else { return json!({"ok": false, "error": "the drawing could not be written"}) };
+    let Some(deliver) = cadcraft_engine::cmd::file::deliver() else {
+        return json!({"ok": false, "error": "this copy of Craneye CAD cannot hand a drawing to a page"});
+    };
+    match deliver(&name, "application/dxf", &bytes) {
+        Ok(()) => json!({"ok": true, "result": {"name": name, "bytes": bytes.len()}}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
 /// Run request `req` (steps 6, 8 and 9): in the agent mode, inside the folders, as one undo step,
 /// then log it.
 ///
@@ -495,7 +540,11 @@ pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Pla
     {
         st.begin_undo_group();
     }
-    let outcome = file_access::agent_with(roots.as_ref(), approval, || control::handle(app, ctx, &req));
+    let outcome = if plan.host_save {
+        file_access::agent_with(roots.as_ref(), approval, || Outcome::Done(host_save(app)))
+    } else {
+        file_access::agent_with(roots.as_ref(), approval, || control::handle(app, ctx, &req))
+    };
     let wanted = file_access::take_wanted_write();
     if let Some((uid, ..)) = &start
         && let Some(st) = app.session.docs.iter_mut().find(|d| d.uid == *uid)
