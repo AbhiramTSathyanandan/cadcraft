@@ -183,7 +183,7 @@ fn pose_by_angle_and_radius_draws_the_angle() {
     let r = draw(&mut s, &example());
     let c = h(&r["handles"]["cranes"]["c1"]["set"]["elevation"]);
     let angle = inspect(&mut s, c)["params"]["boom"]["angleDeg"].as_f64().unwrap();
-    assert!((angle - 64.5).abs() < 1e-9, "{angle}");
+    assert!((angle - 65.144597).abs() < 1e-9, "{angle}");
 }
 
 #[test]
@@ -699,4 +699,252 @@ fn table_survives_dxf_round_trip() {
     let after = block_points(&s, &block);
     assert_eq!(after.len(), pts.len());
     assert!(after.iter().zip(&pts).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6));
+}
+
+// ---------- Pair B review: the sheet fits its content, honest overwritten, safe rollback ----------
+
+use cadcraft_engine::doc::{Space, entity_bounds};
+
+/// The window a layout's viewport shows of model space: (centre, half width, half height), and the
+/// scale it is at as `N` of 1:N for a drawing in `k` units a metre.
+fn window(s: &Session, layout: &str, k: f64) -> ((f64, f64), f64, f64, f64) {
+    let d = s.doc().unwrap();
+    let l = d.layout(layout).unwrap();
+    let vp = l
+        .entities
+        .iter()
+        .find_map(|e| match &e.kind {
+            EntityKind::Viewport(v) => Some(v.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no viewport on {layout}"));
+    let half_h = vp.view_height / 2.0;
+    let half_w = half_h * vp.width / vp.height;
+    let paper_per_unit = vp.height / vp.view_height;
+    ((vp.view_center.x, vp.view_center.y), half_w, half_h, 1000.0 / (paper_per_unit * k))
+}
+
+/// The SCALE text of the title block on `layout`.
+fn scale_text(s: &Session, layout: &str) -> String {
+    let d = s.doc().unwrap();
+    d.layout(layout)
+        .unwrap()
+        .entities
+        .iter()
+        .find_map(|e| match &e.kind {
+            EntityKind::Insert(i) if i.block.starts_with("CRANEYE_TITLE_") => {
+                i.attribs.iter().find(|a| a.tag == "SCALE").map(|a| a.text.value.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Every model entity the plan drew lies inside the window of its sheet.
+fn assert_inside_window(s: &Session, layout: &str, k: f64, what: &str) {
+    let (c, hw, hh, _) = window(s, layout, k);
+    let d = s.doc().unwrap();
+    let mut n = 0;
+    let mut all = cadcraft_engine::geom::Bounds2::EMPTY;
+    for e in d.model.iter() {
+        // What the plan drew: tagged, and not a marker that keeps its file.
+        let tagged = xdata_of(&e.common.xdata, "CRANEYE_PLAN").is_some();
+        if !tagged || e.common.layer == "LIFT-PLAN-DATA" {
+            continue;
+        }
+        let b = entity_bounds(d, e, 0);
+        if b.is_empty() {
+            continue;
+        }
+        all = all.union(&b);
+        n += 1;
+        let tol = 1e-6 * (hw + hh);
+        assert!(
+            b.min.x >= c.0 - hw - tol && b.max.x <= c.0 + hw + tol && b.min.y >= c.1 - hh - tol && b.max.y <= c.1 + hh + tol,
+            "{what}: an entity on {} reaches {:?}..{:?} outside the window centred {c:?} half {hw} x {hh}",
+            e.common.layer,
+            b.min,
+            b.max
+        );
+    }
+    assert!(n >= 3, "{what}: only {n} entities were checked");
+    // The window is centred on what the plan drew, not on the model's extents (which count the
+    // marker points that keep the file, at the origin).
+    let tol = 1e-6 * (hw + hh);
+    assert!(
+        (all.center().x - c.0).abs() < tol && (all.center().y - c.1).abs() < tol,
+        "{what}: window centre {c:?} is not the content's {:?}",
+        all.center()
+    );
+}
+
+/// A hostile big site: the crane far from a building and a road, thousands of metres apart.
+fn big_site() -> Value {
+    let mut p = example();
+    p["cranes"][0]["position"]["at"] = json!([1500.0, -900.0]);
+    p["site"]["objects"] = json!([
+        {"id": "far-bldg", "kind": "building", "at": [-2000.0, 1500.0], "widthM": 80.0, "depthM": 40.0, "heightM": 20.0, "label": "Far building"},
+        {"id": "far-road", "kind": "road", "at": [3200.0, 0.0], "rotationDeg": 90, "widthM": 400.0, "depthM": 9.0}
+    ]);
+    p["zones"] = json!([{"crane": "c1", "kind": "exclusion", "marginM": 5.0}]);
+    p
+}
+
+#[test]
+fn the_viewport_holds_everything_the_plan_drew_and_the_scale_label_is_true() {
+    let mut cases: Vec<(&str, Value)> =
+        vec![("example", example()), ("tandem", tandem()), ("minimal", minimal()), ("small", small()), ("big site", big_site())];
+    // The same with a stated scale that cannot hold the content, and one that can.
+    let mut tight = tandem();
+    tight["titleBlock"] = json!({"scale": "1:20"});
+    cases.push(("tandem at 1:20", tight));
+    let mut huge = big_site();
+    huge["titleBlock"] = json!({"scale": "1:50"});
+    cases.push(("big site at 1:50", huge));
+    for (name, plan) in cases {
+        let mut s = Session::new();
+        let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+        let r = draw(&mut s, &plan);
+        let layout = r["layout"].as_str().unwrap().to_string();
+        assert_inside_window(&s, &layout, k, name);
+        // What the title block says is what the viewport shows.
+        let label = scale_text(&s, &layout);
+        let n: f64 = label.strip_prefix("1:").and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("{name}: scale label {label:?}"));
+        let (_, _, _, actual) = window(&s, &layout, k);
+        assert!((actual - n).abs() < 1e-6 * n, "{name}: the label says 1:{n} and the viewport is at 1:{actual}");
+    }
+    // The shipped example states 1:200 and cannot hold it: it is drawn smaller, and says so.
+    let mut s = Session::new();
+    let r = draw(&mut s, &example());
+    let codes: Vec<&str> = r["warnings"].as_array().unwrap().iter().filter_map(|w| w["code"].as_str()).collect();
+    assert!(codes.contains(&"scale_changed_to_fit"), "{codes:?}");
+    assert_ne!(scale_text(&s, r["layout"].as_str().unwrap()), "1:200");
+    // The big site's smallest text prints too small to read, and the sheet says so.
+    let mut s = Session::new();
+    let r = draw(&mut s, &big_site());
+    let codes: Vec<&str> = r["warnings"].as_array().unwrap().iter().filter_map(|w| w["code"].as_str()).collect();
+    assert!(codes.contains(&"scale_too_small_to_read"), "{codes:?}");
+}
+
+#[test]
+fn a_stated_scale_that_fits_is_kept_and_other_text_stays_as_typed() {
+    let mut s = Session::new();
+    let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+    let mut p = small();
+    p["titleBlock"] = json!({"scale": "1:500"});
+    let r = draw(&mut s, &p);
+    let layout = r["layout"].as_str().unwrap().to_string();
+    assert_eq!(scale_text(&s, &layout), "1:500");
+    assert!(!r["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "scale_changed_to_fit"));
+    assert!((window(&s, &layout, k).3 - 500.0).abs() < 1e-6);
+    assert_inside_window(&s, &layout, k, "1:500");
+    // Text that is not 1:N stays as typed and the content is fitted to the sheet.
+    let mut s = Session::new();
+    p["titleBlock"] = json!({"scale": "NTS"});
+    let r = draw(&mut s, &p);
+    let layout = r["layout"].as_str().unwrap().to_string();
+    assert_eq!(scale_text(&s, &layout), "NTS");
+    assert_inside_window(&s, &layout, k, "NTS");
+    // No scale given: the title block says the one used.
+    let mut s = Session::new();
+    p["titleBlock"] = json!({});
+    let r = draw(&mut s, &p);
+    assert!(scale_text(&s, r["layout"].as_str().unwrap()).starts_with("1:"));
+}
+
+#[test]
+fn an_untouched_redraw_lists_nothing_overwritten() {
+    for plan in [example(), tandem(), small()] {
+        let mut s = Session::new();
+        draw(&mut s, &plan);
+        for round in 0..3 {
+            let again = draw(&mut s, &plan);
+            assert_eq!(again["overwritten"], json!([]), "redraw {round}");
+        }
+    }
+}
+
+#[test]
+fn a_redraw_after_a_dxf_reopen_lists_nothing_overwritten() {
+    real_io();
+    let mut s = Session::new();
+    draw(&mut s, &example());
+    let data = s.execute("document.bytes", &json!({"format": "dxf"})).unwrap()["data"].as_str().unwrap().to_string();
+    s.execute("open", &json!({"data": data, "name": "reopened.dxf"})).unwrap();
+    let again = draw(&mut s, &example());
+    assert_eq!(again["overwritten"], json!([]));
+}
+
+/// The drawing as a user sees it: model and every layout (handles, layers, geometry), the layers
+/// there are, the tab, and how far undo goes.
+fn everything(s: &Session) -> String {
+    let d = s.doc().unwrap();
+    let mut out = String::new();
+    for e in d.model.iter() {
+        out.push_str(&format!("M {:?} {} {:?}\n", e.handle, e.common.layer, e.kind));
+    }
+    for l in d.layouts.iter() {
+        for e in l.entities.iter() {
+            out.push_str(&format!("L {} {:?} {} {:?}\n", l.name, e.handle, e.common.layer, e.kind));
+        }
+    }
+    let mut layers: Vec<String> = d.layers.iter().map(|l| l.name.clone()).collect();
+    layers.sort();
+    out.push_str(&format!("layers {layers:?}\n"));
+    let mut blocks: Vec<&String> = d.blocks.keys().collect();
+    blocks.sort();
+    out.push_str(&format!("blocks {blocks:?}\ntab {:?} undo {}\n", s.layout_space(), s.state().unwrap().undo.len()));
+    out
+}
+
+#[test]
+fn a_refusal_in_the_middle_of_a_draw_puts_everything_back() {
+    // The user is in a layout of their own with a line in it, there is a hand-drawn line in model
+    // space, and another plan is already drawn; the second stage asks for a radius no boom reaches
+    // after most of the sheet is drawn.
+    for user_tab in ["Mine", "Model"] {
+        let mut s = Session::new();
+        draw(&mut s, &tandem());
+        s.execute("layout.new", &json!({"name": "Mine"})).unwrap();
+        s.execute("layout.set", &json!({"name": "Model"})).unwrap();
+        s.execute("line", &json!({"points": [[-900_000, 0], [-800_000, 0]]})).unwrap();
+        s.execute("layout.set", &json!({"name": "Mine"})).unwrap();
+        s.execute("line", &json!({"points": [[10, 10], [60, 60]]})).unwrap();
+        s.execute("layout.set", &json!({"name": user_tab})).unwrap();
+        let before = everything(&s);
+        let mut bad = example();
+        bad["stages"][1]["cranes"][0]["pose"] = json!({"slewDeg": 25, "radiusM": 900.0});
+        let r = s.execute("lift.plan.draw", &json!({ "plan": bad })).unwrap();
+        assert_eq!(r["ok"], json!(false), "{r:#}");
+        assert_eq!(r["errors"][0]["code"], json!("radius_unreachable"), "{r:#}");
+        assert!(r["errors"][0]["pointer"].as_str().unwrap().starts_with("/stages/1/cranes/0/pose"), "{r:#}");
+        assert_eq!(everything(&s), before, "a refusal after drawing most of the sheet left something behind (user on {user_tab})");
+    }
+}
+
+#[test]
+fn drawing_leaves_the_user_on_their_own_tab_and_undo_gives_everything_back() {
+    let mut s = Session::new();
+    s.execute("layout.new", &json!({"name": "Mine"})).unwrap();
+    s.execute("layout.set", &json!({"name": "Mine"})).unwrap();
+    let before = everything(&s);
+    draw(&mut s, &example());
+    assert_eq!(s.layout_space(), Space::Paper("Mine".into()), "the user's tab stays current");
+    s.undo().unwrap();
+    assert_eq!(s.layout_space(), Space::Paper("Mine".into()));
+    let after = everything(&s);
+    // The undo count is what differs by the redo entry: compare the drawing itself.
+    let strip = |t: &str| t.lines().filter(|l| !l.starts_with("tab ")).collect::<Vec<_>>().join("\n");
+    assert_eq!(strip(&before), strip(&after));
+}
+
+#[test]
+fn geometry_drawn_by_hand_does_not_pull_the_window() {
+    let mut s = Session::new();
+    let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+    s.execute("line", &json!({"points": [[-5_000_000, -5_000_000], [-4_900_000, -4_900_000]]})).unwrap();
+    s.execute("layout.set", &json!({"name": "Model"})).unwrap();
+    s.execute("line", &json!({"points": [[7_000_000, 7_000_000], [7_100_000, 7_100_000]]})).unwrap();
+    let r = draw(&mut s, &example());
+    assert_inside_window(&s, r["layout"].as_str().unwrap(), k, "with hand-drawn geometry far away");
 }

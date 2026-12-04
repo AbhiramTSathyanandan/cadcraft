@@ -63,3 +63,42 @@ pub(super) fn slots(widths: &[f64], plan_min_x: f64) -> Vec<f64> {
         })
         .collect()
 }
+
+/// The standard scales 1:N a sheet may carry, largest first. A plan is drawn at the largest one
+/// at which everything it drew fits the drawing area.
+pub(super) const LADDER: [f64; 21] = [
+    1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0,
+    100_000.0,
+];
+
+/// Clear paper around the drawn content inside the drawing area, mm.
+pub(super) const FIT_MARGIN_MM: f64 = 5.0;
+/// The smallest text the sheet draws (a zone label), metres in the model: below
+/// [`MIN_PRINTED_MM`] printed it cannot be read.
+pub(super) const SMALLEST_TEXT_M: f64 = 0.5;
+pub(super) const MIN_PRINTED_MM: f64 = 1.8;
+
+/// Paper millimetres per drawing unit at scale 1:`n` in a drawing of `per_metre` units a metre.
+pub(super) fn paper_per_unit(n: f64, per_metre: f64) -> f64 {
+    1000.0 / (n * per_metre)
+}
+
+/// `1:N` from a title block's scale text: `N`, or `None` when the text says anything else (NTS,
+/// a ratio other than 1:N).
+pub(super) fn one_to_n(text: &str) -> Option<f64> {
+    let (a, n) = text.split_once(':')?;
+    let (a, n) = (a.trim().parse::<f64>().ok()?, n.trim().parse::<f64>().ok()?);
+    (a == 1.0 && n > 0.0 && n.is_finite()).then_some(n)
+}
+
+/// Whether content `w` by `h` drawing units fits the drawing area (`area_w` by `area_h` mm) at
+/// paper-per-unit `s`, with the margin.
+pub(super) fn fits(w: f64, h: f64, s: f64, area_w: f64, area_h: f64) -> bool {
+    w * s <= area_w - 2.0 * FIT_MARGIN_MM + 1e-9 && h * s <= area_h - 2.0 * FIT_MARGIN_MM + 1e-9
+}
+
+/// The largest standard scale (its `N`) at which the content fits; the smallest on the ladder
+/// when none does.
+pub(super) fn largest_fitting(w: f64, h: f64, per_metre: f64, area_w: f64, area_h: f64) -> f64 {
+    LADDER.iter().copied().find(|n| fits(w, h, paper_per_unit(*n, per_metre), area_w, area_h)).unwrap_or(LADDER[LADDER.len() - 1])
+}

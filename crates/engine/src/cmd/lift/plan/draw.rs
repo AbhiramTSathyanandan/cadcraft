@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::lift::{LiftParams, View, anchors, metres_scale};
-use cadcraft_doc::{Block, Common, Entity, EntityKind, Handle, Lineweight, Point, Space, set_xdata_app};
-use cadcraft_geom::{Vec2, Vec3};
+use cadcraft_doc::{Block, Common, Entity, EntityKind, Handle, Lineweight, Point, Space, entity_bounds, set_xdata_app};
+use cadcraft_geom::{Bounds2, Vec2, Vec3};
 use cadcraft_liftplan::{Crane, DISCLAIMER, LiftPlan, Load, Paper, Pose, Problem, Rigging};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -45,9 +45,20 @@ fn load_named<'p>(plan: &'p LiftPlan, id: &str) -> Option<&'p Load> {
     plan.loads.iter().find(|l| l.id == id)
 }
 
+/// The scale a sheet is drawn at and where its viewport looks.
+struct SheetFit {
+    /// The title block's SCALE text.
+    label: String,
+    /// Paper millimetres per drawing unit.
+    paper_per_unit: f64,
+    centre: Vec2,
+}
+
 struct Ctx<'a> {
     s: &'a mut Session,
     plan: &'a LiftPlan,
+    /// The drawing as the command found it.
+    before: Arc<cadcraft_doc::Drawing>,
     k: f64,
     /// Every entity this plan drew: handle, role, source pointer.
     tracked: Vec<(Handle, String, String)>,
@@ -61,7 +72,7 @@ struct Ctx<'a> {
     dims: Vec<Value>,
 }
 
-pub(super) fn draw(s: &mut Session, plan: &LiftPlan, text: &str, replace: bool) -> R<Value> {
+pub(super) fn draw(s: &mut Session, plan: &LiftPlan, text: &str, replace: bool, before: &Arc<cadcraft_doc::Drawing>) -> R<Value> {
     let k = metres_scale(s.doc().map_err(|e| fail("draw_failed", "", e))?.header.i64("INSUNITS", 0));
     if !(k.is_finite() && k > 0.0) {
         return Err(fail("draw_failed", "", "the drawing's units have no length"));
@@ -69,6 +80,7 @@ pub(super) fn draw(s: &mut Session, plan: &LiftPlan, text: &str, replace: bool) 
     let mut c = Ctx {
         s,
         plan,
+        before: before.clone(),
         k,
         tracked: Vec::new(),
         warnings: Vec::new(),
@@ -675,6 +687,7 @@ impl Ctx<'_> {
             None => default,
         };
         let mut values = Map::new();
+        let fit = self.sheet_scale(paper)?;
         if let Some(t) = &plan.title_block {
             for (tag, v) in [
                 ("PROJECT", &t.project),
@@ -682,7 +695,7 @@ impl Ctx<'_> {
                 ("TITLE", &t.title),
                 ("DRAWING_NO", &t.drawing_no),
                 ("REVISION", &t.revision),
-                ("SCALE", &t.scale),
+                ("SCALE", &None),
                 ("SHEET", &t.sheet),
                 ("DATE", &t.date),
                 ("DRAWN_BY", &t.drawn_by),
@@ -694,10 +707,101 @@ impl Ctx<'_> {
                 }
             }
         }
+        if let Some(f) = &fit {
+            values.insert("SCALE".into(), json!(f.label));
+        } else if let Some(v) = plan.title_block.as_ref().and_then(|t| t.scale.as_ref()) {
+            values.insert("SCALE".into(), json!(v));
+        }
         let r = self.cmd("lift.titleblock", json!({ "paper": paper, "layout": layout, "values": values }), "titleBlock", "/titleBlock")?;
         let h = Self::handle(&r, "handle", "/titleBlock")?;
         let name = r["layout"].as_str().unwrap_or(&layout).to_string();
+        if let Some(f) = fit {
+            self.frame_content(&name, &f)?;
+        }
         Ok((name, h))
+    }
+
+    /// The box of everything the plan drew in model space, text boxes and circles included.
+    fn content_bounds(&self) -> R<Bounds2> {
+        let d = self.doc()?;
+        let mut b = Bounds2::EMPTY;
+        for (h, _, _) in &self.tracked {
+            if let Some(e) = d.entity(*h)
+                && d.space_of(*h) == Some(Space::Model)
+            {
+                let eb = entity_bounds(d, e, 0);
+                if !eb.is_empty() && eb.min.is_finite() && eb.max.is_finite() {
+                    b = b.union(&eb);
+                }
+            }
+        }
+        Ok(b)
+    }
+
+    /// The scale the sheet is drawn at, from what it holds: the title block's own `1:N` when
+    /// everything fits at it, else the largest standard scale at which it does (and the title
+    /// block says so); `None` when nothing was drawn in model space.
+    fn sheet_scale(&mut self, paper: &str) -> R<Option<SheetFit>> {
+        let b = self.content_bounds()?;
+        if b.is_empty() {
+            return Ok(None);
+        }
+        let (w, h) = if paper == "A1" { (841.0, 594.0) } else { (420.0, 297.0) };
+        // The drawing area `lift.titleblock` gives the viewport.
+        let (area_w, area_h) = ((w - TB_MARGIN - 2.0) - (TB_LEFT + 2.0), (h - TB_MARGIN - 2.0) - (TB_MARGIN + TB_HEIGHT + 2.0));
+        let k = self.k;
+        let (cw, ch) = (b.width(), b.height());
+        let typed = self.plan.title_block.as_ref().and_then(|t| t.scale.clone()).filter(|t| !t.trim().is_empty());
+        let fitting = sheet::largest_fitting(cw, ch, k, area_w, area_h);
+        let (label, paper_per_unit) = match typed.as_deref() {
+            Some(t) => match sheet::one_to_n(t) {
+                Some(n) if sheet::fits(cw, ch, sheet::paper_per_unit(n, k), area_w, area_h) => (t.to_string(), sheet::paper_per_unit(n, k)),
+                Some(n) => {
+                    self.warnings.push(json!({
+                        "code": "scale_changed_to_fit",
+                        "pointer": "/titleBlock/scale",
+                        "message": format!("everything drawn does not fit the sheet at the stated scale 1:{n}, so it is drawn at 1:{fitting} and the title block says 1:{fitting}"),
+                    }));
+                    (format!("1:{fitting}"), sheet::paper_per_unit(fitting, k))
+                }
+                // Any other text (NTS) stays as typed; the drawing is fitted to the sheet.
+                None => {
+                    let s = ((area_w - 2.0 * sheet::FIT_MARGIN_MM) / cw.max(1e-12)).min((area_h - 2.0 * sheet::FIT_MARGIN_MM) / ch.max(1e-12));
+                    (t.to_string(), s)
+                }
+            },
+            None => (format!("1:{fitting}"), sheet::paper_per_unit(fitting, k)),
+        };
+        // Printed height of the smallest text the sheet draws, mm.
+        let printed = sheet::SMALLEST_TEXT_M * k * paper_per_unit;
+        if printed < sheet::MIN_PRINTED_MM {
+            self.warnings.push(json!({
+                "code": "scale_too_small_to_read",
+                "pointer": "/titleBlock/scale",
+                "message": format!("to fit one sheet the drawing is scaled so small that its smallest text prints {printed:.2} mm high; split the lift over more than one plan, or bring the elevations closer"),
+            }));
+        }
+        Ok(Some(SheetFit { label, paper_per_unit, centre: b.center() }))
+    }
+
+    /// Points the sheet's viewport at the content: centred on its box, at the scale chosen.
+    fn frame_content(&mut self, layout: &str, f: &SheetFit) -> R<()> {
+        let vps: Vec<Handle> = self
+            .doc()?
+            .layout(layout)
+            .map(|l| l.entities.iter().filter(|e| matches!(e.kind, EntityKind::Viewport(_))).map(|e| e.handle).collect())
+            .unwrap_or_default();
+        let d = self.s.doc_mut().map_err(|e| fail("draw_failed", "/titleBlock", e))?;
+        for v in vps {
+            d.modify_entity(v, |e| {
+                if let EntityKind::Viewport(vp) = &mut e.kind {
+                    vp.view_center = f.centre;
+                    vp.view_height = vp.height / f.paper_per_unit;
+                }
+            })
+            .map_err(|e| fail("draw_failed", "/titleBlock", e))?;
+        }
+        Ok(())
     }
 
     /// A block named `name` of the table's marks, its top-left corner at `at` mm.
@@ -746,7 +850,17 @@ impl Ctx<'_> {
             let ins = self.insert_block(main, &block, "table")?;
             if let Some(old) = old_data {
                 // The table no longer needs the second sheet.
-                let _ = self.cmd("layout.delete", json!({ "name": old }), "", "/liftData");
+                if let Err(p) = self.cmd("layout.delete", json!({ "name": old }), "", "/liftData") {
+                    self.warnings.push(json!({
+                        "code": "layout_not_deleted",
+                        "pointer": "/liftData",
+                        "message": format!("the sheet \"{old}\" held this plan's lift data table before and could not be deleted: {}", p.message),
+                    }));
+                }
+            }
+            // And the note that said where it went.
+            if let Ok(d) = self.s.doc_mut() {
+                d.blocks.remove(&format!("CRANEYE_LIFT_NOTE_{}", plan.id));
             }
             self.cmd("layout.set", json!({ "name": main }), "", "/liftData")?;
             return Ok(json!({ "handle": ins.hex(), "layout": main, "block": block }));
@@ -827,24 +941,36 @@ impl Ctx<'_> {
     fn tag_everything(&mut self) -> R<()> {
         let id = self.plan.id.clone();
         let mut seen = BTreeSet::new();
-        let tracked: Vec<(Handle, String, String)> = std::mem::take(&mut self.tracked);
-        for (h, role, pointer) in tracked {
-            if !seen.insert(h) {
-                continue;
-            }
-            let print = {
+        let tracked: Vec<(Handle, String, String)> = std::mem::take(&mut self.tracked).into_iter().filter(|t| seen.insert(t.0)).collect();
+        // Writing a tag on rigging makes what hangs from it follow, so the tags are written in
+        // rounds: each round's fingerprints are taken after the one before has settled, and the
+        // last round is the one whose fingerprints still match the drawing (two rounds in
+        // practice; three at most).
+        // What the session does for every command after it ends (loads and rigging follow their
+        // hooks), done now, so the drawing is already as it will stay when it is fingerprinted.
+        let uid = self.s.state().ok().map(|st| st.uid);
+        super::super::follow::after_command(self.s, Some(&self.before), uid);
+        let mut prints: Vec<String> = vec![String::new(); tracked.len()];
+        for _ in 0..3 {
+            let now: Vec<String> = {
                 let d = self.doc()?;
-                match d.entity(h) {
-                    Some(e) => store::fingerprint(d, e),
-                    None => continue,
-                }
+                tracked.iter().map(|t| d.entity(t.0).map(|e| store::fingerprint(d, e)).unwrap_or_default()).collect()
             };
-            let tags = store::tag(&id, &role, &pointer, &print);
-            self.s
-                .doc_mut()
-                .map_err(|e| fail("draw_failed", "", e))?
-                .modify_entity(h, |e| set_xdata_app(&mut e.common.xdata, store::APP, Some(&tags)))
-                .map_err(|e| fail("draw_failed", &pointer, e))?;
+            if now == prints {
+                break;
+            }
+            prints = now;
+            for ((h, role, pointer), print) in tracked.iter().zip(&prints) {
+                if self.doc()?.entity(*h).is_none() {
+                    continue;
+                }
+                let tags = store::tag(&id, role, pointer, print);
+                self.s
+                    .doc_mut()
+                    .map_err(|e| fail("draw_failed", "", e))?
+                    .modify_entity(*h, |e| set_xdata_app(&mut e.common.xdata, store::APP, Some(&tags)))
+                    .map_err(|e| fail("draw_failed", pointer, e))?;
+            }
         }
         Ok(())
     }

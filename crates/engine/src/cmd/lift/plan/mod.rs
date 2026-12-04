@@ -36,7 +36,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
              titleBlock}, warnings, overwritten, disclaimer} or {ok: false, errors}. Draws the whole sheet in one undo step: each \
              crane in plan at its site position and in elevation once per stage, loads and rigging on the hooks, site objects, zones, \
              dimensions and the title block. Drawing the same plan id again replaces what it drew before (overwritten lists what \
-             had been changed by hand); anything else in the drawing is left alone. An invalid plan draws nothing",
+             had been changed by hand); anything else in the drawing is left alone. The tab the user is on stays the current one. An invalid plan draws nothing",
         ),
     ]
 }
@@ -82,19 +82,29 @@ fn run_draw(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let text = serde_json::to_string(&plan).map_err(|e| bad(DRAW, format!("the plan could not be kept: {e}")))?;
     let saved = s.state()?.doc.clone();
-    let space = s.space();
-    match draw::draw(s, &plan, &text, replace) {
+    // The tab the user is on: drawing a plan works on the sheet, and puts the user back.
+    let space = s.layout_space();
+    let result = draw::draw(s, &plan, &text, replace, &saved);
+    if result.is_err() {
+        s.state_mut()?.doc = saved;
+    }
+    back_to(s, &space);
+    match result {
         Ok(v) => Ok(v),
-        Err(problem) => {
-            s.state_mut()?.doc = saved;
-            if s.space() != space {
-                let name = match &space {
-                    cadcraft_doc::Space::Model => "Model".to_string(),
-                    cadcraft_doc::Space::Paper(n) => n.clone(),
-                };
-                let _ = crate::find_command("layout.set").map(|c| (c.run)(s, &json!({ "name": name })));
-            }
-            Ok(refused(&[problem]))
-        }
+        Err(problem) => Ok(refused(&[problem])),
+    }
+}
+
+/// Switches back to the tab `space` when the drawing is on another and still has it.
+fn back_to(s: &mut Session, space: &cadcraft_doc::Space) {
+    if s.layout_space() == *space {
+        return;
+    }
+    let name = match space {
+        cadcraft_doc::Space::Model => "Model".to_string(),
+        cadcraft_doc::Space::Paper(n) => n.clone(),
+    };
+    if let Some(c) = crate::cmd::find_command("layout.set") {
+        let _ = (c.run)(s, &json!({ "name": name }));
     }
 }
