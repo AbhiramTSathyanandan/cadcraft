@@ -1263,3 +1263,63 @@ fn a_lift_plan_command_with_a_path_is_a_file_command_and_without_one_is_not() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+// craneye: desktop. The host's own lock (the sign-in panel over the editor) is the same lock as
+// the agent's: one check, `state: "not-run"`, at every layer.
+#[test]
+fn the_host_lock_refuses_every_agent_request_not_run() {
+    let mut r = rig();
+    r.app_mut().set_input_locked(true);
+    let n = r.entities();
+    for (method, params) in [
+        ("engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 5}})),
+        ("cmdline.input", json!({"text": "circle 3,3 1"})),
+        ("cmdline.script", json!({"text": "circle 4,4 1"})),
+        ("agent.state", json!({})),
+    ] {
+        let reply = r.agent(method, params);
+        assert!(is_not_run(&reply), "{method}: {reply}");
+        assert_eq!(error_of(&reply), policy::LOCKED, "{method}");
+    }
+    // A local request is refused the same way.
+    let local = r.local("engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 5}}));
+    assert!(is_not_run(&local), "{local}");
+    assert_eq!(r.entities(), n, "something ran under the host's lock");
+    assert_eq!(cadcraft_ui_egui::host_lock::LOCKED, policy::LOCKED);
+    r.app_mut().set_input_locked(false);
+    assert_eq!(r.agent("engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 5}}))["ok"], json!(true));
+}
+
+#[test]
+fn a_request_queued_behind_an_ask_does_not_run_after_the_host_lock() {
+    io_hooks();
+    let w = folder("host-lock-queue");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let save = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    let circle = queue(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    let typed = queue(&mut r, "cmdline.input", json!({"text": "circle 5,5 1"}));
+    let script = queue(&mut r, "cmdline.script", json!({"text": "circle 6,6 1"}));
+    r.h.run_steps(4);
+    assert!(circle.try_reply().is_none() && typed.try_reply().is_none() && script.try_reply().is_none());
+    let n = r.entities();
+    r.app_mut().set_input_locked(true);
+    r.h.run_steps(6);
+    for (what, p) in [("the save", &save), ("the circle", &circle), ("the typed line", &typed), ("the script", &script)] {
+        let reply = p.try_reply().unwrap_or_else(|| panic!("{what} was not answered"));
+        assert!(is_not_run(&reply) && error_of(&reply) == policy::LOCKED, "{what}: {reply}");
+    }
+    assert_eq!(r.entities(), n);
+    assert!(!w.join("a.dxf").exists());
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn hello_and_state_report_the_host_lock() {
+    let mut r = rig();
+    r.app_mut().set_input_locked(true);
+    assert_eq!(cadcraft_ui_egui::agent_ui::hello(r.app())["locked"], json!(true));
+    assert_eq!(cadcraft_ui_egui::agent_ui::state(r.app())["locked"], json!(true));
+}

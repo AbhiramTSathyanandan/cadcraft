@@ -52,7 +52,8 @@ pub struct Identity {
 #[derive(Default)]
 pub struct Agent {
     pub settings: AgentSettings,
-    /// The host's lock is on: nothing runs, whoever asks. The host sets it from its own lock.
+    /// The agent-side lock: nothing runs, whoever asks. The desktop's sign-in lock (`input_locked`)
+    /// is the same lock; read both through `CadApp::is_locked`.
     pub locked: bool,
     pub identity: Identity,
     pub activity: activity::Log,
@@ -73,7 +74,7 @@ pub fn hello(app: &CadApp) -> Value {
             "version": env!("CARGO_PKG_VERSION"),
             "stage": a.identity.stage,
             "signedIn": true,
-            "locked": a.locked,
+            "locked": app.is_locked(),
             "agentEnabled": false,
         });
     }
@@ -84,7 +85,7 @@ pub fn hello(app: &CadApp) -> Value {
         "stage": a.identity.stage,
         "signedIn": true,
         "account": {"email": a.identity.email, "workspace": a.identity.workspace, "role": a.identity.role},
-        "locked": a.locked,
+        "locked": app.is_locked(),
         "agentEnabled": a.settings.enabled,
         "readOnly": a.settings.read_only,
         "askBeforeSave": a.settings.ask_before_save,
@@ -100,7 +101,7 @@ pub fn state(app: &CadApp) -> Value {
         "enabled": a.settings.enabled,
         "readOnly": a.settings.read_only,
         "askBeforeSave": a.settings.ask_before_save,
-        "locked": a.locked,
+        "locked": app.is_locked(),
         "askPending": a.ask.pending.is_some(),
         "activityEntries": a.activity.len(),
         "canUndoAll": activity::plan_undo_all(app).is_some(),

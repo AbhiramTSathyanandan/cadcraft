@@ -27,6 +27,12 @@ impl CadApp {
         }
     }
 
+    /// Whether anything is locked: the host's lock or the agent's. The one question every
+    /// layer asks (`agent_ui::policy::locked_reply`).
+    pub fn is_locked(&self) -> bool {
+        self.input_locked || self.agent.locked
+    }
+
     pub fn input_locked(&self) -> bool {
         self.input_locked
     }

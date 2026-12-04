@@ -1305,13 +1305,9 @@ impl CadApp {
             if !req.begin() {
                 continue;
             }
-            // craneye: the host's lock refuses every request (host_lock).
-            if self.input_locked {
-                let _ = req.reply.send(serde_json::json!({ "ok": false, "error": host_lock::LOCKED }));
-                continue;
-            }
             let reply = req.reply.clone();
-            // craneye: a locked app runs nothing, whoever asks, and says so (`state: not-run`).
+            // craneye: a locked app (the host's lock or the agent's) runs nothing, whoever asks, and says
+            // so (`state: not-run`): one check, `policy::locked_reply`.
             if let Some(refusal) = agent_ui::policy::locked_reply(self) {
                 let _ = reply.send(refusal);
                 continue;

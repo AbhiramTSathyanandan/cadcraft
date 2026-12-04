@@ -95,7 +95,7 @@ fn drain(app: &mut CadApp, why: &str) {
 /// Once per frame: refuse a held request whose time ran out, answer the whole queue when the app
 /// locks or the agent is switched off, and go on to the requests behind the question.
 pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
-    if app.agent.locked {
+    if app.is_locked() {
         finish(app, ctx, Answer::Locked);
         drain(app, policy::LOCKED);
     } else if !app.agent.settings.enabled {

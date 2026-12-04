@@ -32,7 +32,7 @@ use crate::CadApp;
 use crate::control::{self, ControlRequest, Outcome};
 
 /// What a locked app answers (the host's own lock says the same).
-pub const LOCKED: &str = "Craneye CAD is locked until someone signs in.";
+pub const LOCKED: &str = crate::host_lock::LOCKED; // craneye: desktop, one text for both locks
 pub const SWITCHED_OFF: &str = "Agent access is switched off in Craneye CAD";
 pub const NOT_AVAILABLE: &str = "not available to a coding agent";
 pub const OPEN_GROUP: &str = "finish the open UNDO group in Craneye CAD first";
@@ -134,7 +134,7 @@ pub fn not_run(why: impl Into<String>) -> Value {
 
 /// The answer a locked app gives every request, whoever sent it.
 pub fn locked_reply(app: &CadApp) -> Option<Value> {
-    app.agent.locked.then(|| not_run(LOCKED))
+    app.is_locked().then(|| not_run(LOCKED))
 }
 
 /// What a request will do, found before it runs.
