@@ -772,6 +772,45 @@ async function main() {
       return `${imp.result.handles.length} objects from the DXF, factor ${sc.result.factor}`;
     });
 
+    // Lift plan files (Agent MCP, Tasks 3-6): a plan drawn as a whole sheet, kept in the drawing.
+    await check("a lift-plan file drawn through lift.plan.draw survives Save to plan and reopen with its table and disclaimer", async () => {
+      const plan = JSON.parse(fs.readFileSync(path.join(ROOT, "crates/liftplan/examples/example.json"), "utf8"));
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 120000)`);
+      const drawn = await run("lift.plan.draw", { plan });
+      assert(drawn.ok === true && drawn.result.ok === true, JSON.stringify(drawn).slice(0, 400));
+      const disclaimer = "Figures supplied by the engineer; not checked by Craneye.";
+      assert(drawn.result.disclaimer === disclaimer, "the draw result carries no disclaimer");
+      const saved = await run("document.bytes", { format: "dxf" });
+      assert(saved.ok === true, JSON.stringify(saved).slice(0, 300));
+      const dxf = b64ToText(saved.result.data);
+      assert(dxf.includes(disclaimer), "the saved DXF does not carry the disclaimer on a sheet");
+      assert(dxf.includes("Capacity at radius"), "the saved DXF has no lift data table");
+      // Open the saved file as a new drawing: only what the file kept can answer now.
+      await ev(`__open('lift-plan.dxf', ${JSON.stringify(dxf)}); true`, false);
+      let read = null;
+      for (let i = 0; i < 200 && !read; i++) {
+        const r = await run("lift.plan.read", {});
+        if (r.ok === true && r.result.planId === drawn.result.planId) read = r.result;
+        else await sleep(150);
+      }
+      assert(read, "after reopening the saved DXF, lift.plan.read does not give the plan back");
+      assert(read.plan.cranes.length === plan.cranes.length, "the plan read back has other cranes");
+      const checks = await run("lift.plan.checks", {});
+      assert(checks.ok === true && Array.isArray(checks.result.checks), JSON.stringify(checks).slice(0, 300));
+      return `plan ${read.planId}, ${checks.result.checks.length} notice(s) kept`;
+    });
+
+    await check("lift.plan.validate reports every error with its pointer", async () => {
+      const run = async (command, params) => ev(`__cmd('engine.execute', ${JSON.stringify({ command, params })}, 60000)`);
+      const bad = { format: "craneye-lift-plan", version: 1, units: { length: "m", angle: "deg" }, cranes: "none", stages: [{ id: "s1", cranes: [{ crane: "ghost", pose: { radiusM: -3 } }] }] };
+      const r = await run("lift.plan.validate", { plan: bad });
+      assert(r.ok === true && r.result.ok === false, JSON.stringify(r).slice(0, 300));
+      const pointers = r.result.errors.map((e) => e.pointer);
+      for (const want of ["/cranes", "/stages/0/cranes/0/crane", "/stages/0/cranes/0/pose/radiusM"]) assert(pointers.includes(want), `no error at ${want}: ${pointers.join(", ")}`);
+      assert(r.result.errors.every((e) => e.message && e.code), "an error has no code or message");
+      return `${r.result.errors.length} errors, each with a pointer`;
+    });
+
     // Keeps a drawing of every lift object kind saved by this build, so a later build can be checked
     // against it (SMOKE_OPEN_DXF). Uses only commands and fields that existed before Phase 5, so it
     // also runs against older builds; a form a build lacks is noted, not failed.

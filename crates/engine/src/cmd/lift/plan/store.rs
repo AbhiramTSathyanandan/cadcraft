@@ -43,6 +43,19 @@ pub(crate) fn tag_of(e: &Entity) -> Option<(&str, &str, &str)> {
     }
 }
 
+/// The place in the file `e` was drawn from (an RFC 6901 pointer).
+pub(crate) fn pointer_of(e: &Entity) -> Option<&str> {
+    match xdata_of(&e.common.xdata, APP)? {
+        [mark, _plan, _role, pointer, ..] if mark.value == TAG => Some(pointer.value.as_str()),
+        _ => None,
+    }
+}
+
+/// The name of the layout that holds the entity `plan_id` drew under `role`.
+pub(crate) fn layout_of_role(d: &Drawing, plan_id: &str, role: &str) -> Option<String> {
+    d.layouts.iter().find(|l| l.entities.iter().any(|e| tag_of(e).is_some_and(|(p, r, _)| p == plan_id && r == role))).map(|l| l.name.clone())
+}
+
 /// What an entity looks like, for telling later whether someone changed it: its layer, colour,
 /// linetype and geometry, and for a lift object its parameters. Numbers are rounded to a
 /// millionth before hashing, so a save and reopen that re-reads a float differently in the last

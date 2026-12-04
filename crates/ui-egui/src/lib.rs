@@ -256,6 +256,9 @@ pub struct Services {
     // is no file system (the browser): the host reads it and hands it to
     // `lift_ui::underlay::bring_in_bytes`. `None` on the desktop, which picks a path.
     pub pick_into: Option<Box<dyn Fn()>>,
+    // craneye: pick a lift-plan file (`.json`) where there is no file system: the host reads it
+    // and hands it to `lift_ui::plan_import::bring_in_bytes`.
+    pub pick_plan: Option<Box<dyn Fn()>>,
     /// Pick a `.pgp` alias file, starting in the folder given (the last import's).
     pub pick_pgp: Option<Box<dyn Fn(Option<&str>) -> Option<String>>>,
     /// The app binary's last step as the app leaves, run once at the end of its `on_exit`. On
@@ -401,6 +404,8 @@ pub struct CadApp {
     pub attedit: attedit::State,
     /// The Lift plan checks panel (`lift_ui::plan_checks`). // craneye:
     pub lift_checks: lift_ui::plan_checks::State,
+    /// The problems of the lift-plan file last imported by hand (`lift_ui::plan_import`). // craneye:
+    pub lift_import: lift_ui::plan_import::State,
     /// The Edit Block Definition dialog ([`bedit`]).
     pub bedit: bedit::State,
     /// The Write Block dialog ([`wblock`]).
@@ -471,6 +476,7 @@ impl CadApp {
             array_dlg: None,
             attedit: attedit::State::default(),
             lift_checks: lift_ui::plan_checks::State::default(), // craneye:
+            lift_import: lift_ui::plan_import::State::default(), // craneye:
             bedit: bedit::State::default(),
             wblock: wblock::State::default(),
             #[cfg(not(target_arch = "wasm32"))]

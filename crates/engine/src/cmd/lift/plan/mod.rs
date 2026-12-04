@@ -9,6 +9,8 @@
 
 mod checks;
 mod draw;
+mod export;
+mod read;
 mod sheet;
 pub(crate) mod store;
 mod table;
@@ -22,6 +24,8 @@ use crate::{Result, Session};
 const VALIDATE: &str = "lift.plan.validate";
 const DRAW: &str = "lift.plan.draw";
 const CHECKS: &str = "lift.plan.checks";
+pub(super) const READ: &str = "lift.plan.read";
+pub(super) const EXPORT: &str = "lift.plan.export";
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -38,6 +42,23 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                  pointer, crane?, stage?, at?: [x, y] site metres, message, stated?, drawn?}], disclaimer}. The notices of the plan's last \
                  draw, kept in the drawing: what the geometry says against the plan and against itself, and how the sheet shows it. \
                  Nothing is changed; no figure is read",
+            )
+            .noundo(),
+        CommandSpec::new(READ, "Read Lift Plan", read::run)
+            .params(
+                "{planId?: the plan's id (the only plan drawn when left out)} → {planId, plan: the lift-plan JSON as it was drawn, \
+                 drawn: {craneId: {stageId: {slewDeg, boomAngleDeg, radiusM, hookHeightM, effectiveDims}}}, changedSinceDraw: [{pointer, \
+                 file, drawing}], editedByHand: [{handle, role, pointer}], disclaimer}. Reads the plan back out of the drawing and what the \
+                 drawing has now. changedSinceDraw lists the pose numbers a person changed by hand after the draw (a boom dragged); \
+                 the plan kept in the drawing is never rewritten by reading it",
+            )
+            .noundo(),
+        CommandSpec::new(EXPORT, "Export Lift Plan", export::run)
+            .params(
+                "{planId?, formats?: [\"pdf\", \"dxf\"] (both when left out), name: the name of the output without a folder or extension, \
+                 folder?: where to write them (else the output comes back as base64 `bytes`), overwrite?: true to replace an existing output} \
+                 → {files: [{format, sheet?, path | name + bytes: base64}]}. The sheet as PDF (the data sheet as a second PDF when there is \
+                 one) and the drawing as DXF; the open drawing keeps its own name. Refuses to replace an existing output unless overwrite is true",
             )
             .noundo(),
         CommandSpec::new(DRAW, "Draw Lift Plan", run_draw).params(
@@ -68,7 +89,7 @@ fn refused(errors: &[Problem]) -> Value {
 }
 
 /// The plan the request names, or the only one drawn.
-fn plan_id_arg(cmd: &str, s: &Session, p: &Value) -> Result<String> {
+pub(super) fn plan_id_arg(cmd: &str, s: &Session, p: &Value) -> Result<String> {
     let ids = store::plan_ids(s.doc()?);
     match p.get("planId") {
         None | Some(Value::Null) => match ids.len() {

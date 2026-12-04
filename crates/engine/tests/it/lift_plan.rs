@@ -1173,3 +1173,187 @@ fn lift_plan_checks_gives_back_the_last_draws_notices_even_after_a_save() {
     assert!(s.execute("lift.plan.checks", &json!({"planId": "nothing"})).is_err());
     assert!(s.execute("lift.plan.checks", &json!({"planId": 7})).is_err());
 }
+
+// ---------- Task 6: read back and export ----------
+
+fn scratch_folder(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("craneye-lift-export-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn read_returns_the_file_as_drawn() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small());
+    let got = s.execute("lift.plan.read", &json!({})).unwrap();
+    assert_eq!(got["planId"], r["planId"]);
+    assert_eq!(got["plan"]["id"], json!("minimal"));
+    assert!(got["plan"]["cranes"].is_array() && got["plan"]["stages"].is_array());
+    let stage = &got["drawn"]["c1"]["lift"];
+    assert_eq!(stage["boomAngleDeg"].as_f64().map(f64::round), Some(60.0));
+    assert!(stage["radiusM"].as_f64().unwrap() > 1.0 && stage["effectiveDims"].is_object());
+    assert_eq!(got["changedSinceDraw"], json!([]));
+    assert_eq!(got["editedByHand"], json!([]));
+    assert!(got["disclaimer"].as_str().unwrap().contains("not checked by Craneye"));
+    // Reading is not a change: the drawing is what it was, and a second read says the same.
+    let again = s.execute("lift.plan.read", &json!({})).unwrap();
+    assert_eq!(got, again);
+}
+
+#[test]
+fn read_reports_a_dragged_boom_as_changed_since_draw() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small());
+    let before = s.execute("lift.plan.read", &json!({})).unwrap();
+    let crane = h(&r["handles"]["cranes"]["c1"]["lift"]["plan"]);
+    s.execute("lift.set", &json!({"handle": crane.hex(), "params": {"boom": {"angleDeg": 40.0}}})).unwrap();
+    let after = s.execute("lift.plan.read", &json!({})).unwrap();
+    let moved = after["changedSinceDraw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["pointer"] == "/stages/0/cranes/0/pose/boomAngleDeg")
+        .unwrap_or_else(|| panic!("{after:#}"));
+    assert_eq!(moved["file"].as_f64().map(f64::round), Some(60.0));
+    assert_eq!(moved["drawing"].as_f64().map(f64::round), Some(40.0));
+    assert!(after["editedByHand"].as_array().unwrap().iter().any(|e| e["handle"] == json!(crane.hex())));
+    // The file kept in the drawing is the engineer's: still as drawn, not rewritten to 40.
+    assert_eq!(before["plan"], after["plan"]);
+    assert_eq!(after["plan"]["stages"][0]["cranes"][0]["pose"]["boomAngleDeg"].as_f64().map(f64::round), Some(60.0));
+    // Drawing again puts the drawing back to the file, and the difference goes.
+    draw(&mut s, &small());
+    assert_eq!(s.execute("lift.plan.read", &json!({})).unwrap()["changedSinceDraw"], json!([]));
+}
+
+#[test]
+fn read_without_a_plan_or_with_a_wrong_id_is_an_error() {
+    let mut s = Session::new();
+    assert!(s.execute("lift.plan.read", &json!({})).is_err());
+    draw(&mut s, &small());
+    assert!(s.execute("lift.plan.read", &json!({"planId": "other"})).is_err());
+    assert!(s.execute("lift.plan.read", &json!({"planId": 3})).is_err());
+}
+
+#[test]
+fn export_writes_pdf_and_dxf_and_returns_paths() {
+    real_io();
+    let dir = scratch_folder("write");
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let r = s.execute("lift.plan.export", &json!({"name": "crane-lift", "folder": dir.to_string_lossy()})).unwrap();
+    let files = r["files"].as_array().unwrap();
+    let path_of = |f: &str| files.iter().find(|x| x["format"] == f).and_then(|x| x["path"].as_str()).unwrap_or_else(|| panic!("{r:#}")).to_string();
+    let (pdf, dxf) = (path_of("pdf"), path_of("dxf"));
+    assert!(pdf.ends_with("crane-lift.pdf") && dxf.ends_with("crane-lift.dxf"));
+    let bytes = std::fs::read(&pdf).unwrap();
+    assert!(bytes.starts_with(b"%PDF"));
+    // The sheet is A3 landscape: 420 x 297 mm is 1190.55 x 841.89 points.
+    let text = String::from_utf8_lossy(&bytes);
+    let media = text.split("/MediaBox").nth(1).unwrap_or_else(|| panic!("no MediaBox"));
+    let nums: Vec<f64> = media.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|t| t.parse().ok()).take(4).collect();
+    assert!((nums[2] - 1190.55).abs() < 1.0 && (nums[3] - 841.89).abs() < 1.0, "{nums:?}");
+    // The saved DXF carries the table and the disclaimer on the sheet (what the web smoke asserts).
+    let dxf_text = std::fs::read_to_string(&dxf).unwrap();
+    assert!(dxf_text.contains("Capacity at radius") && dxf_text.contains("Figures supplied by the engineer; not checked by Craneye."));
+    // The DXF reopens with the plan stored, and it can be read back.
+    let mut t = Session::new();
+    t.execute("open", &json!({"path": dxf})).unwrap();
+    let back = t.execute("lift.plan.read", &json!({})).unwrap();
+    assert_eq!(back["plan"]["id"], json!("minimal"));
+    // For looking at: CADCRAFT_LIFT_SHOTS=<folder> keeps the example's exported PDF there.
+    if let Some(shots) = std::env::var_os("CADCRAFT_LIFT_SHOTS") {
+        let mut e = Session::new();
+        draw(&mut e, &example());
+        let r = e.execute("lift.plan.export", &json!({"name": "t6-export-example", "formats": ["pdf"], "folder": dir.to_string_lossy()})).unwrap();
+        for f in r["files"].as_array().unwrap() {
+            let from = f["path"].as_str().unwrap();
+            let _ = std::fs::copy(from, std::path::Path::new(&shots).join(std::path::Path::new(from).file_name().unwrap()));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_without_a_folder_returns_the_bytes() {
+    real_io();
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let r = s.execute("lift.plan.export", &json!({"name": "x", "formats": ["dxf"]})).unwrap();
+    let f = &r["files"][0];
+    assert_eq!(f["format"], json!("dxf"));
+    assert_eq!(f["name"], json!("x.dxf"));
+    assert!(f["bytes"].as_str().is_some_and(|b| b.len() > 100) && f.get("path").is_none());
+}
+
+#[test]
+fn export_refuses_to_overwrite_without_the_flag() {
+    real_io();
+    let dir = scratch_folder("overwrite");
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let p = json!({"name": "plan", "formats": ["pdf", "dxf"], "folder": dir.to_string_lossy()});
+    s.execute("lift.plan.export", &p).unwrap();
+    std::fs::write(dir.join("plan.dxf"), b"mine").unwrap();
+    // One output exists: nothing is written, not even the other one.
+    std::fs::remove_file(dir.join("plan.pdf")).unwrap();
+    let e = s.execute("lift.plan.export", &p).unwrap_err().to_string();
+    assert!(e.contains("already exists") && e.contains("overwrite"), "{e}");
+    assert_eq!(std::fs::read(dir.join("plan.dxf")).unwrap(), b"mine");
+    assert!(!dir.join("plan.pdf").exists(), "a refused export wrote the PDF");
+    let mut with = p.clone();
+    with["overwrite"] = json!(true);
+    s.execute("lift.plan.export", &with).unwrap();
+    assert_ne!(std::fs::read(dir.join("plan.dxf")).unwrap(), b"mine");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_keeps_the_open_drawing_name() {
+    real_io();
+    let dir = scratch_folder("name");
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let name = |s: &Session| s.state().map(|st| (st.title.clone(), st.path.clone())).unwrap();
+    let before = name(&s);
+    s.execute("lift.plan.export", &json!({"name": "elsewhere", "folder": dir.to_string_lossy()})).unwrap();
+    assert_eq!(before, name(&s));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hostile_read_export_params_never_panic() {
+    real_io();
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let long = "n".repeat(5000);
+    let hostile = [
+        json!(null),
+        json!(7),
+        json!("text"),
+        json!([]),
+        json!({"name": 5}),
+        json!({"name": ""}),
+        json!({"name": "../x"}),
+        json!({"name": ".hidden"}),
+        json!({"name": "a/b"}),
+        json!({"name": "a\\b"}),
+        json!({"name": long}),
+        json!({"name": "ok", "formats": "pdf"}),
+        json!({"name": "ok", "formats": []}),
+        json!({"name": "ok", "formats": ["exe"]}),
+        json!({"name": "ok", "folder": 3}),
+        json!({"name": "ok", "folder": "\u{0}"}),
+        json!({"name": "ok", "overwrite": "yes"}),
+        json!({"name": "ok", "planId": []}),
+        json!({"name": "ok\u{202e}"}),
+        json!({"name": "ok", "folder": "/nonexistent-craneye-folder/\u{0}x"}),
+    ];
+    for p in &hostile {
+        let _ = s.execute("lift.plan.export", p);
+        let _ = s.execute("lift.plan.read", p);
+    }
+    // Still working afterwards.
+    assert!(s.execute("lift.plan.read", &json!({})).is_ok());
+}

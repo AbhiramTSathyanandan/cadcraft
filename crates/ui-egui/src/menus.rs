@@ -142,6 +142,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("lift.underlay.image", "Site Plan Image", &[], None),
     ("lift.underlay.xref", "Site Plan Reference", &[], None),
     ("lift.plan.checks.show", "Show Lift Plan Checks", &[], None), // craneye: the Lift plan checks panel
+    ("lift.plan.import", "Import Lift Plan...", &["File", "Import Lift Plan..."], None), // craneye: a lift-plan file picked by hand
     ("ui.quit", "Quit CADCraft", &[], Some("Cmd+Q")),
 ];
 
@@ -165,6 +166,10 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
         return Some(r);
     }
     if let Some(r) = crate::attedit::route(app, id, params) {
+        return Some(r);
+    }
+    // craneye: File ▸ Import Lift Plan (lift.plan.import), a UI command: it picks a file.
+    if let Some(r) = crate::lift_ui::plan_import::route(app, id, params) {
         return Some(r);
     }
     // craneye: the Lift plan checks panel (lift.plan.checks.show), a UI command.

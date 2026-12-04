@@ -1128,3 +1128,136 @@ fn plan_checks_panel_renders_in_light_and_dark() {
         h.render().unwrap().save(dir.join(format!("t5-checks-{name}.png"))).unwrap();
     }
 }
+
+// ---------- Task 6: Import Lift Plan ----------
+
+fn harness_with(services: Services) -> Harness<'static, CadApp> {
+    let app = CadApp::new(Session::new(), services);
+    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(1400.0, 900.0)).build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        app,
+    );
+    steps(&mut h, 3);
+    h
+}
+
+fn tagged_entities(app: &CadApp) -> usize {
+    let st = app.session.state().unwrap();
+    std::iter::once(&st.doc.model)
+        .chain(st.doc.layouts.iter().map(|l| &l.entities))
+        .flat_map(|s| s.iter())
+        .filter(|e| cadcraft_engine::doc::xdata_of(&e.common.xdata, "CRANEYE_PLAN").is_some())
+        .count()
+}
+
+#[test]
+fn import_lift_plan_is_in_the_file_menu_and_the_lift_plan_group() {
+    let entry = cadcraft_ui_egui::menus::UI_COMMANDS.iter().find(|c| c.0 == "lift.plan.import").expect("no lift.plan.import UI command");
+    assert_eq!(entry.2, &["File", "Import Lift Plan..."]);
+    let tool = LIFT_PLAN.iter().flat_map(|(_, l, s)| l.iter().chain(s.iter())).find(|(_, id, _)| *id == "lift.plan.import");
+    let Some((_, _, tip)) = tool else { panic!("no Import Lift Plan button in the Lift plan group") };
+    assert!(tip.contains("Import Lift Plan"), "{tip}");
+}
+
+#[test]
+fn import_with_errors_lists_them_and_draws_nothing() {
+    let mut h = harness_with(Services::default());
+    let before = h.state().session.state().unwrap().doc.model.len();
+    let bad = br#"{"format": "craneye-lift-plan", "version": 1, "units": {"length": "m", "angle": "deg"}, "cranes": "none"}"#;
+    let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "bad.json", bad).unwrap();
+    assert_eq!(r["ok"], json!(false));
+    steps(&mut h, 3);
+    let rows = &h.state().lift_import.rows;
+    assert!(rows.len() >= 2, "{rows:?}");
+    assert!(rows.iter().all(|r| !r.message.is_empty()) && rows.iter().any(|r| r.pointer == "/cranes"), "{rows:?}");
+    // The dialog names the file and shows each place in it.
+    assert!(h.query_by_label_contains("bad.json").is_some());
+    assert!(h.query_by_label("/cranes").is_some());
+    // Nothing was drawn, and the drawing has no plan in it.
+    assert_eq!(h.state().session.state().unwrap().doc.model.len(), before);
+    assert_eq!(tagged_entities(h.state()), 0);
+    assert!(h.state().session.log.iter().any(|l| l.contains("nothing was drawn")));
+    // Files that are not a plan are refused in words, not drawn.
+    assert!(cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "x.json", &[0xff, 0xfe, 0x00]).is_err());
+    let big = vec![b' '; cadcraft_ui_egui::lift_ui::plan_import::MAX_BYTES + 1];
+    assert!(cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "big.json", &big).is_err());
+    assert_eq!(tagged_entities(h.state()), 0);
+}
+
+#[test]
+fn import_draws_says_the_warnings_and_opens_the_checks_when_there_are_some() {
+    let mut h = harness_with(Services::default());
+    let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "plan.json", plan_with_warnings().to_string().as_bytes()).unwrap();
+    assert_eq!(r["ok"], json!(true));
+    steps(&mut h, 3);
+    assert!(tagged_entities(h.state()) > 10);
+    let said = h
+        .state()
+        .session
+        .log
+        .iter()
+        .find(|l| l.starts_with("Lift plan panel-plan drawn: "))
+        .cloned()
+        .unwrap_or_else(|| panic!("{:?}", h.state().session.log));
+    assert!(said.contains("2 warnings") && said.ends_with("Figures supplied by the engineer; not checked by Craneye."), "{said}");
+    assert!(h.query_by_label("Lift plan checks").is_some(), "the checks panel opened");
+    // A plan with nothing to warn about says 0 and leaves the panel closed.
+    let mut h = harness_with(Services::default());
+    let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(
+        h.state_mut(),
+        "ok.json",
+        include_str!("../../../liftplan/examples/example.json").as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(r["ok"], json!(true));
+    steps(&mut h, 3);
+    assert!(h.state().session.log.iter().any(|l| l.contains(" drawn: 0 warnings. ")), "{:?}", h.state().session.log);
+    assert!(h.query_by_label("Lift plan checks").is_none());
+}
+
+#[test]
+fn import_routes_json_on_web_and_desktop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PICKS: AtomicUsize = AtomicUsize::new(0);
+    // The web asks the browser for a `.json` file; the file comes back as bytes.
+    let mut h = harness_with(Services {
+        no_file_system: true,
+        pick_plan: Some(Box::new(|| {
+            PICKS.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..Services::default()
+    });
+    let r = h.state_mut().run("lift.plan.import", json!({})).unwrap();
+    assert_eq!(r["picking"], json!(true));
+    assert_eq!(PICKS.load(Ordering::SeqCst), 1);
+    // A build with no way to pick says so.
+    let mut none = harness_with(Services { no_file_system: true, ..Services::default() });
+    assert!(none.state_mut().run("lift.plan.import", json!({})).is_err());
+    // The desktop's dialog answers with a path; the file at it is read and drawn.
+    let dir = std::env::temp_dir().join(format!("craneye-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("picked-plan.json");
+    std::fs::write(&path, plan_with_warnings().to_string()).unwrap();
+    let answer = path.to_string_lossy().into_owned();
+    let mut d = harness_with(Services { pick_open: Some(Box::new(move || Some(answer.clone()))), ..Services::default() });
+    d.state_mut().run("lift.plan.import", json!({})).unwrap();
+    steps(&mut d, 3);
+    assert!(tagged_entities(d.state()) > 10, "the picked file was not drawn: {:?}", d.state().session.log);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// For looking at: with CADCRAFT_LIFT_SHOTS set to a folder, the import error dialog is rendered
+/// there. Without it nothing is rendered.
+#[test]
+fn import_errors_dialog_renders_for_looking() {
+    let Some(dir) = std::env::var_os("CADCRAFT_LIFT_SHOTS").map(std::path::PathBuf::from) else { return };
+    let mut h = harness_sized(vec2(900.0, 640.0));
+    let bad = br#"{"format": "craneye-lift-plan", "version": 1, "units": {"length": "m", "angle": "deg"}, "cranes": "none", "stages": [{"id": "s1", "cranes": [{"crane": "ghost", "pose": {"radiusM": -3}}]}]}"#;
+    cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "site-lift.json", bad).unwrap();
+    steps(&mut h, 4);
+    std::fs::create_dir_all(&dir).unwrap();
+    h.render().unwrap().save(dir.join("t6-import-errors.png")).unwrap();
+}

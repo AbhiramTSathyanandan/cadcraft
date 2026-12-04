@@ -34,6 +34,7 @@ pub const FILES: &[&str] = &[
     "insert",
     "layout",
     "layout.saveas",
+    "lift.plan.export",
     "linetype",
     "lisp",
     "minsert",
@@ -574,6 +575,7 @@ pub const NO_FILES: &[&str] = &[
     "lift.plan.validate",
     "lift.plan.draw",
     "lift.plan.checks",
+    "lift.plan.read",
 ];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force everything may.
