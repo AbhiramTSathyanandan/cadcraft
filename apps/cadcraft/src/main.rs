@@ -16,6 +16,7 @@
 
 #[cfg(any(target_os = "macos", test))]
 mod agent_host; // craneye: the coding agent's loopback server and its discovery file
+mod agent_settings; // craneye: what the person allows a coding agent, kept between runs
 mod apple_events;
 #[cfg(test)]
 mod build_channel;
@@ -228,6 +229,8 @@ fn services() -> Services {
         pick_pgp: Some(Box::new(|dir: Option<&str>| {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
+        // craneye: the folders a coding agent may use (the Connect a coding agent panel).
+        pick_folder: Some(Box::new(|dir: &str| file_dialog(&Pick::Folder(dir.into())).pick_folder().map(|p| p.to_string_lossy().to_string()))),
         // craneye: the desktop picks a site plan by path (lift_ui::underlay); no web picker.
         pick_into: None,
         pick_plan: None, // craneye: the desktop picks a path with the file dialog
@@ -249,6 +252,7 @@ fn filters(pick: &Pick) -> Vec<(&'static str, Vec<&'static str>)> {
         Pick::Save(name) => filters_for_save(name).iter().map(|(label, ext)| (i18n::t(label), vec![*ext])).collect(),
         Pick::Lisp(_) => vec![(i18n::t("AutoLISP (LSP)"), vec!["lsp"]), (i18n::t("All files"), vec!["*"])],
         Pick::Pgp(_) => vec![(i18n::t("Alias files (PGP)"), vec!["pgp"])],
+        Pick::Folder(_) => vec![],
     }
 }
 
@@ -265,7 +269,11 @@ fn start_pick(ui: egui::Context) -> cadcraft_ui_egui::StartPick {
         let filters = filters(&pick);
         let spawned = std::thread::Builder::new().name("file-dialog".into()).spawn(move || {
             let dialog = file_dialog_with(&pick, &filters);
-            let picked = if matches!(pick, Pick::Save(_)) { dialog.save_file() } else { dialog.pick_file() };
+            let picked = match pick {
+                Pick::Save(_) => dialog.save_file(),
+                Pick::Folder(_) => dialog.pick_folder(),
+                _ => dialog.pick_file(),
+            };
             done(picked.map(|p| p.to_string_lossy().to_string()));
             ui.request_repaint();
         });
@@ -286,7 +294,7 @@ fn file_dialog_with(pick: &Pick, filters: &[(&'static str, Vec<&'static str>)]) 
     let dialog = filters.iter().fold(rfd::FileDialog::new(), |d, (label, exts)| d.add_filter(*label, exts));
     match pick {
         Pick::Save(name) => dialog.set_file_name(name),
-        Pick::Lisp(dir) | Pick::Pgp(dir) if !dir.is_empty() => dialog.set_directory(dir),
+        Pick::Lisp(dir) | Pick::Pgp(dir) | Pick::Folder(dir) if !dir.is_empty() => dialog.set_directory(dir),
         _ => dialog,
     }
 }
@@ -646,6 +654,7 @@ fn main() -> eframe::Result {
             // craneye: built only after the sign-in gate allows (gate_root.rs); `cc` is captured in `seed`.
             let seed = editor_seed::EditorSeed::capture(cc, started);
             let workspace_theme = workspace::Workspace::load(vars.config_dir.as_deref()).1.map(|ui| ui.theme); // craneye: the sign-in screen's theme
+            let agent_dir = vars.config_dir.clone(); // craneye: where the agent's modes and folders are kept
             let build: gate_root::BuildEditor<'_> = Box::new(move |seed: editor_seed::EditorSeed| {
                 let mut app = CadApp::new(Session::empty(), services());
                 // The exit hook runs in `on_exit`: macOS ends the process inside AppKit's terminate after
@@ -667,6 +676,8 @@ fn main() -> eframe::Result {
                 {
                     app.services.start_pick = Some(start_pick(seed.ctx.clone()));
                 }
+                // craneye: what the person allows a coding agent (modes and folders; the switch starts off).
+                app.agent.settings = agent_settings::load(vars.config_dir.as_deref());
                 let (workspace, restored, workspace_error) = workspace::Workspace::load(vars.config_dir.as_deref());
                 if let Some(ui) = restored {
                     app.ui = ui;
@@ -761,7 +772,7 @@ fn main() -> eframe::Result {
                     apple_events,
                 })
             }); // craneye: end of the editor build
-            Ok(Box::new(gate_root::Root::new(seed, build, stage::auth_deps(), workspace_theme)))
+            Ok(Box::new(gate_root::Root::new(seed, build, stage::auth_deps(), workspace_theme, agent_dir)))
         }),
     );
     // The controlled return path: a start that created no window still finishes its record. On macOS

@@ -89,6 +89,11 @@ pub struct Started {
 }
 
 impl Started {
+    /// How many clients are connected now.
+    pub fn clients(&self) -> usize {
+        self.stop.conns.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+    }
+
     /// Stop accepting, close every connected client, and drop the request queue's sender.
     pub fn stop(&self) {
         self.stop.trigger();

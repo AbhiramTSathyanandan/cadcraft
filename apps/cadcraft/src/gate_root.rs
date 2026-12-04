@@ -183,7 +183,13 @@ pub(crate) struct Root<'a> {
 impl<'a> Root<'a> {
     /// The window's root; the first account check starts at once.
     /// `workspace_theme`: the theme of the workspace the editor will restore.
-    pub(crate) fn new(seed: EditorSeed, build: BuildEditor<'a>, deps: Arc<Deps>, workspace_theme: Option<ThemePref>) -> Root<'a> {
+    pub(crate) fn new(
+        seed: EditorSeed,
+        build: BuildEditor<'a>,
+        deps: Arc<Deps>,
+        workspace_theme: Option<ThemePref>,
+        agent_dir: Option<std::path::PathBuf>,
+    ) -> Root<'a> {
         let ctx = seed.ctx.clone();
         let theme = pre_editor_theme(seed.prefs.as_deref(), workspace_theme);
         let screen = SignInScreen::new(&deps.cfg.web_url);
@@ -200,7 +206,7 @@ impl<'a> Root<'a> {
             theme,
             lock_shown: false,
             saw_close_prompt: false,
-            agent_host: AgentHost::new(crate::stage::STAGE),
+            agent_host: AgentHost::new(crate::stage::STAGE, agent_dir),
         };
         root.start(&ctx, Job::Check);
         root
@@ -314,8 +320,7 @@ impl eframe::App for Root<'_> {
         }
         // The coding agent: who is signed in, and whether its server runs (the switch).
         editor.cad.agent.identity = agent_identity(self.gk.account.as_ref());
-        let agent_on = editor.cad.agent.settings.enabled;
-        self.agent_host.apply(&mut editor.cad, ctx, agent_on);
+        self.agent_host.sync(&mut editor.cad, ctx);
         editor.logic(ctx, frame);
         // A quit from the lock panel that the person cancelled at the unsaved-changes question.
         if self.gk.quitting() {

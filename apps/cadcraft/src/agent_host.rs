@@ -7,11 +7,14 @@
 //! stop the server, close every connected client and delete both files.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cadcraft_mcp::control_token;
+use cadcraft_ui_egui::agent_ui::AgentSettings;
 use cadcraft_ui_egui::{CadApp, Source};
 
+use crate::agent_settings;
 use crate::control_server::{self, Started};
 
 /// How long after a failure to start the server the next try waits.
@@ -23,11 +26,67 @@ pub(crate) struct AgentHost {
     running: Option<Started>,
     /// A failed start is tried again after a while, not every frame.
     retry_at: Option<Instant>,
+    /// Why the connection could not start, for the panel.
+    failed: Option<String>,
+    /// The launcher of this install.
+    launcher: Option<String>,
+    /// Where the person's modes and folders are kept, and what is kept now.
+    dir: Option<PathBuf>,
+    saved: AgentSettings,
+}
+
+/// The launcher next to the app `exe`, when it is there.
+pub(crate) fn launcher_beside(exe: &Path) -> Option<String> {
+    let name = format!("craneye-cad-mcp{}", std::env::consts::EXE_SUFFIX);
+    let path = exe.parent()?.join(name);
+    path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
 impl AgentHost {
-    pub(crate) fn new(stage: &'static str) -> Self {
-        Self { stage, running: None, retry_at: None }
+    pub(crate) fn new(stage: &'static str, dir: Option<PathBuf>) -> Self {
+        let launcher = std::env::current_exe().ok().and_then(|exe| launcher_beside(&exe));
+        let saved = agent_settings::load(dir.as_deref());
+        Self { stage, running: None, retry_at: None, failed: None, launcher, dir, saved }
+    }
+
+    /// Where the launcher is when it is not next to the running app (tests).
+    #[cfg(test)]
+    pub(crate) fn with_launcher(mut self, launcher: Option<String>) -> Self {
+        self.launcher = launcher;
+        self
+    }
+
+    /// How many agents are connected now.
+    pub(crate) fn clients(&self) -> usize {
+        self.running.as_ref().map_or(0, Started::clients)
+    }
+
+    /// Once per frame: carry out what the person asked of the connection (Reset access, the
+    /// switch), tell the Connect panel how it stands, and keep the person's modes and folders.
+    pub(crate) fn sync(&mut self, cad: &mut CadApp, ctx: &egui::Context) {
+        if std::mem::take(&mut cad.agent.host.reset_requested) {
+            self.reset_access(cad, ctx);
+        }
+        let on = cad.agent.settings.enabled;
+        self.apply(cad, ctx, on);
+        let info = &mut cad.agent.host;
+        info.available = true;
+        info.running = self.port().is_some();
+        info.clients = self.clients();
+        info.launcher_path = self.launcher.clone();
+        info.failed = self.failed.clone();
+        if let Some(dir) = &self.dir
+            && !agent_settings::same(&cad.agent.settings, &self.saved)
+        {
+            match agent_settings::save(dir, &cad.agent.settings) {
+                Ok(()) => self.saved = cad.agent.settings.clone(),
+                Err(e) => {
+                    log::warn!("the coding agent's settings were not kept: {e}");
+                    // Not again every frame: the next change tries once more.
+                    self.saved = cad.agent.settings.clone();
+                }
+            }
+        }
     }
 
     /// The port the agent server listens on, while it runs.
@@ -46,24 +105,27 @@ impl AgentHost {
                 match self.start(cad, ctx) {
                     Ok(()) => {
                         self.retry_at = None;
+                        self.failed = None;
                         log::info!("the coding-agent connection is on (port {})", self.port().unwrap_or(0));
                     }
                     Err(e) => {
                         log::error!("the coding-agent connection could not start: {e}");
+                        self.failed = Some(e.to_string());
                         self.retry_at = Some(Instant::now() + RETRY);
                     }
                 }
             }
             (false, true) => self.stop(cad),
-            (false, false) => self.retry_at = None,
+            (false, false) => {
+                self.retry_at = None;
+                self.failed = None;
+            }
             (true, true) => {}
         }
     }
 
     /// "Reset access": every connected agent is dropped and the token is replaced (the new
     /// server is on a new port, so an old token is good for nothing).
-    // Task 11's panel button calls this; until it exists only the tests do, so it is test-only.
-    #[cfg(test)]
     pub(crate) fn reset_access(&mut self, cad: &mut CadApp, ctx: &egui::Context) {
         if self.running.is_none() {
             return;
@@ -167,7 +229,7 @@ mod tests {
     fn agent_server_binds_an_ephemeral_loopback_port() {
         let _g = guard();
         let (mut cad, ctx) = (cad(), egui::Context::default());
-        let (mut a, mut b) = (AgentHost::new("dev"), AgentHost::new("dev"));
+        let (mut a, mut b) = (AgentHost::new("dev", None), AgentHost::new("dev", None));
         a.apply(&mut cad, &ctx, true);
         let port = a.port().expect("it started");
         assert_ne!(port, 0);
@@ -186,7 +248,7 @@ mod tests {
     fn discovery_file_is_private_and_removed_on_switch_off_and_exit() {
         let _g = guard();
         let (mut cad, ctx) = (cad(), egui::Context::default());
-        let mut host = AgentHost::new("dev");
+        let mut host = AgentHost::new("dev", None);
         host.apply(&mut cad, &ctx, true);
         let path = control_token::discovery_path("dev").unwrap();
         let port = host.port().unwrap();
@@ -214,7 +276,7 @@ mod tests {
     fn reset_access_rotates_the_token_and_drops_clients() {
         let _g = guard();
         let (mut cad, ctx) = (cad(), egui::Context::default());
-        let mut host = AgentHost::new("dev");
+        let mut host = AgentHost::new("dev", None);
         host.apply(&mut cad, &ctx, true);
         let (old_port, old_token) = (host.port().unwrap(), control_token::read(host.port().unwrap()).unwrap());
         let mut client = TcpStream::connect(("127.0.0.1", old_port)).unwrap();
@@ -251,5 +313,67 @@ mod tests {
         assert!(effective_control_port(Some(5000), true).1.is_some());
         assert_eq!(effective_control_port(Some(5000), false), (Some(5000), None));
         assert_eq!(effective_control_port(None, true), (None, None));
+    }
+
+    #[test]
+    fn launcher_path_is_beside_the_app_and_only_if_there() {
+        let dir = std::env::temp_dir().join(format!("craneye-launcher-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(format!("cadcraft{}", std::env::consts::EXE_SUFFIX));
+        assert_eq!(launcher_beside(&exe), None, "no launcher there");
+        let launcher = dir.join(format!("craneye-cad-mcp{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&launcher, b"x").unwrap();
+        assert_eq!(launcher_beside(&exe).as_deref(), Some(launcher.to_string_lossy().as_ref()));
+        // A folder of that name is not a launcher.
+        std::fs::remove_file(&launcher).unwrap();
+        std::fs::create_dir(&launcher).unwrap();
+        assert_eq!(launcher_beside(&exe), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_follows_the_switch_and_reset_tells_the_panel_and_keeps_the_settings() {
+        let _g = guard();
+        let dir = std::env::temp_dir().join(format!("craneye-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        cad.agent.settings.enabled = false;
+        let mut host = AgentHost::new("dev", Some(dir.clone())).with_launcher(Some("/x/craneye-cad-mcp".into()));
+        host.sync(&mut cad, &ctx);
+        let info = cad.agent.host.clone();
+        assert!(info.available && !info.running && info.clients == 0 && info.launcher_path.as_deref() == Some("/x/craneye-cad-mcp"));
+        // The switch on: the server comes up and the panel is told. One agent connects.
+        cad.agent.settings.enabled = true;
+        host.sync(&mut cad, &ctx);
+        assert!(cad.agent.host.running && host.port().is_some());
+        let port = host.port().unwrap();
+        let _client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        for _ in 0..50 {
+            if host.clients() == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        host.sync(&mut cad, &ctx);
+        assert_eq!(cad.agent.host.clients, 1);
+        // Reset access asked for by the panel: a new connection, the request answered (cleared).
+        let old_token = control_token::read(port).unwrap();
+        cad.agent.host.reset_requested = true;
+        host.sync(&mut cad, &ctx);
+        assert!(!cad.agent.host.reset_requested && cad.agent.host.running);
+        let new_port = host.port().unwrap();
+        assert_ne!(control_token::read(new_port).unwrap(), old_token);
+        // Modes and folders are kept when they change, and the switch is not.
+        cad.agent.settings.read_only = true;
+        cad.agent.settings.read_folder = Some(std::env::temp_dir().canonicalize().unwrap());
+        host.sync(&mut cad, &ctx);
+        let kept = agent_settings::load(Some(&dir));
+        assert!(kept.read_only && kept.read_folder.is_some() && !kept.enabled);
+        // The switch off: the server goes and the panel is told.
+        cad.agent.settings.enabled = false;
+        host.sync(&mut cad, &ctx);
+        assert!(!cad.agent.host.running && host.port().is_none());
+        assert!(control_token::read_discovery("dev").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
