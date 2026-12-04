@@ -34,6 +34,9 @@ pub const OFFLINE_ALLOWANCE: TimeDelta = TimeDelta::days(30);
 pub struct Account {
     pub email: String,
     pub tenant_name: String,
+    /// The workspace role (`owner`, `operations`, ...), as whoami said or the signed token says
+    /// offline; empty for an account the app's own tests build.
+    pub role: String,
     pub verified_at: DateTime<Utc>,
     /// Whether this check reached the server.
     pub online: bool,
@@ -45,7 +48,7 @@ pub struct Account {
 impl Account {
     /// An account without an access token (the app's own tests build these).
     pub fn new(email: String, tenant_name: String, verified_at: DateTime<Utc>, online: bool, offline_days_left: Option<i64>) -> Account {
-        Account { email, tenant_name, verified_at, online, offline_days_left, access: None }
+        Account { email, tenant_name, role: String::new(), verified_at, online, offline_days_left, access: None }
     }
 
     /// The access token from this check, when the refresh reached the server.
@@ -153,6 +156,7 @@ fn online_account(who: &WhoAmI, now: DateTime<Utc>, tokens: Tokens) -> Account {
     Account {
         email: who.email.clone(),
         tenant_name: who.tenant_name.clone(),
+        role: who.role.clone(),
         verified_at: now,
         online: true,
         offline_days_left: None,
@@ -168,8 +172,8 @@ fn offline(now: DateTime<Utc>, saved: &Saved, deps: &Deps) -> Gate {
     let Some(token) = &saved.access else { return Gate::NeedSignIn(NeedReason::NotSignedIn) };
     let keys = offline::Keys::parse(&deps.cfg.supabase_jwks);
     let issuer = format!("{}/auth/v1", deps.cfg.supabase_url.trim_end_matches('/'));
-    let issued_at = match offline::check(token.expose(), &keys, &issuer) {
-        Offline::Valid { issued_at } => issued_at,
+    let (issued_at, role) = match offline::check(token.expose(), &keys, &issuer) {
+        Offline::Valid { issued_at, role } => (issued_at, role),
         Offline::UnknownKey => return Gate::NeedSignIn(NeedReason::KeysChanged),
         Offline::Invalid => {
             log::warn!("the stored Craneye sign-in is not one the project signed; it was removed");
@@ -196,6 +200,7 @@ fn offline(now: DateTime<Utc>, saved: &Saved, deps: &Deps) -> Gate {
     Gate::Allow(Account {
         email: saved.email.clone(),
         tenant_name: saved.tenant_name.clone(),
+        role,
         verified_at: issued_at,
         online: false,
         offline_days_left: Some(left),

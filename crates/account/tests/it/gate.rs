@@ -280,3 +280,16 @@ fn keychain_round_trip_on_this_machine() {
     k.clear().unwrap();
     assert_eq!(k.load().unwrap(), None);
 }
+
+#[test]
+fn account_role_is_reported() {
+    // Online: the role whoami answered.
+    let (deps, _, _) = setup(Some(saved(t0() - TimeDelta::days(1))), vec![ok_refresh("r2"), reply(200, &whoami_body())]);
+    assert!(matches!(gate(t0(), &deps), Gate::Allow(a) if a.role == "operations"));
+    // Offline: the role in the signed access token.
+    let (deps, _, _) = setup(Some(saved(t0() - TimeDelta::days(1))), vec![ok_refresh("r2"), offline()]);
+    assert!(matches!(gate(t0(), &deps), Gate::Allow(a) if !a.online && a.role == "operations"));
+    // Signing in reports it too.
+    let (deps, _, _) = setup(None, vec![ok_refresh("r1"), reply(200, &whoami_body())]);
+    assert_eq!(sign_in_password(t0(), &deps, "a@b.test", &Secret::new("pw".into())).unwrap().role, "operations");
+}

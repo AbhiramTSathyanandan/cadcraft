@@ -64,7 +64,7 @@ fn es256_key(jwk: &Value) -> Option<(String, VerifyingKey)> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Offline {
     /// Signed by the project, for this project, for a desktop role in a workspace.
-    Valid { issued_at: DateTime<Utc> },
+    Valid { issued_at: DateTime<Utc>, role: String },
     /// Signed with a key this build does not know (the project rotated its keys).
     UnknownKey,
     /// Not a token the project signed for this stage (forged, damaged, wrong issuer or audience).
@@ -125,7 +125,7 @@ pub fn check(token: &str, keys: &Keys, issuer: &str) -> Offline {
     }
     match text(meta, "role") {
         Some("field") => Offline::FieldCrew,
-        Some(role) if DESKTOP_ROLES.contains(&role) => Offline::Valid { issued_at },
+        Some(role) if DESKTOP_ROLES.contains(&role) => Offline::Valid { issued_at, role: role.to_string() },
         _ => Offline::RoleNotAllowed,
     }
 }
