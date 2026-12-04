@@ -53,6 +53,9 @@ pub struct ControlRequest {
     pub reply: Sender<ControlResponse>,
     /// Where the request came from (craneye: the agent policy keys on it).
     pub source: Source,
+    /// When it arrived (`crate::now_ms`): a held request's time is counted from here, since its
+    /// caller gave up on its own schedule.
+    pub arrived_ms: f64,
     state: Arc<AtomicU8>,
 }
 
@@ -70,7 +73,7 @@ impl ControlRequest {
     pub fn with_source(source: Source, method: impl Into<String>, params: Value) -> (Self, PendingReply) {
         let (tx, rx) = std::sync::mpsc::channel();
         let state = Arc::new(AtomicU8::new(QUEUED));
-        (Self { method: method.into(), params, reply: tx, source, state: state.clone() }, PendingReply { rx, state })
+        (Self { method: method.into(), params, reply: tx, source, arrived_ms: crate::now_ms(), state: state.clone() }, PendingReply { rx, state })
     }
 
     /// Mark the request as started. False when the transport already gave up on it

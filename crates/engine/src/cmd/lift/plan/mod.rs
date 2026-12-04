@@ -74,6 +74,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 }
 
 /// The most a lift-plan file read from a path may be, bytes: a plan is a few kilobytes.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_PLAN_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The lift-plan file at `path`, read under the automation folders (when there are any): its size
@@ -82,8 +83,15 @@ const MAX_PLAN_BYTES: u64 = 8 * 1024 * 1024;
 fn read_path(cmd: &str, path: &str) -> Result<Vec<u8>> {
     use std::io::Read;
     crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
+    // A plain file, looked at before it is opened: opening a pipe (FIFO) would wait for a writer
+    // and hold the window, and a device (`/dev/zero`) never ends.
+    let plain = |m: std::io::Result<std::fs::Metadata>| {
+        m.map_err(|e| bad(cmd, format!("{path}: {e}")))
+            .and_then(|m| if m.is_file() { Ok(m) } else { Err(bad(cmd, format!("{path} is not a plain file"))) })
+    };
+    plain(std::fs::metadata(path))?;
     let f = std::fs::File::open(path).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
-    let len = f.metadata().map_err(|e| bad(cmd, format!("{path}: {e}")))?.len();
+    let len = plain(f.metadata())?.len();
     if len > MAX_PLAN_BYTES {
         return Err(bad(cmd, format!("{path} is larger than {} MiB, which no lift plan is", MAX_PLAN_BYTES / 1024 / 1024)));
     }

@@ -571,7 +571,10 @@ fn the_walk_finds_escapes_without_roots() {
             "appload",
             "datalink",
             "tool:open",
-            "setvar:QNEWTEMPLATE",
+            // (`setvar:QNEWTEMPLATE` read outside too. Under any roots, the whole-disk ones of the
+            // control included, SETVAR now refuses the application-wide variables (review r2, I2),
+            // so the template is never set; the engine test
+            // `a_session_held_to_folders_cannot_set_application_wide_variables` holds that.)
             // (`setvar:SAVEFILEPATH` read outside when the control ran with no roots. The control
             // now runs with whole-disk roots, the least a headless server may have (AGENTS rule
             // 18), and under any roots that variable is checked before it is read. The walk under

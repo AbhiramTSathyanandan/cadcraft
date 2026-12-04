@@ -604,7 +604,8 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut out = json!({
         "title": st.title,
-        "path": st.path,
+        // craneye: a coding agent is told the drawing's file name, not where the person keeps it.
+        "path": if crate::file_access::is_agent() { st.path.as_deref().map(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()) } else { st.path.clone() },
         "dirty": st.is_dirty(),
         "blockEditor": st.block_editor(),
         "space": space.tab_name(),

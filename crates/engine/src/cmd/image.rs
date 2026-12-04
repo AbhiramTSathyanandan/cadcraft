@@ -198,10 +198,10 @@ fn decode_files(paths: &[&str], host: Option<&str>) -> Vec<std::result::Result<R
     if loaders > 1 {
         // Each loader takes the next file nobody has started.
         let next = AtomicUsize::new(0);
-        // The automation roots are per thread, so they go along with each loader.
-        let roots = crate::file_access::current();
+        // The automation roots and the agent mode are per thread, so they go along with each loader.
+        let inherited = crate::file_access::inherit();
         let work = || {
-            crate::file_access::confine(roots.as_ref(), || {
+            inherited.run(|| {
                 let mut done = Vec::new();
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);

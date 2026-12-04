@@ -12,7 +12,9 @@
 //!    with folders chosen inside them, and with none every file command is refused by the engine
 //!    after it has resolved the command's name, however it was typed, aliased or started. The
 //!    friendly refusals here only say it sooner;
-//! 7. ask before saving: a request that writes a file waits for the person's answer;
+//! 7. ask before saving: a request that writes a file waits for the person's answer, asked where
+//!    the file is written (the engine refuses the write until the person has approved it), so how
+//!    the request was typed does not matter;
 //! 8. the request is one undo step labelled "Agent: <tool or command>", also when it fails (then
 //!    nothing is left and there is no step), and a request that opens a dialog is undone;
 //! 9. it is entered in the activity log, which holds ids and counts only.
@@ -82,12 +84,12 @@ const READ_METHODS: &[&str] = &[
     "control.methods",
 ];
 
-/// The commands known to change nothing in the drawing, the only ones read-only mode runs.
+/// The commands known to change nothing in the drawing, the only ones read-only mode runs. (`dist`
+/// is not one: it stores DISTANCE, so "read-only changes nothing" would not be literally true.)
 pub const READ_ONLY_COMMANDS: &[&str] = &[
     "entities",
     "texts",
     "list",
-    "dist",
     "area",
     "id",
     "status",
@@ -357,8 +359,10 @@ pub fn classify(app: &CadApp, req: &ControlRequest) -> Result<Plan, String> {
             return Err(READ_ONLY.to_string());
         }
     }
-    // The agent never meets what the person is doing: no text into their command, no Escape.
-    if (plan.changes || plan.session) && app.session.running.is_some() && !owns_running(app) {
+    // The agent never meets what the person is doing: no text into their command, no Escape, and
+    // nothing that changes the view, a mode or the drawing under it. Only what reads is let by.
+    let pure_read = READ_METHODS.contains(&m) || (m == "engine.execute" && read_only_command);
+    if !pure_read && app.session.running.is_some() && !owns_running(app) {
         return Err(PERSON_RUNNING.to_string());
     }
     Ok(plan)
@@ -422,7 +426,7 @@ pub fn dispatch(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest) {
     match prepare(app, &req) {
         Err(why) => refuse(app, &req, why),
         Ok((plan, _)) if plan.write.is_some() && app.agent.settings.ask_before_save => super::ask::hold(app, req, plan),
-        Ok((plan, roots)) => run(app, ctx, req, plan, roots),
+        Ok((plan, roots)) => run(app, ctx, req, plan, roots, false),
     }
 }
 
@@ -468,9 +472,21 @@ fn summary_of(plan: &Plan, reply: &Value) -> String {
 
 /// Run request `req` (steps 6, 8 and 9): in the agent mode, inside the folders, as one undo step,
 /// then log it.
-pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Plan, roots: Option<Arc<AutomationRoots>>) {
+///
+/// With ask-before-save on and `approved` false, a write the request makes anywhere (however it
+/// was typed) is refused where the file would be written, the request is taken back, and it is
+/// held for the person's question; Allow runs it again with `approved` true. So the question is
+/// asked at the write itself, not from what the agent's text looks like.
+pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Plan, roots: Option<Arc<AutomationRoots>>, approved: bool) {
+    let approval = if approved {
+        file_access::Approval::Approved
+    } else if app.agent.settings.ask_before_save {
+        file_access::Approval::Ask
+    } else {
+        file_access::Approval::NotAsked
+    };
     // The drawing as it is, to put back when the request fails half way.
-    let start = app.session.state().ok().map(|st| (st.uid, st.doc.clone(), st.selection.clone(), st.undo.len(), st.redo.clone()));
+    let start = app.session.state().ok().map(|st| (st.uid, st.doc.clone(), st.selection.clone(), st.undo.len(), st.redo.clone(), st.revision));
     let dialog_before = app.ui.dialog.clone();
     let (closing_was, quit_before) = (app.closing.is_some(), app.quit_requested);
     let (started_before, owned_before) = (app.session.commands_started, owns_running(app));
@@ -479,7 +495,8 @@ pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Pla
     {
         st.begin_undo_group();
     }
-    let outcome = file_access::agent(roots.as_ref(), || control::handle(app, ctx, &req));
+    let outcome = file_access::agent_with(roots.as_ref(), approval, || control::handle(app, ctx, &req));
+    let wanted = file_access::take_wanted_write();
     if let Some((uid, ..)) = &start
         && let Some(st) = app.session.docs.iter_mut().find(|d| d.uid == *uid)
     {
@@ -501,9 +518,11 @@ pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Pla
         Outcome::Done(v) => Some(v.clone()),
         Outcome::Screenshot { .. } => None,
     };
-    let failed = reply_value.as_ref().is_some_and(|v| v["ok"] != json!(true));
+    // A write that needs the person's approval is a request that did not happen, whatever the
+    // command said about it.
+    let failed = wanted.is_some() || reply_value.as_ref().is_some_and(|v| v["ok"] != json!(true));
     let mut rolled_back = false;
-    if let Some((uid, doc, selection, depth, redo)) = start
+    if let Some((uid, doc, selection, depth, redo, revision)) = start
         && let Some(st) = app.session.docs.iter_mut().find(|d| d.uid == uid)
     {
         if failed && plan.changes {
@@ -512,7 +531,11 @@ pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Pla
             st.selection = selection;
             st.undo.truncate(depth);
             st.redo = redo;
-            st.revision += 1;
+            // A request that changed nothing leaves the revision alone (nothing to redraw); one
+            // that changed something and was taken back moves it on, so no cache keeps the half-way state.
+            if st.revision != revision {
+                st.revision += 1;
+            }
             rolled_back = true;
         } else if st.undo.len() > depth
             && let Some(step) = st.undo.get_mut(depth)
@@ -526,6 +549,12 @@ pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Pla
     // A command the request left running is the agent's, until another one starts.
     let owned = app.session.running.is_some() && !rolled_back && (app.session.commands_started != started_before || owned_before);
     app.agent.owned_command = owned.then_some(app.session.commands_started);
+    if let Some(path) = wanted {
+        let mut plan = plan;
+        plan.write = Some(split_path(&path.to_string_lossy()));
+        super::ask::hold(app, req, plan);
+        return;
+    }
     match outcome {
         Outcome::Done(v) => {
             log(app, &plan.tool, plan.command.clone(), !failed, summary_of(&plan, &v));

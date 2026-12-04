@@ -152,7 +152,7 @@ fn join(folder: &str, file: &str) -> String {
 fn exists(path: &str) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        crate::file_access::check_write(path).is_ok() && std::path::Path::new(path).exists()
+        crate::file_access::may_write(path) && std::path::Path::new(path).exists()
     }
     #[cfg(target_arch = "wasm32")]
     {
