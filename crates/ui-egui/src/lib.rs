@@ -262,6 +262,9 @@ pub struct Services {
     pub pick_plan: Option<Box<dyn Fn()>>,
     /// Pick a `.pgp` alias file, starting in the folder given (the last import's).
     pub pick_pgp: Option<Box<dyn Fn(Option<&str>) -> Option<String>>>,
+    /// Pick a folder, starting in the given one (craneye: the folders a coding agent may use).
+    /// `None` where there is no native folder dialog.
+    pub pick_folder: Option<Box<dyn Fn(&str) -> Option<String>>>,
     /// The app binary's last step as the app leaves, run once at the end of its `on_exit`. On
     /// macOS every quit ends the process inside AppKit's terminate, after `on_exit`, so code
     /// after `eframe::run_native` never runs there (the Nightly session record is finished here).
@@ -279,6 +282,8 @@ pub enum Pick {
     Save(String),
     Lisp(String),
     Pgp(String),
+    /// A folder (craneye: the folders a coding agent may use), starting in the given one.
+    Folder(String),
 }
 
 /// Shows a file dialog without waiting for it and calls the callback (from any thread) with the
@@ -524,6 +529,7 @@ impl CadApp {
             Pick::Save(_) => self.services.pick_save.is_some(),
             Pick::Lisp(_) => self.services.pick_lisp.is_some(),
             Pick::Pgp(_) => self.services.pick_pgp.is_some(),
+            Pick::Folder(_) => self.services.pick_folder.is_some(),
         };
         if !available {
             return None;
@@ -556,6 +562,7 @@ impl CadApp {
             Pick::Save(name) => self.services.pick_save.as_ref().and_then(|f| f(name)),
             Pick::Lisp(dir) => self.services.pick_lisp.as_ref().and_then(|f| f(dir)),
             Pick::Pgp(dir) => self.services.pick_pgp.as_ref().and_then(|f| f(Some(dir.as_str()).filter(|d| !d.is_empty()))),
+            Pick::Folder(dir) => self.services.pick_folder.as_ref().and_then(|f| f(dir)),
         };
         Some(match path {
             Some(path) => then(self, path),
