@@ -43,6 +43,27 @@ class CraneyePackaging(unittest.TestCase):
         for line in code_lines(read("package.sh")):
             self.assertNotIn("cadcraft-cli", line)
 
+    def test_the_launcher_ships_in_the_bundle_built_with_the_same_stage(self):
+        script = read("package.sh")
+        lines = code_lines(script)
+        # One cargo build for both programs, so they are made for the same stage.
+        build = [line for line in lines if "cargo build" in line]
+        self.assertEqual(len(build), 1, build)
+        self.assertRegex(build[0], r"-p cadcraft -p craneye-cad-mcp ")
+        self.assertIn("for bin in cadcraft craneye-cad-mcp; do", script)
+        self.assertIn('cp "$WORK/bin/craneye-cad-mcp" "$APP/Contents/MacOS/craneye-cad-mcp"', script)
+        # Signed inside the bundle before the bundle is: nested code first.
+        first_sign = script.index("sign --options runtime")
+        launcher = script.index('"$APP/Contents/MacOS/craneye-cad-mcp"', first_sign)
+        bundle = script.index('sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"', launcher)
+        self.assertLess(launcher, bundle)
+        self.assertRegex(script, r'sign --options runtime[^\n]*"\$APP/Contents/MacOS/craneye-cad-mcp"')
+
+    def test_the_bundle_holds_exactly_the_app_and_the_launcher(self):
+        # Every file the script puts in Contents/MacOS: the app's executable and the launcher.
+        placed = set(re.findall(r'(?m)^cp [^\n]* "\$APP/Contents/MacOS/([^"]+)"', read("package.sh")))
+        self.assertEqual(placed, {"Craneye CAD", "craneye-cad-mcp"})
+
     def test_info_plist_names_the_executable_and_icon(self):
         text = read("Info.plist.in")
         for token in ("@VERSION@", "@SHORT_VERSION@", "@BUILD_SHA@"):

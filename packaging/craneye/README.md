@@ -59,3 +59,31 @@ drawings stay open and autosave keeps running.
 - Autosave and recovery: type `savetime 1` at the command line, draw something, wait a little over
   a minute, then force-quit the app (Activity Monitor on a Mac, Task Manager on Windows). On the
   next launch Drawing Recovery lists the drawing and opens it as an unsaved copy.
+
+## Connect a coding agent
+
+Craneye CAD ships a small program, **craneye-cad-mcp**, beside the app. A coding agent (Claude Code,
+Cursor, VS Code, Codex, Windsurf ...) starts it, and it connects the agent to the Craneye CAD that
+is open and signed in on this computer. It has no drawing engine and no account of its own, and it
+refuses to work unless the app is running, signed in and has the switch on.
+
+1. In Craneye CAD choose **Help > Connect a Coding Agent...** and turn on **Let coding agents use
+   Craneye CAD**. It is off every time the app starts.
+2. Pick the agent's tab and press **Copy setup**. Paste it into the agent as the tab says (for
+   Claude Code it is one `claude mcp add` line). It names only the launcher; it holds no secret.
+3. Choose a folder the agent may read from and one it saves into, if it should handle files.
+   With no folder it can draw but cannot read or save any file. By default the app asks you
+   before the agent saves or overwrites a file, and **Edit > Undo Everything the Agent Did**
+   takes back everything it changed.
+
+Where the launcher is:
+
+- Mac: `/Applications/Craneye CAD.app/Contents/MacOS/craneye-cad-mcp`
+- Windows (installer): `C:\Program Files\Craneye\CAD\craneye-cad-mcp.exe`; (portable zip): the
+  same folder as `cadcraft.exe`.
+
+The panel shows the real path of the running install. A dev build's launcher talks only to a dev
+app, and a production one only to a production app. `craneye-cad-mcp --status` says whether it can
+reach the app and, if not, why (not running, locked, signed out, switched off, field-crew account,
+no workspace). **Reset access** in the panel disconnects every agent and makes a new connection
+secret; the agents reconnect by themselves.

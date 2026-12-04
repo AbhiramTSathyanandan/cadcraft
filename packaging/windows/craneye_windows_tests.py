@@ -90,7 +90,22 @@ class CraneyeWindowsPackaging(unittest.TestCase):
             if line.lstrip().startswith("#"):
                 continue
             self.assertNotIn("cadcraft-cli", line, line)
-        self.assertRegex(read(os.path.join(HERE, "package.ps1")), r"cargo build --release --locked -p cadcraft --target")
+        # The one build makes the app and the launcher, for the same stage.
+        self.assertRegex(read(os.path.join(HERE, "package.ps1")), r"cargo build --release --locked -p cadcraft -p craneye-cad-mcp --target")
+
+    def test_the_launcher_ships_in_the_installer_and_the_zip(self):
+        ps = read(os.path.join(HERE, "package.ps1"))
+        # Both executables are checked: the app is a GUI program, the launcher a console one (an agent
+        # talks to it over stdin and stdout).
+        self.assertIn("@('cadcraft.exe', 2), @('craneye-cad-mcp.exe', 3)", ps)
+        self.assertIn("Copy-Item (Join-Path $Bin 'craneye-cad-mcp.exe') $Stage", ps)
+        self.assertIn("sign.ps1') (Join-Path $Stage 'craneye-cad-mcp.exe')", ps)
+        # The zip takes every .exe of the staging folder, so the launcher is in it.
+        self.assertIn("Copy-Item (Join-Path $Stage '*.exe') $Portable", ps)
+        wxs = read(os.path.join(HERE, "cadcraft.wxs"))
+        self.assertIn('<File Id="CraneyeLauncherExe" Source="$(var.BinDir)\\craneye-cad-mcp.exe"', wxs)
+        policy = read(os.path.join(HERE, "install-policy.json"))
+        self.assertRegex(policy, r'"payloads": \[\s*"cadcraft.exe",\s*"craneye-cad-mcp.exe"\s*\]')
 
 
     def test_the_portable_zip_names_craneye_cad(self):

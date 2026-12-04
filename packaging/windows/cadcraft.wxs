@@ -67,7 +67,11 @@
       <RegistryValue Root="HKMU" Key="Software\CraneyeCAD" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />
       </Component>
 
-      <!-- craneye: no command-line tool is installed; it would be the product without the sign-in. -->
+      <!-- craneye: no command-line tool is installed (it would be the product without the sign-in), but the
+           coding agent launcher is, beside the app: a console program an agent starts over stdin and stdout. -->
+      <Component Id="CraneyeLauncher" Guid="7B0C6F0E-5D1F-4C2B-9B7A-3A1E2D4F8C61">
+        <File Id="CraneyeLauncherExe" Source="$(var.BinDir)\craneye-cad-mcp.exe" KeyPath="yes" />
+      </Component>
 
       <!-- Optional desktop shortcut, removed on uninstall. A non-advertised shortcut needs a registry
            key path, and one in a profile folder (DesktopFolder, even though ALLUSERS=1 makes it the

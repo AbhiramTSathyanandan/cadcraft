@@ -3,8 +3,10 @@
 #
 #   $DIST/craneye-cad-<version>-macos-<arch>.dmg       Craneye CAD.app on a drag-to-Applications DMG
 #
-# craneye: the CLI is not packaged (it would be the product without the sign-in); <version> is
-# Craneye CAD's own (brand::VERSION). CRANEYE_STAGE=dev|prod picks the server the build talks to.
+# craneye: the CLI is not packaged (it would be the product without the sign-in); the coding agent
+# launcher (craneye-cad-mcp) is, inside the bundle beside the app, built for the same stage in the
+# same cargo build. <version> is Craneye CAD's own (brand::VERSION). CRANEYE_STAGE=dev|prod picks
+# the server the build talks to.
 #
 # Usage: CRANEYE_STAGE=dev packaging/macos/package.sh [--arch universal|aarch64|x86_64] [--skip-build]
 #
@@ -69,12 +71,12 @@ echo "==> Craneye CAD $VERSION ($CRANEYE_STAGE) for macOS ($ARCH), identity: $ID
 if [[ "$SKIP_BUILD" = 0 ]]; then
   args=()
   for t in "${TARGETS[@]}"; do args+=(--target "$t"); done
-  (cd "$ROOT" && cargo build --release --locked -p cadcraft "${args[@]}")
+  (cd "$ROOT" && cargo build --release --locked -p cadcraft -p craneye-cad-mcp "${args[@]}") # craneye: the launcher too, for the same stage
 fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK/bin"
-for bin in cadcraft; do
+for bin in cadcraft craneye-cad-mcp; do # craneye: the app and the coding agent launcher
   inputs=()
   for t in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$t/release/$bin"); done
   lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
@@ -128,6 +130,8 @@ echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Executable and icon carry the display name (CFBundleExecutable / CFBundleIconFile).
 cp "$WORK/bin/cadcraft" "$APP/Contents/MacOS/Craneye CAD"
+# craneye: the coding agent launcher, a console program beside the app: no engine session, no account.
+cp "$WORK/bin/craneye-cad-mcp" "$APP/Contents/MacOS/craneye-cad-mcp"
 cp "$ROOT/assets/app-icon/cadcraft.icns" "$APP/Contents/Resources/Craneye CAD.icns"
 # The licences and the bundled dependency font notices are installed before the app is signed.
 cp "$ROOT/LICENSE-MIT" "$ROOT/LICENSE-APACHE" "$ROOT/NOTICE" "$ROOT/ATTRIBUTION.md" \
@@ -141,8 +145,9 @@ plutil -lint "$APP/Contents/Info.plist"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 
 # Sign inside-out: nested code first, then the bundle itself (no --deep on the final signature).
-# Today the only nested code is the main executable; frameworks/helpers would be signed here too.
+# Nested code is the main executable and (craneye) the coding agent launcher.
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/Craneye CAD"
+sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/craneye-cad-mcp"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"
 

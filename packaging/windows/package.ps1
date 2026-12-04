@@ -6,7 +6,9 @@
   Produces, in $env:DIST (default: dist/release):
     craneye-cad-<version>-windows-<arch>.msi            per-machine installer (WiX v5)
     craneye-cad-<version>-windows-<arch>-portable.zip   cadcraft.exe
-  The CLI is not packaged: it would be the product without the sign-in (Craneye ruling 3).
+  The CLI is not packaged: it would be the product without the sign-in (Craneye ruling 3). The coding
+  agent launcher (craneye-cad-mcp.exe, a console program) is, beside the app in both, built with the app
+  and so for the same stage.
   <version> is Craneye CAD's own (brand::VERSION). CRANEYE_STAGE (dev or prod) is required.
 
   The binaries link the C runtime statically (+crt-static), so neither the MSI nor the portable
@@ -89,7 +91,7 @@ if (-not $SkipBuild) {
   [Environment]::SetEnvironmentVariable($flagVar, '-C target-feature=+crt-static')
   # Fail the build (rather than warn) if the icon/VERSIONINFO can't be embedded.
   $env:CADCRAFT_REQUIRE_WINRES = '1'
-  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p cadcraft --target $Target } # craneye: no CLI
+  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p cadcraft -p craneye-cad-mcp --target $Target } # craneye: no CLI; the launcher too
 }
 
 $Bin = Join-Path $TargetDir "$Target\release"
@@ -104,7 +106,7 @@ function Get-PeHeader([string] $Path) {
   return @{ Machine = [BitConverter]::ToUInt16($bytes, $pe + 4); Subsystem = [BitConverter]::ToUInt16($bytes, $pe + 0x5C) }
 }
 $Machine = switch ($Arch) { 'x64' { 0x8664 } 'x86' { 0x14C } 'arm64' { 0xAA64 } }
-foreach ($check in @(, @('cadcraft.exe', 2))) { # craneye: the app only (no CLI)
+foreach ($check in @(@('cadcraft.exe', 2), @('craneye-cad-mcp.exe', 3))) { # craneye: the app (GUI) and the coding agent launcher (console); no CLI
   $h = Get-PeHeader (Join-Path $Bin $check[0])
   if ($h.Machine -ne $Machine) { throw "$($check[0]) is for machine 0x$('{0:X}' -f $h.Machine), expected 0x$('{0:X}' -f $Machine) ($Arch)" }
   if ($h.Subsystem -ne $check[1]) { throw "$($check[0]) has PE subsystem $($h.Subsystem), expected $($check[1])" }
@@ -117,8 +119,10 @@ $Stage = Join-Path $TargetDir "windows-package\$Arch"
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item (Join-Path $Bin 'cadcraft.exe') $Stage # craneye: no CLI
+Copy-Item (Join-Path $Bin 'craneye-cad-mcp.exe') $Stage # craneye: the coding agent launcher
 
 & (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'cadcraft.exe') # craneye: no CLI
+& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'craneye-cad-mcp.exe') # craneye: the launcher is signed like the app
 
 # ---- font notices for the MSI ------------------------------------------------------------------
 # The portable ZIP already carries these notices; stage the complete files before MSI creation too.

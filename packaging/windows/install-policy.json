@@ -11,7 +11,8 @@
     "UI"
   ],
   "payloads": [
-    "cadcraft.exe"
+    "cadcraft.exe",
+    "craneye-cad-mcp.exe"
   ],
   "registry": [
     [
