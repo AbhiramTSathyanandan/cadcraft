@@ -10,7 +10,7 @@ const SELF = 'https://cad.example.test';
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A fake outer window, inner frame and WebSocket constructor, wired into one embed. */
-function setup({ search = '?parent=' + encodeURIComponent(ERP), request } = {}) {
+function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRequest, noAgentApi = false } = {}) {
   const listeners = [];
   const toParent = [];
   const parent = { postMessage: (msg, origin) => toParent.push({ msg, origin }) };
@@ -21,6 +21,7 @@ function setup({ search = '?parent=' + encodeURIComponent(ERP), request } = {}) 
   };
   const toInner = [];
   const calls = [];
+  const agentCalls = [];
   const innerWin = {
     postMessage: (msg, origin) => toInner.push({ msg, origin }),
     cadcraft: {
@@ -28,8 +29,19 @@ function setup({ search = '?parent=' + encodeURIComponent(ERP), request } = {}) 
         request ||
         (async (method, params) => {
           calls.push({ method, params });
+          if (method === 'agent.consent') return { allowed: params.allowed, connected: params.connected };
           return { echoed: method };
         }),
+      ...(noAgentApi
+        ? {}
+        : {
+            agentRequest:
+              agentRequest ||
+              (async (method, params) => {
+                agentCalls.push({ method, params });
+                return { ok: true, result: { ran: method } };
+              }),
+          }),
     },
   };
   const inner = { contentWindow: innerWin, src: '' };
@@ -57,7 +69,7 @@ function setup({ search = '?parent=' + encodeURIComponent(ERP), request } = {}) 
   const dispatch = (ev) => listeners.forEach((fn) => fn(ev));
   const fromParent = (data, origin = ERP) => dispatch({ data, origin, source: parent });
   const fromInner = (data) => dispatch({ data, origin: SELF, source: innerWin });
-  return { embed, win, inner, toParent, toInner, calls, sockets, fromParent, fromInner };
+  return { embed, win, inner, toParent, toInner, calls, agentCalls, sockets, fromParent, fromInner, listeners };
 }
 
 const cmd = (obj) => ({ type: 'cadcraft:command', line: JSON.stringify(obj) });
@@ -287,4 +299,251 @@ test('a reply is dropped without throwing when the socket is no longer OPEN', as
   await tick();
   assert.equal(t.calls.length, 1);
   assert.equal(ws.sent.length, 0);
+});
+
+// ---------- coding agent through the page that embeds the editor (Task 15) ----------
+
+const ADMIN = 'https://admin.craneye.com';
+const agentReplies = (toParent) => toParent.filter((m) => m.msg.type === 'cadcraft:agent-reply').map((m) => m.msg);
+const state = (allowed, connected = true) => ({ type: 'cadcraft:agent-state', connected, allowed });
+const request = (id, method = 'engine.execute', params = { command: 'circle', params: {} }) => ({ type: 'cadcraft:agent-request', id, method, params });
+const consents = (calls) => calls.filter((c) => c.method === 'agent.consent').map((c) => c.params);
+
+function allowed(t) {
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent(state(true));
+  return t;
+}
+
+test('the probe is answered once the editor can take agent requests', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent({ type: 'cadcraft:agent-probe' });
+  assert.deepEqual(t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-supported').map((m) => m.msg), [{ type: 'cadcraft:agent-supported', version: 1 }]);
+  assert.equal(t.toParent.at(-1).origin, ERP);
+  // An editor with no agentRequest does not claim to support it.
+  const old = setup({ noAgentApi: true });
+  old.fromParent({ type: 'cadcraft:agent-probe' });
+  assert.equal(old.toParent.filter((m) => m.msg.type === 'cadcraft:agent-supported').length, 0);
+});
+
+test('older_parent_without_relay_message_is_unaffected', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent({ type: 'cadcraft:open', name: 'a.dxf', bytes: new ArrayBuffer(4) });
+  t.fromParent(cmd({ id: 1, method: 'ping' }));
+  await tick();
+  assert.equal(t.toInner.filter((m) => m.msg.type === 'cadcraft:open').length, 1);
+  assert.equal(replies(t.toParent)[0].id, 1);
+  assert.equal(t.agentCalls.length, 0);
+});
+
+test('tab_must_consent_before_any_request', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  // Before any state, and while connected but not allowed: nothing runs.
+  t.fromParent(request('r1'));
+  t.fromParent(state(false, true));
+  t.fromParent(request('r2'));
+  await tick();
+  assert.equal(t.agentCalls.length, 0, 'a request ran before the person allowed');
+  const r = agentReplies(t.toParent);
+  assert.deepEqual(r.map((x) => [x.id, x.ok, x.state]), [['r1', false, 'not-run'], ['r2', false, 'not-run']]);
+  // Allowed: it runs, and the editor is told (so the agent switch is on there too).
+  t.fromParent(state(true, true));
+  t.fromParent(request('r3'));
+  await tick();
+  assert.deepEqual(t.agentCalls.map((c) => c.method), ['engine.execute']);
+  assert.deepEqual(consents(t.calls).at(-1), { allowed: true, connected: true });
+  assert.deepEqual(agentReplies(t.toParent).at(-1), { type: 'cadcraft:agent-reply', id: 'r3', ok: true, result: { ran: 'engine.execute' } });
+});
+
+test('disconnect_refuses_everything_after_it_and_switches_the_editor_off', async () => {
+  const t = allowed(setup());
+  t.fromParent(request('a'));
+  await tick();
+  assert.equal(t.agentCalls.length, 1);
+  t.fromParent(state(false, false));
+  assert.deepEqual(consents(t.calls).at(-1), { allowed: false, connected: false });
+  t.fromParent(request('b'));
+  await tick();
+  assert.equal(t.agentCalls.length, 1, 'a request ran after Disconnect');
+  assert.deepEqual(agentReplies(t.toParent).at(-1).state, 'not-run');
+  // A request still waiting when the person stops it is answered as not run, never started.
+  const t2 = allowed(setup({ agentRequest: () => new Promise(() => {}) }));
+  t2.fromParent(request('slow'));
+  t2.fromParent(request('queued'));
+  await tick();
+  t2.fromParent(state(false, false));
+  await tick();
+  const r = agentReplies(t2.toParent);
+  assert.deepEqual(r.map((x) => [x.id, x.state]), [['queued', 'not-run']]);
+});
+
+test('agent messages come only from the ERP page that framed the editor', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent(state(true));
+  t.agentCalls.length = 0;
+  const before = t.toParent.length;
+  // Another origin, an admin origin, a lookalike, no source, and a sibling window: all ignored.
+  for (const origin of ['https://evil.example', ADMIN, 'https://app.craneye.com.evil.example', 'http://app.craneye.com', 'null']) {
+    t.fromParent(request('x'), origin);
+    t.fromParent(state(true), origin);
+    t.fromParent({ type: 'cadcraft:agent-probe' }, origin);
+  }
+  const stranger = { postMessage() {} };
+  const dispatch = (data, origin, source) => t.listeners.forEach((fn) => fn({ data, origin, source }));
+  dispatch(request('y'), ERP, stranger);
+  await tick();
+  assert.equal(t.agentCalls.length, 0);
+  assert.equal(t.toParent.length, before, 'nothing was answered to an origin that is not the page');
+});
+
+test('a forged agent message from the editor frame is not an agent request', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent(state(true));
+  t.fromInner(request('forged'));
+  t.fromInner(state(true));
+  t.fromInner({ type: 'cadcraft:agent-save-result', id: 'forged', ok: true });
+  await tick();
+  assert.equal(t.agentCalls.length, 0);
+  assert.equal(agentReplies(t.toParent).length, 0);
+  // Nothing of the agent protocol the editor frame says reaches the page: only the relay speaks it.
+  assert.equal(t.toParent.filter((m) => m.msg.type.indexOf('cadcraft:agent-') === 0).length, 0);
+});
+
+test('an allowed state without a connection allows nothing', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent(state(true, false));
+  t.fromParent(request('r'));
+  await tick();
+  assert.equal(t.agentCalls.length, 0);
+  assert.deepEqual(consents(t.calls).at(-1), { allowed: false, connected: false });
+});
+
+test('an agent request is checked before it reaches the editor', async () => {
+  const t = allowed(setup());
+  const big = { text: 'x'.repeat(9 * 1024 * 1024) };
+  const bad = [
+    request('', 'engine.execute'),
+    request('a'.repeat(65)),
+    request('ok-id', 'ui.click'),
+    request('ok-id2', 'cadcraft:command'),
+    request('ok-id3', 'engine.execute', []),
+    request('ok-id4', 'engine.execute', 'text'),
+    request('ok-id5', 'engine.execute', big),
+    { type: 'cadcraft:agent-request', id: 7, method: 'engine.execute', params: {} },
+    { type: 'cadcraft:agent-request', id: 'ok-id6', method: 5, params: {} },
+    { type: 'cadcraft:agent-request', id: 'ok-id7' },
+  ];
+  for (const m of bad) t.fromParent(m);
+  await tick();
+  assert.equal(t.agentCalls.length, 0, JSON.stringify(t.agentCalls.map((c) => c.method)));
+  // Each that had a usable id was answered as not run, so the relay is not left waiting.
+  for (const r of agentReplies(t.toParent)) assert.equal(r.state, 'not-run');
+  // Methods of the allow-list pass.
+  for (const method of ['agent.hello', 'app.save', 'cmdline.input', 'cmdline.key', 'cmdline.script', 'drawing.inspect', 'engine.commands', 'engine.execute', 'ui.inspect', 'ui.render', 'ui.screenshot']) {
+    t.fromParent(request('m-' + method, method, {}));
+    await tick();
+  }
+  assert.equal(t.agentCalls.length, 11);
+});
+
+test('requests run one at a time and only so many wait', async () => {
+  let release;
+  const t = allowed(setup({ agentRequest: (method) => new Promise((r) => { release = () => r({ ok: true, result: method }); }) }));
+  for (let i = 0; i < 12; i++) t.fromParent(request('q' + i));
+  await tick();
+  const refused = agentReplies(t.toParent).filter((r) => r.state === 'not-run');
+  assert.ok(refused.length >= 3, 'the queue is bounded: ' + refused.length);
+  assert.equal(t.agentCalls.length, 0 + 0);
+  release();
+  await tick();
+});
+
+test('an agent reply carries ok/result, or error and not-run, cut to a sane size', async () => {
+  const t = allowed(
+    setup({
+      agentRequest: async (method) => {
+        if (method === 'agent.hello') return { ok: false, error: 'locked'.repeat(2000), state: 'not-run' };
+        if (method === 'cmdline.key') throw new Error('boom');
+        return { ok: true, result: { v: 1 } };
+      },
+    })
+  );
+  t.fromParent(request('a', 'agent.hello', {}));
+  t.fromParent(request('b', 'cmdline.key', { key: 'escape' }));
+  t.fromParent(request('c', 'drawing.inspect', {}));
+  await tick();
+  await tick();
+  await tick();
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => agentReplies(t.toParent).find((r) => r.id === id));
+  assert.equal(a.ok, false);
+  assert.equal(a.state, 'not-run');
+  assert.ok(a.error.length <= 4000);
+  assert.equal(b.ok, false);
+  assert.match(b.error, /boom/);
+  assert.equal(b.state, undefined);
+  assert.deepEqual(c, { type: 'cadcraft:agent-reply', id: 'c', ok: true, result: { v: 1 } });
+});
+
+test('a file the editor hands over during an agent request goes to the page as that request\'s save', async () => {
+  const bytes = new ArrayBuffer(8);
+  let t;
+  t = allowed(
+    setup({
+      agentRequest: async () => {
+        t.fromInner({ type: 'cadcraft:agent-file', name: 'Plan.dxf', bytes });
+        return { ok: true, result: { name: 'Plan.dxf' } };
+      },
+    })
+  );
+  t.fromParent(request('save1', 'app.save', {}));
+  await tick();
+  await tick();
+  const saves = t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-save');
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].msg.id, 'save1');
+  assert.equal(saves[0].msg.name, 'Plan.dxf');
+  assert.equal(saves[0].origin, ERP);
+  // The reply to the agent waits for the page's answer to the save.
+  assert.equal(agentReplies(t.toParent).length, 0);
+  t.fromParent({ type: 'cadcraft:agent-save-result', id: 'save1', ok: false, error: 'the plan is locked' });
+  await tick();
+  const r = agentReplies(t.toParent);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].ok, false);
+  assert.match(r[0].error, /plan is locked/);
+  // The generic path never forwards the internal message.
+  assert.equal(t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-file').length, 0);
+});
+
+test('a handed-over file with no agent request running, or from the page, goes nowhere', async () => {
+  const t = allowed(setup());
+  t.fromInner({ type: 'cadcraft:agent-file', name: 'Plan.dxf', bytes: new ArrayBuffer(4) });
+  t.fromParent({ type: 'cadcraft:agent-file', name: 'Plan.dxf', bytes: new ArrayBuffer(4) });
+  await tick();
+  assert.equal(t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-save' || m.msg.type === 'cadcraft:agent-file').length, 0);
+  assert.equal(t.toInner.filter((m) => m.msg.type === 'cadcraft:agent-file').length, 0);
+});
+
+test('bad agent-state values do not switch the editor on', async () => {
+  const t = setup();
+  t.fromInner({ type: 'cadcraft:ready' });
+  for (const m of [{ type: 'cadcraft:agent-state' }, { type: 'cadcraft:agent-state', connected: 'yes', allowed: 'yes' }, { type: 'cadcraft:agent-state', connected: true, allowed: 1 }]) t.fromParent(m);
+  t.fromParent(request('r'));
+  await tick();
+  assert.equal(t.agentCalls.length, 0);
+  assert.equal(consents(t.calls).filter((c) => c.allowed === true).length, 0);
+});
+
+test('agent state is told to the editor again when it reloads', async () => {
+  const t = allowed(setup());
+  const first = consents(t.calls).length;
+  t.fromInner({ type: 'cadcraft:ready' });
+  await tick();
+  assert.ok(consents(t.calls).length > first, 'a reloaded editor is told whether a coding agent is allowed');
 });

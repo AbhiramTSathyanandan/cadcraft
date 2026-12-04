@@ -148,6 +148,22 @@ window.__cmd = async (method, params, ms) => {
 // The ERP sends the drawing as a Uint8Array from TextEncoder.
 window.__open = (name, text) => lab().postMessage({ type: 'cadcraft:open', name, bytes: new TextEncoder().encode(text) }, LAB);
 window.__rawCommand = (line) => lab().postMessage({ type: 'cadcraft:command', line }, LAB);
+// What the ERP's relay bridge does for a coding agent (Task 15): state, then a request whose
+// agent-reply carries the id.
+window.__agentState = (connected, allowed) => lab().postMessage({ type: 'cadcraft:agent-state', connected, allowed }, LAB);
+window.__agent = async (method, params, ms) => {
+  const id = 'smoke-' + nextId++;
+  lab().postMessage({ type: 'cadcraft:agent-request', id, method, params }, LAB);
+  const m = await until(() => msgs.find((x) => !x.taken && x.data && x.data.type === 'cadcraft:agent-reply' && x.data.id === id), ms || 30000, method + ' agent reply ' + id);
+  m.taken = true;
+  return m.data;
+};
+window.__probe = async () => {
+  const before = msgs.filter((x) => x.data && x.data.type === 'cadcraft:agent-supported').length;
+  lab().postMessage({ type: 'cadcraft:agent-probe' }, LAB);
+  await until(() => msgs.filter((x) => x.data && x.data.type === 'cadcraft:agent-supported').length > before, 10000, 'agent-supported');
+  return msgs.filter((x) => x.data && x.data.type === 'cadcraft:agent-supported').at(-1).data;
+};
 </script>`;
 
 function parentServer(labOrigin, ownOrigin, extraQuery = "") {
@@ -798,6 +814,47 @@ async function main() {
       const checks = await run("lift.plan.checks", {});
       assert(checks.ok === true && Array.isArray(checks.result.checks), JSON.stringify(checks).slice(0, 300));
       return `plan ${read.planId}, ${checks.result.checks.length} notice(s) kept`;
+    });
+
+    await check("embed refuses relay before consent: a coding agent's request does not run until the page says the person allowed it", async () => {
+      const probe = await ev(`__probe()`);
+      assert(probe.version === 1, JSON.stringify(probe));
+      const before = await ev(`__cmd('drawing.inspect', {})`);
+      const n = before.result.entityCount;
+      const refused = await ev(`__agent('engine.execute', {command: 'circle', params: {center: [1, 1], radius: 3}})`);
+      assert(refused.ok === false && refused.state === 'not-run', JSON.stringify(refused).slice(0, 300));
+      await ev(`__agentState(true, false); true`, false);
+      const stillRefused = await ev(`__agent('engine.execute', {command: 'circle', params: {center: [1, 1], radius: 3}})`);
+      assert(stillRefused.ok === false && stillRefused.state === 'not-run', JSON.stringify(stillRefused).slice(0, 300));
+      const after = await ev(`__cmd('drawing.inspect', {})`);
+      assert(after.result.entityCount === n, "something was drawn before the person allowed it");
+      return "refused before Allow, twice";
+    });
+
+    await check("an allowed tab runs an agent request as one undo step and refuses it again after Disconnect", async () => {
+      await ev(`__agentState(true, true); true`, false);
+      let hello = null;
+      for (let i = 0; i < 100 && !(hello && hello.ok); i++) {
+        hello = await ev(`__agent('agent.hello', {})`);
+        if (!hello.ok) await sleep(100);
+      }
+      assert(hello && hello.ok === true && hello.result.agentEnabled === true, JSON.stringify(hello).slice(0, 300));
+      const n = (await ev(`__cmd('drawing.inspect', {})`)).result.entityCount;
+      const undo0 = (await ev(`__cmd('drawing.inspect', {})`)).result.undoDepth;
+      const drawn = await ev(`__agent('engine.execute', {command: 'circle', params: {center: [2, 2], radius: 4}})`);
+      assert(drawn.ok === true, JSON.stringify(drawn).slice(0, 300));
+      const mid = (await ev(`__cmd('drawing.inspect', {})`)).result;
+      assert(mid.entityCount === n + 1, "the circle is not there");
+      if (undo0 !== undefined) assert(mid.undoDepth === undo0 + 1, "the request was not one undo step");
+      // No file by path, no UI input, in a tab.
+      const path = await ev(`__agent('engine.execute', {command: 'export', params: {path: '/x.dxf'}})`);
+      assert(path.ok === false, JSON.stringify(path).slice(0, 300));
+      const click = await ev(`__agent('ui.click', {label: 'Save'})`);
+      assert(click.ok === false && click.state === 'not-run', JSON.stringify(click).slice(0, 300));
+      await ev(`__agentState(false, false); true`, false);
+      const gone = await ev(`__agent('engine.execute', {command: 'circle', params: {center: [3, 3], radius: 1}})`);
+      assert(gone.ok === false && gone.state === 'not-run', JSON.stringify(gone).slice(0, 300));
+      return "one step, no path, no UI input, refused after Disconnect";
     });
 
     await check("lift.plan.validate reports every error with its pointer", async () => {

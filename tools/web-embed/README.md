@@ -30,6 +30,30 @@ other end is `tools/web-control-relay`. Only loopback targets are accepted (`loc
 `127.0.0.1`, `[::1]`); anything else is refused and logged. Any page that frames the relay can
 make it connect to a loopback socket this way; the local relay is the trust boundary (unchanged).
 
+## A coding agent in the tab (`cadcraft:agent-*`)
+
+The ERP page owns the relay socket and the person's consent (its strip: Connect, Allow, Stop); the
+editor only runs what it is told to, under its agent policy (`agent_ui::policy`: one undo step,
+no UI input, no files by path on the web, ask before saving, locked refuses). The relay answers
+all of this itself; none of it is passed on to the editor frame.
+
+Parent to relay (only from the ERP web origins in `AGENT_ORIGINS`, only the framing window, only
+the origin that framed it; anything else is ignored):
+- `cadcraft:agent-probe` → `cadcraft:agent-supported {version: 1}` when the editor can take agent requests.
+- `cadcraft:agent-state {connected, allowed}` (two booleans). The editor is told (`agent.consent`), and a
+  request that waits when `allowed` goes false is answered `not-run`.
+- `cadcraft:agent-request {id, method, params}`: `id` 1 to 64 of `[A-Za-z0-9._:-]`, `method` one of the 11 in
+  `AGENT_METHODS`, `params` an object up to 8 MiB. Not allowed, malformed, too big, or too many waiting
+  (8): `cadcraft:agent-reply {id, ok: false, error, state: 'not-run'}`. Otherwise one at a time through
+  `window.cadcraft.agentRequest`, answered `{id, ok: true, result}` or `{id, ok: false, error ≤ 4000 chars}`;
+  a request that waited 90 s is not started.
+- `cadcraft:agent-save-result {id, ok, error?}`: the page's answer to a save (below).
+
+Editor to parent: `cadcraft:agent-supported`, `cadcraft:agent-reply`, and `cadcraft:agent-save {id, name, bytes}`
+for a drawing an agent saved after the person approved it (the editor posts `cadcraft:agent-file` to the relay,
+which sends it as the running request's save and holds that request's reply until the page says how it was
+stored). Nothing else of this protocol is forwarded from the editor frame.
+
 ## Tests
 
 ```sh
