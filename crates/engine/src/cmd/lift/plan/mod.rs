@@ -48,7 +48,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             .params(
                 "{planId?: the plan's id (the only plan drawn when left out)} → {planId, plan: the lift-plan JSON as it was drawn, \
                  drawn: {craneId: {stageId: {slewDeg, boomAngleDeg, radiusM, hookHeightM, effectiveDims}}}, changedSinceDraw: [{pointer, \
-                 file, drawing}], editedByHand: [{handle, role, pointer}], disclaimer}. Reads the plan back out of the drawing and what the \
+                 stated, drawing}], editedByHand: [{handle, role, pointer}], disclaimer}. Reads the plan back out of the drawing and what the \
                  drawing has now. changedSinceDraw lists the pose numbers a person changed by hand after the draw (a boom dragged); \
                  the plan kept in the drawing is never rewritten by reading it",
             )
@@ -58,7 +58,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                 "{planId?, formats?: [\"pdf\", \"dxf\"] (both when left out), name: the name of the output without a folder or extension, \
                  folder?: where to write them (else the output comes back as base64 `bytes`), overwrite?: true to replace an existing output} \
                  → {files: [{format, sheet?, path | name + bytes: base64}]}. The sheet as PDF (the data sheet as a second PDF when there is \
-                 one) and the drawing as DXF; the open drawing keeps its own name. Refuses to replace an existing output unless overwrite is true",
+                 one) and the drawing as DXF; the open drawing keeps its own name. Refuses to replace an existing output unless overwrite is true, and a failed export takes away the files it made",
             )
             .noundo(),
         CommandSpec::new(DRAW, "Draw Lift Plan", run_draw).params(

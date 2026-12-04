@@ -4,6 +4,7 @@
 //! agent's write folder, the web's delivery as a download) holds here too, and the open drawing
 //! keeps its own name: an export is not a save.
 
+use cadcraft_liftplan::DISCLAIMER;
 use serde_json::{Value, json};
 
 use super::{EXPORT, plan_id_arg, store};
@@ -50,13 +51,27 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let mut files = Vec::new();
+    // Files this call made new: taken away again when a later output fails, so a failed export
+    // leaves what it found (a file it replaced cannot be put back, which is why replacing needs
+    // `overwrite`).
+    let mut made: Vec<String> = Vec::new();
     for (format, sheet, file, command, mut params) in jobs {
         let spec = find_command(command).ok_or_else(|| bad(EXPORT, format!("no command {command}")))?;
         let path = folder.as_deref().map(|f| join(f, &file));
         if let (Some(path), Some(o)) = (&path, params.as_object_mut()) {
             o.insert("path".into(), json!(path));
         }
-        let r = (spec.run)(s, &params)?;
+        let existed = path.as_deref().is_some_and(exists);
+        let r = match (spec.run)(s, &params) {
+            Ok(r) => r,
+            Err(e) => {
+                remove_all(&made);
+                return Err(e);
+            }
+        };
+        if let (Some(path), false) = (&path, existed) {
+            made.push(path.clone());
+        }
         let mut entry = json!({ "format": format });
         if let Some(sheet) = sheet {
             entry["sheet"] = json!(sheet);
@@ -64,7 +79,9 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
         match path {
             Some(path) => entry["path"] = json!(path),
             None => {
-                let data = r.get("data").and_then(Value::as_str).ok_or_else(|| bad(EXPORT, format!("{file}: the export gave no data")))?;
+                let Some(data) = r.get("data").and_then(Value::as_str) else {
+                    return Err(bad(EXPORT, format!("{file}: the export gave no data")));
+                };
                 if data.len() / 4 * 3 > CAP_BYTES {
                     return Err(bad(EXPORT, format!("{file} is larger than {} MiB; give `folder` to write it instead", CAP_BYTES / 1024 / 1024)));
                 }
@@ -74,7 +91,7 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
         files.push(entry);
     }
-    Ok(json!({ "ok": true, "planId": id, "files": files }))
+    Ok(json!({ "ok": true, "planId": id, "files": files, "disclaimer": DISCLAIMER }))
 }
 
 fn formats(p: &Value) -> Result<Vec<&'static str>> {
@@ -101,12 +118,15 @@ fn formats(p: &Value) -> Result<Vec<&'static str>> {
 fn name(p: &Value) -> Result<String> {
     let n = p.get("name").and_then(Value::as_str).ok_or_else(|| bad(EXPORT, "`name` is required: the name of the output files, without a folder"))?;
     let n = n.trim();
-    let bad_name = n.is_empty()
-        || n.chars().count() > 100
-        || n.starts_with('.')
-        || n.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
-    if bad_name {
-        return Err(bad(EXPORT, "`name` must be a plain file name of up to 100 characters: no folders, no leading dot, none of / \\ : * ? \" < > |"));
+    let stem = n.split('.').next().unwrap_or(n).trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.ends_with(|c: char| c.is_ascii_digit() && c != '0'));
+    let odd = |c: char| c.is_control() || is_direction_mark(c) || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+    if n.is_empty() || n.chars().count() > 100 || n.starts_with('.') || n.ends_with(['.', ' ']) || device || n.chars().any(odd) {
+        return Err(bad(
+            EXPORT,
+            "`name` must be a plain file name of up to 100 characters: no folders, no leading or trailing dot, no direction marks, none of / \\ : * ? \" < > |, and not a reserved device name (CON, NUL, PRN, AUX, COM1, LPT1 ...)",
+        ));
     }
     Ok(n.to_string())
 }
@@ -127,4 +147,20 @@ fn exists(path: &str) -> bool {
         let _ = path;
         false
     }
+}
+
+/// Characters that change the way text reads or are invisible in a name: the bidi controls and
+/// isolates, the line and paragraph separators, zero-width and byte-order marks.
+fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2028}' | '\u{2029}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}')
+}
+
+/// Takes away files this export made, when a later output failed.
+fn remove_all(paths: &[String]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    for p in paths {
+        let _ = std::fs::remove_file(p);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = paths;
 }

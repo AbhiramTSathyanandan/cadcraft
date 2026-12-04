@@ -1216,7 +1216,7 @@ fn read_reports_a_dragged_boom_as_changed_since_draw() {
         .iter()
         .find(|c| c["pointer"] == "/stages/0/cranes/0/pose/boomAngleDeg")
         .unwrap_or_else(|| panic!("{after:#}"));
-    assert_eq!(moved["file"].as_f64().map(f64::round), Some(60.0));
+    assert_eq!(moved["stated"].as_f64().map(f64::round), Some(60.0));
     assert_eq!(moved["drawing"].as_f64().map(f64::round), Some(40.0));
     assert!(after["editedByHand"].as_array().unwrap().iter().any(|e| e["handle"] == json!(crane.hex())));
     // The file kept in the drawing is the engineer's: still as drawn, not rewritten to 40.
@@ -1356,4 +1356,177 @@ fn hostile_read_export_params_never_panic() {
     }
     // Still working afterwards.
     assert!(s.execute("lift.plan.read", &json!({})).is_ok());
+}
+
+// ---------- pair B and C review fixes ----------
+
+#[test]
+fn a_scale_text_that_is_not_a_usable_1_to_n_never_prints_a_scale_the_sheet_does_not_have() {
+    for typed in ["2:1", "1:200 (A3)", "1:200 @ A3", "1:0", "1:-5", "1:NaN", "1:inf", "50%", "1:", "scale 1"] {
+        let mut s = Session::new();
+        let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+        let mut p = small();
+        p["titleBlock"] = json!({"scale": typed});
+        let r = draw(&mut s, &p);
+        let layout = r["layout"].as_str().unwrap().to_string();
+        let label = scale_text(&s, &layout);
+        let used = window(&s, &layout, k).3;
+        let n: f64 = label.strip_prefix("1:").unwrap_or_else(|| panic!("{typed:?} printed {label:?}")).parse().unwrap();
+        assert!((n - used).abs() < 1e-6 * n.max(1.0), "{typed:?}: the label says 1:{n} and the sheet is at 1:{used}");
+        let warned =
+            r["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "scale_changed_to_fit" && w["message"].as_str().unwrap().contains("1:N"));
+        assert!(warned, "{typed:?}: no warning in {:#?}", r["warnings"]);
+        assert_inside_window(&s, &layout, k, typed);
+    }
+    // Words with no digit are the engineer's own and stay as typed.
+    for typed in ["NTS", "As shown"] {
+        let mut s = Session::new();
+        let mut p = small();
+        p["titleBlock"] = json!({"scale": typed});
+        let r = draw(&mut s, &p);
+        assert_eq!(scale_text(&s, r["layout"].as_str().unwrap()), typed);
+    }
+}
+
+#[test]
+fn the_ladder_has_a_step_between_1_to_250_and_1_to_500() {
+    // A sheet whose content needs about 1:300 is not pushed to 1:500.
+    let mut s = Session::new();
+    let k = metres_scale(s.doc().unwrap().header.i64("INSUNITS", 0));
+    let r = draw(&mut s, &example());
+    let layout = r["layout"].as_str().unwrap().to_string();
+    let n = window(&s, &layout, k).3;
+    assert!([250.0, 300.0, 400.0].iter().any(|v| (v - n).abs() < 1e-6), "1:{n}");
+}
+
+/// A name that must never reach the file system, each tried in a folder of its own.
+#[test]
+fn export_names_that_could_leave_the_folder_or_name_a_device_are_refused() {
+    real_io();
+    let long = "n".repeat(101);
+    let bad = [
+        "../x",
+        "/tmp/craneye-x",
+        "a/b",
+        "a\\b",
+        "x\u{0}y",
+        "..",
+        ".",
+        ".hidden",
+        long.as_str(),
+        "x\u{202e}y",
+        "x\u{200b}y",
+        "CON",
+        "nul",
+        "Prn.txt",
+        "aux.pdf",
+        "COM1",
+        "lpt9.dxf",
+        "trail.",
+        "C:x",
+        "a*b",
+        "a?b",
+        "a|b",
+        "a\"b",
+        "a<b>",
+        "",
+    ];
+    for (i, name) in bad.iter().enumerate() {
+        let dir = scratch_folder(&format!("badname-{i}"));
+        let mut s = Session::new();
+        draw(&mut s, &small());
+        let e = s.execute("lift.plan.export", &json!({"name": name, "folder": dir.to_string_lossy()}));
+        assert!(e.is_err(), "{name:?} was accepted: {e:?}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{name:?} wrote something");
+        assert!(!dir.parent().unwrap().join("x").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    // Ordinary names, a number, dots inside, a name that only starts like a device, still work.
+    for (i, name) in ["plan-1.2", "Lift plan A3", "console", "COM0", "lpt", "ünïcode"].iter().enumerate() {
+        let dir = scratch_folder(&format!("goodname-{i}"));
+        let mut s = Session::new();
+        draw(&mut s, &small());
+        let r = s
+            .execute("lift.plan.export", &json!({"name": name, "formats": ["dxf"], "folder": dir.to_string_lossy()}))
+            .unwrap_or_else(|e| panic!("{name:?}: {e}"));
+        assert!(std::path::Path::new(r["files"][0]["path"].as_str().unwrap()).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Under the agent's folders an export writes inside the write folder and nowhere else.
+#[test]
+fn export_under_automation_roots_writes_only_inside_the_write_folder() {
+    use cadcraft_engine::file_access::{AutomationRoots, confine};
+    real_io();
+    let case = |tag: &str| {
+        let w = std::fs::canonicalize(scratch_folder(&format!("roots-{tag}-w"))).unwrap();
+        let out = std::fs::canonicalize(scratch_folder(&format!("roots-{tag}-out"))).unwrap();
+        let mut s = Session::new();
+        draw(&mut s, &small());
+        (w, out, s)
+    };
+    let count = |d: &std::path::Path| std::fs::read_dir(d).unwrap().count();
+    let go = |s: &mut Session, w: &std::path::Path, params: Value| {
+        let roots = AutomationRoots::new(None, Some(w)).unwrap();
+        confine(roots.as_ref(), || s.execute("lift.plan.export", &params))
+    };
+    // A folder outside, and one reached through "..".
+    let (w, out, mut s) = case("outside");
+    assert!(go(&mut s, &w, json!({"name": "p", "folder": out.to_string_lossy()})).is_err());
+    assert_eq!(count(&out), 0);
+    let up = w.join("..").join(out.file_name().unwrap());
+    assert!(go(&mut s, &w, json!({"name": "p", "folder": up.to_string_lossy()})).is_err());
+    assert_eq!(count(&out), 0);
+    // Inside: written.
+    let r = go(&mut s, &w, json!({"name": "p", "folder": w.to_string_lossy()})).unwrap();
+    assert_eq!(r["files"].as_array().unwrap().len(), 2, "the sheet and the DXF");
+    assert!(w.join("p.dxf").is_file());
+    #[cfg(unix)]
+    {
+        // A link to a folder outside, and a link to a file outside, with and without overwrite.
+        let (w, out, mut s) = case("linkdir");
+        std::os::unix::fs::symlink(&out, w.join("link")).unwrap();
+        assert!(go(&mut s, &w, json!({"name": "p", "folder": w.join("link").to_string_lossy()})).is_err());
+        assert_eq!(count(&out), 0);
+        for overwrite in [false, true] {
+            let (w, out, mut s) = case(&format!("linkfile-{overwrite}"));
+            std::fs::write(out.join("target.dxf"), b"mine").unwrap();
+            std::os::unix::fs::symlink(out.join("target.dxf"), w.join("p.dxf")).unwrap();
+            let e = go(&mut s, &w, json!({"name": "p", "formats": ["dxf"], "folder": w.to_string_lossy(), "overwrite": overwrite}));
+            assert!(e.is_err(), "overwrite {overwrite}: {e:?}");
+            assert_eq!(std::fs::read(out.join("target.dxf")).unwrap(), b"mine");
+        }
+    }
+    // With no write folder at all nothing is written anywhere.
+    let (_, out, mut s) = case("nowrite");
+    let roots = AutomationRoots::new(Some(&out), None).unwrap();
+    let e = confine(roots.as_ref(), || s.execute("lift.plan.export", &json!({"name": "p", "folder": out.to_string_lossy()})));
+    assert!(e.is_err());
+    assert_eq!(count(&out), 0);
+}
+
+#[test]
+fn an_export_says_the_disclaimer() {
+    real_io();
+    let mut s = Session::new();
+    draw(&mut s, &small());
+    let r = s.execute("lift.plan.export", &json!({"name": "x", "formats": ["dxf"]})).unwrap();
+    assert_eq!(r["disclaimer"], json!("Figures supplied by the engineer; not checked by Craneye."));
+}
+
+/// The fingerprint rounds numbers to a millionth: a float that re-reads a hair differently is not
+/// a change by hand, a real move is.
+#[test]
+fn a_float_that_re_reads_differently_is_not_a_hand_change_but_a_real_move_is() {
+    let mut s = Session::new();
+    let r = draw(&mut s, &small());
+    let crane = h(&r["handles"]["cranes"]["c1"]["lift"]["plan"]);
+    s.execute("move", &json!({"handles": [crane.hex()], "delta": [1e-9, 0.0]})).unwrap();
+    let again = draw(&mut s, &small());
+    assert_eq!(again["overwritten"], json!([]), "a move of a billionth is listed");
+    let crane = h(&again["handles"]["cranes"]["c1"]["lift"]["plan"]);
+    s.execute("move", &json!({"handles": [crane.hex()], "delta": [1e-3, 0.0]})).unwrap();
+    let third = draw(&mut s, &small());
+    assert!(third["overwritten"].as_array().unwrap().iter().any(|v| *v == json!(crane.hex())), "{}", third["overwritten"]);
 }

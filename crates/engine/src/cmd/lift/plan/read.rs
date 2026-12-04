@@ -60,7 +60,7 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 && let Some(f) = file
                 && differ(f, now)
             {
-                changed.push(json!({ "pointer": ptr(field), "file": f, "drawing": now }));
+                changed.push(json!({ "pointer": ptr(field), "stated": f, "drawing": now }));
             }
         };
         if lp.view == View::Plan {

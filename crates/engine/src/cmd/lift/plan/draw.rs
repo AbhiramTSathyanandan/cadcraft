@@ -845,10 +845,22 @@ impl Ctx<'_> {
                     }));
                     (format!("1:{fitting}"), sheet::paper_per_unit(fitting, k))
                 }
-                // Any other text (NTS) stays as typed; the drawing is fitted to the sheet.
-                None => {
+                // Words with no digit (NTS, As shown) stay as typed and the drawing is fitted to the
+                // sheet. Anything that reads as a scale but is not a usable 1:N (2:1, 1:200 (A3),
+                // 1:0, 50 %) would print a scale the drawing does not have: the sheet says the
+                // scale it is drawn at instead, and warns.
+                None if !t.chars().any(|c| c.is_ascii_digit()) => {
                     let s = ((area_w - 2.0 * sheet::FIT_MARGIN_MM) / cw.max(1e-12)).min((area_h - 2.0 * sheet::FIT_MARGIN_MM) / ch.max(1e-12));
                     (t.to_string(), s)
+                }
+                None => {
+                    let shown: String = t.chars().filter(|c| !c.is_control()).take(40).collect();
+                    self.warnings.push(json!({
+                        "code": "scale_changed_to_fit",
+                        "pointer": "/titleBlock/scale",
+                        "message": format!("the stated scale \"{shown}\" is not a scale of the form 1:N, so the sheet is drawn at 1:{fitting} and the title block says 1:{fitting}"),
+                    }));
+                    (format!("1:{fitting}"), sheet::paper_per_unit(fitting, k))
                 }
             },
             None => (format!("1:{fitting}"), sheet::paper_per_unit(fitting, k)),
