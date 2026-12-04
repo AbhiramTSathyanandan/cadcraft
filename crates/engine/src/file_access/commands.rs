@@ -578,11 +578,45 @@ pub const NO_FILES: &[&str] = &[
     "lift.plan.read",
 ];
 
-/// Why command `id` may not run here; `None` when it may. Without roots in force everything may.
+/// Commands a coding agent may never run (craneye), with why: they change what the person has
+/// (their undo history, their open drawings), run scripts or LISP, or open the settings.
+pub const AGENT_REFUSED: &[(&str, &str)] = &[
+    ("undo", "the undo history is the person's: they undo the agent's work from Agent activity"),
+    ("u", "the undo history is the person's: they undo the agent's work from Agent activity"),
+    ("redo", "the undo history is the person's"),
+    ("mredo", "the undo history is the person's"),
+    ("close", "the person's drawings are theirs to close"),
+    ("closeall", "the person's drawings are theirs to close"),
+    ("new", "the person's drawings are theirs: a coding agent works in the drawing that is open"),
+    ("document.switch", "the person chooses which drawing is open"),
+    ("script", "it runs a script from disk"),
+    ("lisp", "LISP is not available to a coding agent"),
+    ("appload", "it loads LISP from disk"),
+    ("options", "the settings are the person's"),
+    ("aliasedit", "the command aliases are the person's"),
+    ("reinit", "it reloads the person's aliases"),
+];
+
+/// Commands that write only through paths checked at the write (`check_write`), so a coding agent
+/// with no folder may start them: the check refuses every path it gives (craneye).
+pub const AGENT_CHECKED_INSIDE: &[&str] = &["lift.plan.export"];
+
+/// Why command `id` may not run here; `None` when it may. Without roots in force, and not as a
+/// coding agent, everything may.
 pub fn refusal(id: &str) -> Option<String> {
-    super::current()?;
+    let roots = super::current();
+    let agent = super::is_agent();
+    if roots.is_none() && !agent {
+        return None;
+    }
+    if agent && let Some((_, why)) = AGENT_REFUSED.iter().find(|(c, _)| *c == id) {
+        return Some(format!("not available to a coding agent: {why}"));
+    }
     if let Some((_, why)) = REFUSED.iter().find(|(c, _)| *c == id) {
         return Some(format!("automation command refused: {why}"));
+    }
+    if agent && roots.is_none() && FILES.contains(&id) && !AGENT_CHECKED_INSIDE.contains(&id) {
+        return Some(super::AGENT_NO_FILES.to_string());
     }
     if FILES.contains(&id) || NO_FILES.contains(&id) {
         return None;

@@ -89,6 +89,11 @@ fn refused(errors: &[Problem]) -> Value {
 }
 
 /// The plan the request names, or the only one drawn.
+/// Whether `name` is a plain name for `lift.plan.export`'s outputs.
+pub(crate) fn export_name_ok(name: &str) -> bool {
+    export::name_ok(name.trim())
+}
+
 pub(super) fn plan_id_arg(cmd: &str, s: &Session, p: &Value) -> Result<String> {
     let ids = store::plan_ids(s.doc()?);
     match p.get("planId") {

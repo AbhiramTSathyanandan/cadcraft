@@ -128,6 +128,38 @@ impl AutomationRoots {
 thread_local! {
     /// The roots in force on this thread.
     static ROOTS: RefCell<Option<Arc<AutomationRoots>>> = const { RefCell::new(None) };
+    /// This thread is running a coding agent's request (craneye: see [`agent`]).
+    static AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What a coding agent with no folder to work in is told when it reaches for a file.
+pub const AGENT_NO_FILES: &str = "a coding agent cannot reach files here: it has no folder to read from or write to (or this is a browser tab)";
+
+/// Puts the agent mode it replaced back when dropped (also when `f` panics).
+struct RestoreAgent(bool);
+
+impl Drop for RestoreAgent {
+    fn drop(&mut self) {
+        AGENT.with(|a| a.set(self.0));
+    }
+}
+
+/// Run `f` as a coding agent's request (craneye): inside `roots` when the person chose folders,
+/// and in the "agent" mode, in which
+/// - with no roots every file command, however it was typed, aliased or started, is refused after
+///   its name is resolved, and no path is read or written ([`check_read`], [`check_write`]);
+/// - with roots the same roots confine it as they do the headless server;
+/// - the commands an agent may never run (undo, close, new, scripts, LISP ...) are refused, and
+///   LISP does not start.
+pub fn agent<T>(roots: Option<&Arc<AutomationRoots>>, f: impl FnOnce() -> T) -> T {
+    let previous = AGENT.with(|a| a.replace(true));
+    let _restore = RestoreAgent(previous);
+    confine(roots, f)
+}
+
+/// Whether this thread is running a coding agent's request ([`agent`]).
+pub fn is_agent() -> bool {
+    AGENT.with(std::cell::Cell::get)
 }
 
 /// Puts the roots it replaced back when dropped (also when `f` panics).
@@ -152,14 +184,22 @@ pub fn current() -> Option<Arc<AutomationRoots>> {
     ROOTS.with(|r| r.borrow().clone())
 }
 
-/// May `path` be read here? Always, without roots in force.
+/// May `path` be read here? Always, without roots in force, unless a coding agent has no folder.
 pub fn check_read(path: impl AsRef<Path>) -> Result<(), String> {
-    current().map_or(Ok(()), |r| r.check(path, Access::Read))
+    match current() {
+        Some(r) => r.check(path, Access::Read),
+        None if is_agent() => Err(AGENT_NO_FILES.to_string()),
+        None => Ok(()),
+    }
 }
 
-/// May `path` be written here? Always, without roots in force.
+/// May `path` be written here? Always, without roots in force, unless a coding agent has no folder.
 pub fn check_write(path: impl AsRef<Path>) -> Result<(), String> {
-    current().map_or(Ok(()), |r| r.check(path, Access::Write))
+    match current() {
+        Some(r) => r.check(path, Access::Write),
+        None if is_agent() => Err(AGENT_NO_FILES.to_string()),
+        None => Ok(()),
+    }
 }
 
 /// `path` made absolute with its links followed; for a path that doesn't exist (yet), its nearest

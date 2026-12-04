@@ -153,9 +153,10 @@ fn agent_requests_cannot_drive_the_ui() {
         assert!(is_not_run(&reply), "{m}: {reply}");
         assert!(error_of(&reply).contains("not available to a coding agent"), "{m}: {reply}");
     }
-    // Escape is the one key a coding agent may press at the command line.
+    // Escape is the one key a coding agent may press at the command line, and only to cancel a
+    // command it started itself.
     assert!(is_not_run(&r.agent("cmdline.key", json!({"key": "enter"}))));
-    assert_eq!(r.agent("cmdline.key", json!({"key": "escape"}))["ok"], json!(true));
+    assert!(is_not_run(&r.agent("cmdline.key", json!({"key": "escape"}))), "there is no command of the agent's to cancel");
     // Commands that open the UI, sign out, change the agent's settings, or run LISP and scripts.
     for id in [
         "ui.open",
@@ -177,11 +178,27 @@ fn agent_requests_cannot_drive_the_ui() {
         let reply = r.exec(id, json!({}));
         assert!(is_not_run(&reply), "{id}: {reply}");
     }
-    // Typed lines get no way round it: underscore forms, other line breaks, LISP forms.
-    for text in ["_OPTIONS", "'options", "circle 0,0 1\r\noptions", "(command \"line\")", "line 0,0 1,1\u{85}script x", "x;lisp (+ 1 2)"] {
+    // Typed lines get no way round it: the engine refuses these after it has resolved the name, so
+    // no spelling starts them, and a LISP form does not run.
+    for text in [
+        "_OPTIONS",
+        "'options",
+        "-_options",
+        "circle 0,0 1\r\noptions",
+        "(command \"line\")",
+        "line 0,0 1,1\u{85}script x",
+        "x;lisp (+ 1 2)",
+        "(+ 1 2)",
+    ] {
         for m in ["cmdline.input", "cmdline.script"] {
-            let reply = r.agent(m, json!({"text": text}));
-            assert!(is_not_run(&reply), "{m} {text:?}: {reply}");
+            let mark = r.app().session.log_mark();
+            r.agent(m, json!({"text": text}));
+            let log = r.app().session.log_since(mark).join("\n").to_uppercase();
+            for started in ["COMMAND: OPTIONS", "COMMAND: SCRIPT", "COMMAND: LISP"] {
+                assert!(!log.contains(started), "{m} {text:?} started {started}: {log}");
+            }
+            assert!(r.app().ui.dialog.is_none(), "{m} {text:?} opened a dialog");
+            assert!(!log.lines().any(|l| l.trim() == "3"), "{m} {text:?} evaluated LISP");
         }
     }
     assert_eq!(ui_snapshot(&r), ui, "the UI state changed");
@@ -199,13 +216,25 @@ fn every_command_that_can_change_permissions_or_sign_out_is_refused_by_the_catal
         let power = words.iter().any(|w| id.contains(w)) || id.starts_with("ui.") || cadcraft_ui_egui::menus::is_ui_command(id);
         if power {
             seen += 1;
-            assert!(policy::id_refusal(id, policy::Via::Execute, false).is_some(), "{id} is not refused for a coding agent");
+            assert!(policy::id_refusal(id).is_some(), "{id} is not refused for a coding agent");
         }
     }
     assert!(seen > 20, "the catalogue check saw only {seen} commands");
-    // The always-refused list names commands that exist (a rename must not empty it).
-    for id in policy::ALWAYS_REFUSED {
+    // The engine's refused list names commands that exist (a rename must not empty it), and each is
+    // refused by id too.
+    for (id, _) in cadcraft_engine::file_access::commands::AGENT_REFUSED {
         assert!(cadcraft_engine::find_command(id).is_some(), "{id} is not a command any more");
+        assert!(policy::id_refusal(id).is_some(), "{id}");
+    }
+    // The commands asked about before a file is written are file commands.
+    for id in policy::WRITERS {
+        assert!(cadcraft_engine::file_access::commands::FILES.contains(id), "{id}");
+    }
+    // The read-only commands exist, change nothing (no undo step) and are not file commands that write.
+    for id in policy::READ_ONLY_COMMANDS {
+        let spec = cadcraft_engine::find_command(id).unwrap_or_else(|| panic!("{id} is not a command"));
+        assert!(!spec.undoable, "{id} records an undo step, so it is not read-only");
+        assert!(!policy::WRITERS.contains(id));
     }
 }
 
@@ -455,37 +484,64 @@ fn agent_file_access_is_confined_for_every_path_command() {
     }
 }
 
-#[test]
-fn on_the_web_a_file_command_is_refused_by_every_route() {
-    let mut r = web_rig();
+/// The ways a name can be dressed: the engine strips any mix of these in front of a command.
+const PREFIXES: [&str; 19] = ["", "_", ".", "-", "'", "-_", "_-", "-.", ".-", "_.", "._", "-_-", "-_.", "--", "__", "..", "'_", "'-", "'-_"];
+
+/// A request put straight to the policy (no frames), answered at once when it can be.
+fn direct(r: &mut Rig, method: &str, params: Value) -> Value {
+    let (req, pending) = ControlRequest::with_source(Source::Agent, method, params);
+    let ctx = egui::Context::default();
+    policy::dispatch(r.app_mut(), &ctx, req);
+    pending.try_reply().unwrap_or(json!({"pending": true}))
+}
+
+fn started(r: &Rig, mark: u64, id: &str) -> bool {
+    let want = format!("Command: {}", id.to_ascii_uppercase());
+    r.app().session.log_since(mark).iter().any(|l| l.eq_ignore_ascii_case(&want))
+}
+
+/// Every FILES id and alias, in every dress, typed as a line or a script, and by id: none starts or
+/// runs, and nothing changes. The engine refuses after it has resolved the name.
+fn no_file_command_starts(r: &mut Rig, what: &str) {
     let before = (r.entities(), r.depth(), r.app().session.docs.len());
-    let mut names: Vec<String> = Vec::new();
+    let mut names: Vec<(String, String)> = Vec::new();
     for spec in cadcraft_engine::command_specs() {
-        if cadcraft_engine::file_access::commands::FILES.contains(&spec.id) {
-            names.push(spec.id.to_string());
-            names.extend(spec.aliases.iter().map(|a| a.to_string()));
+        if cadcraft_engine::file_access::commands::FILES.contains(&spec.id)
+            && !cadcraft_engine::file_access::commands::AGENT_CHECKED_INSIDE.contains(&spec.id)
+        {
+            names.push((spec.id.to_string(), spec.id.to_string()));
+            names.extend(spec.aliases.iter().map(|a| (spec.id.to_string(), a.to_string())));
         }
     }
     assert!(names.len() > 60, "{} names", names.len());
-    for name in &names {
-        for spelled in [name.clone(), name.to_uppercase(), format!("_{name}"), format!(".{name}")] {
-            let params = json!({"path": "x.dxf", "folder": "x", "name": "x"});
-            let reply = r.exec(&spelled, params);
-            assert!(is_not_run(&reply), "engine.execute {spelled}: {reply}");
-        }
-        for text in [
-            format!("{name} x"),
-            format!("line 0,0 1,1\r{name} x"),
-            format!("line 0,0 1,1\n\n{name}"),
-            format!("zzz;{name}"),
-            format!("_{} x", name.to_uppercase()),
-        ] {
-            for m in ["cmdline.input", "cmdline.script"] {
-                let reply = r.agent(m, json!({"text": text}));
-                assert!(is_not_run(&reply), "{m} {text:?}: {reply}");
+    let mut bypasses = Vec::new();
+    for (id, name) in &names {
+        for prefix in PREFIXES {
+            for (i, method) in ["cmdline.input", "cmdline.script"].into_iter().enumerate() {
+                // The script form with a few dresses only: the engine reads both the same way.
+                if i == 1 && !matches!(prefix, "" | "-_" | "'") {
+                    continue;
+                }
+                let mark = r.app().session.log_mark();
+                direct(r, method, json!({"text": format!("{prefix}{name} x.dxf")}));
+                if started(r, mark, id) {
+                    bypasses.push(format!("{method} {prefix}{name}"));
+                }
+                r.app_mut().session.cancel();
             }
         }
+        // By id (an alias is no id: the engine does not know it).
+        let reply = direct(r, "engine.execute", json!({"command": name, "params": {"path": "x.dxf", "folder": "x", "name": "x"}}));
+        assert!(reply["ok"] != json!(true), "{what}: engine.execute {name}: {reply}");
     }
+    assert!(bypasses.is_empty(), "{what}: {} lines started a file command: {:?}", bypasses.len(), &bypasses[..bypasses.len().min(10)]);
+    assert_eq!(before, (r.entities(), r.depth(), r.app().session.docs.len()), "{what}: a refused request changed something");
+}
+
+#[test]
+fn on_the_web_no_file_command_starts_by_any_route_or_dress() {
+    let mut r = web_rig();
+    no_file_command_starts(&mut r, "web");
     for (m, p) in [
         ("app.open", json!({"path": "x.dxf"})),
         ("app.save", json!({"path": "x.dxf"})),
@@ -494,12 +550,44 @@ fn on_the_web_a_file_command_is_refused_by_every_route() {
         ("ui.screenshot", json!({"path": "x.png"})),
     ] {
         let reply = r.agent(m, p);
-        assert!(is_not_run(&reply) && error_of(&reply).contains("browser tab"), "{m}: {reply}");
+        assert!(is_not_run(&reply), "{m}: {reply}");
     }
-    assert_eq!(before, (r.entities(), r.depth(), r.app().session.docs.len()), "a refused request changed something");
     // What does not touch a path still works: the data comes back in the reply.
     assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 5}))["ok"], json!(true));
     assert_eq!(r.agent("ui.render", json!({"width": 64, "height": 64}))["ok"], json!(true));
+}
+
+#[test]
+fn on_the_desktop_with_no_folder_chosen_no_file_command_starts_either() {
+    io_hooks();
+    let mut r = rig();
+    r.exec("circle", json!({"center": [0, 0], "radius": 1}));
+    no_file_command_starts(&mut r, "desktop, no folder");
+}
+
+#[test]
+fn a_bare_system_variable_word_is_not_setvar_for_an_agent() {
+    let mut r = rig();
+    for text in ["savefilepath /tmp", "SAVEFILEPATH /tmp/x", "-_savefilepath /tmp", "dwgname", "orthomode 1", "TRUSTEDPATHS /", "TEMPPREFIX x"] {
+        let mark = r.app().session.log_mark();
+        direct(&mut r, "cmdline.input", json!({"text": text}));
+        assert!(!started(&r, mark, "setvar"), "{text:?} started SETVAR");
+        r.app_mut().session.cancel();
+    }
+}
+
+#[test]
+fn typed_lines_that_merely_contain_a_file_command_name_still_work() {
+    // W is the alias of WBLOCK and I of INSERT: as an option of ZOOM they are options.
+    let mut r = rig();
+    let reply = r.agent("cmdline.script", json!({"text": "circle 0,0 5\nzoom w -10,-10 10,10 \n"}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(r.entities(), 1);
+    // A text whose words are the names of file commands is just text.
+    let mut r = rig();
+    let reply = r.agent("cmdline.script", json!({"text": "TEXT 0,-10 5 0 PLATE open and w\n\n"}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(r.entities(), 1, "the text `PLATE open and w`");
 }
 
 #[test]
@@ -766,5 +854,382 @@ fn agent_windows_render_for_looking() {
         r.h.run_steps(3);
         r.app_mut().agent.settings.ask_before_save = true;
     }
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+// ---------- the security review of pair D ----------
+
+fn person_circle(r: &mut Rig, x: i32) {
+    assert_eq!(r.local("engine.execute", json!({"command": "circle", "params": {"center": [x, 0], "radius": 1}}))["ok"], json!(true));
+}
+
+fn queue(r: &mut Rig, method: &str, params: Value) -> cadcraft_ui_egui::PendingReply {
+    let (req, pending) = ControlRequest::with_source(Source::Agent, method, params);
+    r.tx.send(req).unwrap();
+    pending
+}
+
+#[test]
+fn a_locked_app_runs_nothing_that_was_queued_behind_a_question() {
+    io_hooks();
+    let w = folder("lock-queue");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let save = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    let circle = queue(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    let typed = queue(&mut r, "cmdline.input", json!({"text": "circle 5,5 1"}));
+    r.h.run_steps(4);
+    assert!(circle.try_reply().is_none() && typed.try_reply().is_none(), "they wait behind the question");
+    let n = r.entities();
+    r.app_mut().agent.locked = true;
+    r.h.run_steps(6);
+    for (what, p) in [("the save", &save), ("the circle", &circle), ("the typed line", &typed)] {
+        let reply = p.try_reply().unwrap_or_else(|| panic!("{what} was not answered"));
+        assert!(is_not_run(&reply) && error_of(&reply) == policy::LOCKED, "{what}: {reply}");
+    }
+    assert_eq!(r.entities(), n, "a queued request ran in a locked app");
+    assert!(!w.join("a.dxf").exists());
+    // Allow, with the app locked, runs nothing either.
+    r.app_mut().agent.locked = false;
+    let save = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    r.app_mut().agent.locked = true;
+    r.h.get_by_label("Allow").click();
+    r.h.run_steps(4);
+    assert!(is_not_run(&save.try_reply().unwrap()));
+    assert!(!w.join("b.dxf").exists());
+    // A typed line sent while locked does not run.
+    let reply = r.agent("cmdline.input", json!({"text": "circle 9,9 1"}));
+    assert!(is_not_run(&reply));
+    assert_eq!(r.entities(), n);
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn an_agent_cannot_touch_the_undo_history_or_close_drawings_also_when_read_only() {
+    for read_only in [false, true] {
+        let mut r = rig();
+        for x in 0..3 {
+            person_circle(&mut r, x * 5);
+        }
+        r.app_mut().session.open_drawing(Drawing::new_metric(), "Second", None);
+        r.app_mut().session.execute("document.switch", &json!({"index": 0})).unwrap();
+        r.app_mut().agent.settings.read_only = read_only;
+        let state = |r: &Rig| {
+            let st = r.app().session.state().unwrap();
+            (r.entities(), st.undo.len(), st.redo.len(), r.app().session.docs.len(), st.undo_ctl.control, r.app().session.state().unwrap().uid)
+        };
+        let before = state(&r);
+        for (id, params) in [
+            ("undo", json!({"count": 2})),
+            ("u", json!({})),
+            ("redo", json!({})),
+            ("mredo", json!({"all": true})),
+            ("undo", json!({"mode": "control", "control": "none"})),
+            ("undo", json!({"mode": "begin"})),
+            ("close", json!({})),
+            ("closeall", json!({})),
+            ("new", json!({})),
+            ("document.switch", json!({"index": 1})),
+        ] {
+            let reply = r.exec(id, params);
+            assert!(reply["ok"] != json!(true), "read_only={read_only}: {id} ran: {reply}");
+        }
+        for text in ["u", "undo", "close", "closeall", "-_u", "'undo", "new", "qnew"] {
+            direct(&mut r, "cmdline.input", json!({"text": text}));
+            r.app_mut().session.cancel();
+        }
+        assert_eq!(state(&r), before, "read_only={read_only}: the person's undo history or drawings changed");
+        assert!(r.app().ui.dialog.is_none() && r.app().closing.is_none());
+    }
+}
+
+#[test]
+fn read_only_runs_only_what_is_known_to_change_nothing() {
+    let mut r = rig();
+    person_circle(&mut r, 0);
+    r.app_mut().agent.settings.read_only = true;
+    let before = (r.entities(), r.depth());
+    // Noundo commands that still change the person's state are not "read-only".
+    for id in [
+        "select",
+        "selectall",
+        "erase.selection",
+        "zoom",
+        "regen",
+        "pasteclip",
+        "layout.set",
+        "setvar",
+        "ucs",
+        "view.set",
+        "document.switch",
+        "close",
+    ] {
+        let reply = r.exec(id, json!({}));
+        assert!(reply["ok"] != json!(true), "{id}: {reply}");
+    }
+    for id in policy::READ_ONLY_COMMANDS {
+        let reply = r.exec(id, json!({}));
+        assert!(reply["state"] != json!("not-run"), "{id} was refused in read-only mode: {reply}");
+    }
+    assert_eq!((r.entities(), r.depth()), before);
+}
+
+#[test]
+fn an_agent_never_meets_a_command_the_person_started() {
+    let mut r = rig();
+    r.local("cmdline.input", json!({"text": "line"}));
+    assert_eq!(r.app().session.running.as_ref().map(|x| x.id.as_str()), Some("line"));
+    let n = r.entities();
+    // No text into it, no new command that would cancel it, no Escape, nothing that opens a drawing.
+    for (m, p) in [
+        ("cmdline.input", json!({"text": "0,0"})),
+        ("cmdline.script", json!({"text": "0,0\n5,5\n\n"})),
+        ("cmdline.key", json!({"key": "escape"})),
+        ("engine.execute", json!({"command": "circle", "params": {"center": [3, 3], "radius": 1}})),
+    ] {
+        let reply = r.agent(m, p);
+        assert!(is_not_run(&reply) && error_of(&reply).contains("still running"), "{m}: {reply}");
+    }
+    assert_eq!(r.app().session.running.as_ref().map(|x| x.id.as_str()), Some("line"), "the person's LINE was cancelled");
+    assert_eq!(r.entities(), n);
+    // Reading goes on.
+    assert_eq!(r.agent("drawing.inspect", json!({}))["ok"], json!(true));
+    // A command the agent leaves running is its own: it may feed it and cancel it.
+    r.local("cmdline.key", json!({"key": "escape"}));
+    assert!(r.app().session.running.is_none());
+    assert_eq!(r.agent("cmdline.input", json!({"text": "line 0,0"}))["ok"], json!(true));
+    assert!(r.app().session.running.is_some());
+    assert_eq!(r.agent("cmdline.input", json!({"text": "5,5"}))["ok"], json!(true));
+    assert_eq!(r.agent("cmdline.key", json!({"key": "escape"}))["ok"], json!(true));
+    // A command the person starts after the agent's is not the agent's.
+    r.agent("cmdline.input", json!({"text": "line 0,0"}));
+    r.local("cmdline.key", json!({"key": "escape"}));
+    r.local("cmdline.input", json!({"text": "line"}));
+    assert_eq!(r.app().session.running.as_ref().map(|x| x.id.as_str()), Some("line"));
+    let reply = r.agent("cmdline.input", json!({"text": "0,0"}));
+    assert!(is_not_run(&reply), "{reply}");
+}
+
+#[test]
+fn undo_inside_a_request_cannot_split_it_into_several_steps() {
+    let mut r = rig();
+    person_circle(&mut r, 0);
+    let d0 = r.depth();
+    let reply =
+        r.agent("cmdline.script", json!({"text": "undo begin\ncircle 10,10 1\nundo end\ncircle 20,20 1\ncircle 30,30 1\nu\ncircle 40,40 1\n"}));
+    assert!(reply["ok"].is_boolean(), "{reply}");
+    assert!(r.depth() <= d0 + 1, "a request added {} steps", r.depth() - d0);
+    // The person's own steps are all still there.
+    assert!(r.entities() >= 1);
+}
+
+#[test]
+fn only_so_many_requests_wait_and_the_rest_are_told_so() {
+    io_hooks();
+    let w = folder("flood");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let pend: Vec<_> = (0..300)
+        .map(|i| queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join(format!("f{i}.dxf")).to_string_lossy()}})))
+        .collect();
+    r.h.run_steps(6);
+    assert!(r.app().agent.ask.waiting.len() <= cadcraft_ui_egui::agent_ui::ask::MAX_WAITING);
+    // Each reply is read once.
+    let mut replies: Vec<Option<Value>> = pend.iter().map(|p| p.try_reply()).collect();
+    let busy = replies.iter().flatten().filter(|v| is_not_run(v) && error_of(v).contains("too many requests")).count();
+    assert!(busy >= 280, "only {busy} were told");
+    // Switching the agent off answers the question and everything behind it at once.
+    r.app_mut().agent.settings.enabled = false;
+    r.h.run_steps(4);
+    let waiting = r.app().agent.ask.waiting.len();
+    assert_eq!((waiting, r.app().agent.ask.pending.is_some()), (0, false), "the queue was not answered");
+    for (i, p) in pend.iter().enumerate() {
+        if replies[i].is_none()
+            && let Some(v) = p.try_reply()
+        {
+            replies[i] = Some(v);
+        }
+        let v = replies[i].clone().unwrap_or_else(|| panic!("request {i} was never answered"));
+        assert!(is_not_run(&v), "{i}: {v}");
+    }
+    assert!(std::fs::read_dir(&w).unwrap().next().is_none(), "something was written");
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn a_request_that_waited_past_its_callers_patience_is_not_run_late() {
+    io_hooks();
+    let w = folder("waited");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    r.app_mut().agent.ask.deadline_ms = 40.0;
+    let save = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(3);
+    let circle = queue(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    r.h.run_steps(3);
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    r.h.run_steps(4);
+    assert!(is_not_run(&save.try_reply().unwrap()));
+    let late = circle.try_reply().expect("answered");
+    assert!(is_not_run(&late) && error_of(&late).contains("waited too long"), "{late}");
+    assert_eq!(r.entities(), 0, "it ran late");
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn the_question_names_real_files_in_a_real_folder_and_is_not_asked_for_nonsense() {
+    io_hooks();
+    let (w, outside) = (folder("modal-w"), folder("modal-out"));
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let plan = json!({"format": "craneye-lift-plan", "version": 1, "id": "p", "units": {"length": "m", "angle": "deg"},
+        "cranes": [{"id": "c1", "type": "allTerrain", "position": {"at": [0.0, 0.0]}}],
+        "stages": [{"id": "s", "cranes": [{"crane": "c1", "pose": {"slewDeg": 90, "boomAngleDeg": 60}}]}]});
+    r.exec("lift.plan.draw", json!({"plan": plan}));
+    // A name with a newline and a direction mark, and a folder outside: refused, never asked.
+    for (name, folder) in [
+        ("harmless\nNothing leaves your computer\u{202e}fdp.exe", w.to_string_lossy().into_owned()),
+        ("ok", outside.to_string_lossy().into_owned()),
+        ("ok", w.join("..").join(outside.file_name().unwrap()).to_string_lossy().into_owned()),
+        ("../x", w.to_string_lossy().into_owned()),
+    ] {
+        let reply = r.exec("lift.plan.export", json!({"name": name, "folder": folder}));
+        assert!(is_not_run(&reply), "{name:?} {folder}: {reply}");
+        assert!(!ask_visible(&r), "{name:?} {folder}: the person was asked");
+    }
+    // A good one: the question lists the real file names, with their extensions, and the folder.
+    let pending = send_pending(
+        &mut r,
+        "engine.execute",
+        json!({"command": "lift.plan.export", "params": {"name": "pier4", "folder": w.to_string_lossy(), "formats": ["pdf", "dxf"]}}),
+    );
+    assert!(ask_visible(&r));
+    assert!(r.h.query_by_label_contains("pier4.pdf").is_some() && r.h.query_by_label_contains("pier4.dxf").is_some());
+    assert!(r.h.query_by_label_contains(&w.display().to_string()).is_some(), "the resolved folder is shown");
+    r.h.get_by_label("Deny").click();
+    r.h.run_steps(3);
+    assert!(is_not_run(&pending.try_reply().unwrap()));
+    // A file command that is no file written (a system variable, a layout) asks nothing.
+    let reply = r.exec("setvar", json!({"name": "ORTHOMODE", "value": 1}));
+    assert!(!ask_visible(&r), "{reply}");
+    for d in [&w, &outside] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn text_an_agent_supplies_is_made_safe_to_show() {
+    let s = policy::shown("a\nb\u{202e}c\u{0}d\u{200b}e");
+    assert!(!s.contains(['\n', '\u{202e}', '\u{0}', '\u{200b}']), "{s:?}");
+    assert!(policy::shown(&"x".repeat(500)).chars().count() <= 121);
+}
+
+#[test]
+fn no_request_leaves_a_dialog_open_by_any_name() {
+    let mut r = rig();
+    let mut names: Vec<String> = Vec::new();
+    for spec in cadcraft_engine::command_specs() {
+        names.push(spec.id.to_string());
+        names.extend(spec.aliases.iter().map(|a| a.to_string()));
+    }
+    names.extend(cadcraft_ui_egui::menus::UI_COMMANDS.iter().map(|c| c.0.to_string()));
+    names.extend(["quit", "exit", "qq", "signout", "logout", "account", "agent", "connect"].map(String::from));
+    names.sort();
+    names.dedup();
+    let mut changed = Vec::new();
+    for n in &names {
+        for (m, p) in [("cmdline.input", json!({"text": n})), ("engine.execute", json!({"command": n, "params": {}}))] {
+            let docs = r.app().session.docs.len();
+            direct(&mut r, m, p);
+            r.app_mut().session.cancel();
+            let a = r.app();
+            if a.ui.dialog.is_some() || a.quit_requested || a.closing.is_some() || a.session.docs.len() != docs {
+                changed.push(format!(
+                    "{m} {n}: dialog {:?} quit {} closing {} docs {}->{}",
+                    a.ui.dialog,
+                    a.quit_requested,
+                    a.closing.is_some(),
+                    docs,
+                    a.session.docs.len()
+                ));
+                let a = r.app_mut();
+                a.ui.dialog = None;
+                a.quit_requested = false;
+                a.closing = None;
+                while a.session.docs.is_empty() {
+                    a.session.open_drawing(Drawing::new_metric(), "again", None);
+                }
+            }
+        }
+    }
+    assert!(changed.is_empty(), "{} names changed the person's screen: {:?}", changed.len(), &changed[..changed.len().min(8)]);
+    assert!(names.len() > 500);
+}
+
+#[test]
+fn while_the_switch_is_off_hello_tells_nothing_about_the_person() {
+    let mut r = rig();
+    r.app_mut().agent.identity = cadcraft_ui_egui::agent_ui::Identity {
+        stage: "dev".into(),
+        email: Some("a@example.com".into()),
+        workspace: Some("Workspace".into()),
+        role: Some("owner".into()),
+    };
+    let w = folder("hello-off");
+    with_folders(&mut r, None, Some(&w));
+    r.app_mut().agent.settings.enabled = false;
+    for method in ["agent.hello", "agent.state"] {
+        let text = r.agent(method, json!({})).to_string();
+        for secret in ["a@example.com", "Workspace", "owner", "hello-off"] {
+            assert!(!text.contains(secret), "{method} told {secret}: {text}");
+        }
+    }
+    assert_eq!(r.agent("agent.hello", json!({}))["result"]["agentEnabled"], json!(false));
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn undo_everything_follows_the_persons_own_undo_and_redo() {
+    let mut r = rig();
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 1}))["ok"], json!(true));
+    person_circle(&mut r, 5);
+    // The person undoes their own circle and then the agent's: nothing of the agent's is left.
+    r.app_mut().session.undo().unwrap();
+    r.app_mut().session.undo().unwrap();
+    assert!(activity::plan_undo_all(r.app()).is_none());
+    // Redo brings the agent's step back, and the question is about it alone.
+    r.app_mut().session.redo().unwrap();
+    let plan = activity::plan_undo_all(r.app()).expect("the agent's step is back");
+    assert_eq!((plan.steps, plan.own.len()), (1, 0));
+    // A new agent step after the person's undo, then the person's step on top.
+    assert_eq!(r.exec("circle", json!({"center": [9, 9], "radius": 1}))["ok"], json!(true));
+    person_circle(&mut r, 20);
+    let plan = activity::plan_undo_all(r.app()).unwrap();
+    assert_eq!((plan.steps, plan.own.len()), (3, 1), "{plan:?}");
+}
+
+#[test]
+fn the_activity_log_of_a_failed_request_holds_no_text_the_agent_supplied() {
+    let mut r = rig();
+    let secret = "Capacity 31.0 t of the very secret crane";
+    r.exec(secret, json!({"text": secret}));
+    r.agent("cmdline.input", json!({"text": format!("{secret} 1,2")}));
+    r.exec("circle", json!({"center": [0, 0], "radius": -1, "label": secret}));
+    let log: String = r.app().agent.activity.entries().map(|e| e.to_json().to_string()).collect::<Vec<_>>().join("\n");
+    assert!(!log.contains("secret") && !log.contains("31.0"), "{log}");
+    assert!(r.app().agent.activity.len() >= 3);
+}
+
+#[test]
+fn a_screenshot_path_is_not_taken_from_an_agent() {
+    let mut r = rig();
+    let w = folder("shot");
+    with_folders(&mut r, None, Some(&w));
+    let reply = r.agent("ui.screenshot", json!({"path": w.join("s.png").to_string_lossy()}));
+    assert!(is_not_run(&reply) && error_of(&reply).contains("ui.render"), "{reply}");
     let _ = std::fs::remove_dir_all(&w);
 }

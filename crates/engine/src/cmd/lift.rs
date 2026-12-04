@@ -20,6 +20,12 @@ mod grip;
 mod parts;
 mod place;
 mod plan;
+
+/// Whether `name` is a plain name for `lift.plan.export`'s outputs (what a coding agent is asked
+/// about before the engine would refuse it).
+pub(crate) fn plan_export_name_ok(name: &str) -> bool {
+    plan::export_name_ok(name)
+}
 mod radius;
 mod rig;
 mod titleblock;

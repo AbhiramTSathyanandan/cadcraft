@@ -58,11 +58,25 @@ pub struct Agent {
     pub activity: activity::Log,
     pub ask: ask::State,
     pub panel: activity::Panel,
+    /// The command running now is one the agent started: the session's `commands_started` at that
+    /// moment. The agent never types into, or cancels, a command that is not its own.
+    pub owned_command: Option<u64>,
 }
 
 /// `agent.hello`: what answers, and what an agent may do.
 pub fn hello(app: &CadApp) -> Value {
     let a = &app.agent;
+    // While the agent switch is off, who is signed in and where the folders are is not told.
+    if !a.settings.enabled {
+        return json!({
+            "product": "Craneye CAD",
+            "version": env!("CARGO_PKG_VERSION"),
+            "stage": a.identity.stage,
+            "signedIn": true,
+            "locked": a.locked,
+            "agentEnabled": false,
+        });
+    }
     let folder = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
     json!({
         "product": "Craneye CAD",

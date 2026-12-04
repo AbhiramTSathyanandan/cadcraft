@@ -2,11 +2,12 @@
 //!
 //! The log keeps the last 500 requests of the session, in memory only: when, which drawing, which
 //! tool and command, whether it worked, a short summary (counts and ids, never a file's contents
-//! or a figure) and the undo depth after it. Per drawing it also keeps where the agent's first
-//! step began, so "Undo everything the agent did" can go back there in one action, and one redo
-//! brings it all back.
+//! or a figure) and the undo depth after it. Where the agent's first step in a drawing stands is
+//! read from the drawing's undo list (the steps carry its label), so the person's own undo and redo
+//! cannot make it stale; "Undo everything the agent did" goes back there in one action.
+//! One redo brings it all back.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use egui::RichText;
 use serde_json::{Value, json};
@@ -52,8 +53,6 @@ impl Entry {
 #[derive(Default)]
 pub struct Log {
     entries: VecDeque<Entry>,
-    /// Per drawing: the undo depth before the agent's first step in it.
-    first: HashMap<u64, usize>,
 }
 
 impl Log {
@@ -79,11 +78,6 @@ impl Log {
     /// The entries of one drawing.
     pub fn of(&self, uid: u64) -> Vec<&Entry> {
         self.entries.iter().filter(|e| e.uid == uid).collect()
-    }
-
-    /// The agent's first step in drawing `uid` began at undo depth `depth` (kept if there is one).
-    pub fn note_first_step(&mut self, uid: u64, depth: usize) {
-        self.first.entry(uid).or_insert(depth);
     }
 
     /// The log as text for the clipboard.
@@ -114,10 +108,17 @@ pub struct Panel {
     pub focus_cancel: bool,
 }
 
+/// Where the agent's first undo step still in the active drawing stands: the first step of the
+/// undo list that carries the agent's label. Found from the list itself, so the person's own
+/// undo and redo, and a list that was cut short, cannot make it stale.
+fn first_agent_step(st: &cadcraft_engine::DocState) -> Option<usize> {
+    st.undo.iter().position(|s| s.label.starts_with(STEP_PREFIX))
+}
+
 /// What undoing everything would do in the active drawing; `None` when the agent has no step left.
 pub fn plan_undo_all(app: &CadApp) -> Option<UndoAll> {
     let st = app.session.state().ok()?;
-    let first = (*app.agent.activity.first.get(&st.uid)?).min(st.undo.len());
+    let first = first_agent_step(st)?;
     let steps = st.undo.len().checked_sub(first).filter(|n| *n > 0)?;
     let own = st.undo.iter().skip(first).filter(|s| !s.label.starts_with(STEP_PREFIX)).map(|s| s.label.clone()).collect();
     Some(UndoAll { steps, own })
@@ -142,7 +143,6 @@ pub fn undo_all(app: &mut CadApp) -> Result<usize, String> {
             st.redo.push(first);
         }
     }
-    app.agent.activity.first.remove(&uid);
     super::policy::log(app, "undo everything", None, true, format!("undid {} steps", plan.steps));
     Ok(plan.steps)
 }

@@ -29,6 +29,11 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad(EXPORT, "`overwrite` must be true or false")),
     };
 
+    // craneye: where the paths are not checked (a browser tab has no file to check), a coding agent
+    // with no folder gets the bytes in the reply and nothing is written.
+    if folder.is_some() && crate::file_access::is_agent() && crate::file_access::current().is_none() {
+        return Err(bad(EXPORT, crate::file_access::AGENT_NO_FILES));
+    }
     // What to write: (format, sheet, file name, command, params).
     let d = s.doc()?;
     let mut jobs: Vec<(&str, Option<String>, String, &str, Value)> = Vec::new();
@@ -114,15 +119,22 @@ fn formats(p: &Value) -> Result<Vec<&'static str>> {
     Ok(out)
 }
 
-/// A plain name for the outputs: no folder, no extension to guess at.
-fn name(p: &Value) -> Result<String> {
-    let n = p.get("name").and_then(Value::as_str).ok_or_else(|| bad(EXPORT, "`name` is required: the name of the output files, without a folder"))?;
-    let n = n.trim();
+/// Whether `n` (as it stands, trimmed) is a plain name for the outputs: no folder, no leading or
+/// trailing dot, no direction marks, none of the characters a file name cannot hold, and not a
+/// reserved device name.
+pub(crate) fn name_ok(n: &str) -> bool {
     let stem = n.split('.').next().unwrap_or(n).trim_end().to_ascii_uppercase();
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.ends_with(|c: char| c.is_ascii_digit() && c != '0'));
     let odd = |c: char| c.is_control() || is_direction_mark(c) || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
-    if n.is_empty() || n.chars().count() > 100 || n.starts_with('.') || n.ends_with(['.', ' ']) || device || n.chars().any(odd) {
+    !(n.is_empty() || n.chars().count() > 100 || n.starts_with('.') || n.ends_with(['.', ' ']) || device || n.chars().any(odd))
+}
+
+/// A plain name for the outputs: no folder, no extension to guess at.
+fn name(p: &Value) -> Result<String> {
+    let n = p.get("name").and_then(Value::as_str).ok_or_else(|| bad(EXPORT, "`name` is required: the name of the output files, without a folder"))?;
+    let n = n.trim();
+    if !name_ok(n) {
         return Err(bad(
             EXPORT,
             "`name` must be a plain file name of up to 100 characters: no folders, no leading or trailing dot, no direction marks, none of / \\ : * ? \" < > |, and not a reserved device name (CON, NUL, PRN, AUX, COM1, LPT1 ...)",

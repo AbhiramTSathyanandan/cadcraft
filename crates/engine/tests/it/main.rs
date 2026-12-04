@@ -1,3 +1,4 @@
+mod agent_mode; // craneye: the engine's agent mode
 mod angle_prompts;
 mod angle_settings;
 mod annotate_options;

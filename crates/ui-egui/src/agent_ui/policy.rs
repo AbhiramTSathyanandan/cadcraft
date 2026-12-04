@@ -1,28 +1,30 @@
 //! What a coding agent's request may do, in this order (Craneye's own file):
 //!
-//! 1. the app is locked: refused, `state: "not-run"` (for every source, see [`locked_reply`]);
+//! 1. the app is locked: refused, `state: "not-run"` (for every source and for every request that
+//!    was held, see [`locked_reply`]);
 //! 2. the agent switch is off: refused;
 //! 3. the method is not on the list an agent may use (no UI input, no `ui.set`, no menus, no quit),
-//!    or it names a command an agent may not run (the UI commands, anything that changes the
-//!    agent's own permissions or signs out, anything that runs LISP or a script, the dialogs);
-//! 4. read-only: only commands that change nothing, no file written;
-//! 5. a UNDO group the person opened is still open: refused;
-//! 6. files: on the web nothing is reached by path (the browser tab's agent policy is the only
-//!    confinement there is, so every command that takes a path is refused, by any route: execute,
-//!    command line or script, by id, alias, underscore form or any line break); on the desktop the
-//!    request runs inside the folders the person chose and a request that needs files with none
-//!    chosen is refused;
+//!    or it names a UI command or one that changes the agent's own permissions or signs out;
+//! 4. read-only: only the methods and commands on the allow-lists of what changes nothing;
+//! 5. a UNDO group the person opened is still open, or a command the person started is still
+//!    running: refused (the agent never feeds text to, or cancels, what the person is doing);
+//! 6. files: the request runs in the engine's agent mode ([`cadcraft_engine::file_access::agent`]):
+//!    with folders chosen inside them, and with none every file command is refused by the engine
+//!    after it has resolved the command's name, however it was typed, aliased or started. The
+//!    friendly refusals here only say it sooner;
 //! 7. ask before saving: a request that writes a file waits for the person's answer;
 //! 8. the request is one undo step labelled "Agent: <tool or command>", also when it fails (then
-//!    nothing is left and there is no step);
-//! 9. it is entered in the activity log.
+//!    nothing is left and there is no step), and a request that opens a dialog is undone;
+//! 9. it is entered in the activity log, which holds ids and counts only.
 //!
-//! A refusal is a reply with `state: "not-run"`: the request did nothing and can be sent again.
+//! The commands an agent may never run (undo, close, new, scripts, LISP, the settings) are refused
+//! by the engine's agent mode too, so no typed spelling reaches them. A refusal is a reply with
+//! `state: "not-run"`: the request did nothing and can be sent again.
 
 use std::sync::Arc;
 
 use cadcraft_engine::file_access::commands as classes;
-use cadcraft_engine::file_access::{Access, AutomationRoots, confine};
+use cadcraft_engine::file_access::{self, Access, AutomationRoots};
 use serde_json::{Value, json};
 
 use super::activity::Entry;
@@ -37,6 +39,10 @@ pub const OPEN_GROUP: &str = "finish the open UNDO group in Craneye CAD first";
 pub const NO_FOLDERS: &str = "Choose a folder for the agent in Connect a coding agent";
 pub const WEB_NO_FILES: &str = "this copy of Craneye CAD runs in a browser tab, where a coding agent cannot reach files by path";
 pub const READ_ONLY: &str = "Craneye CAD is set to read-only for the coding agent";
+pub const PERSON_RUNNING: &str = "a command you started is still running in Craneye CAD: finish or cancel it first";
+pub const BUSY: &str = "too many requests are waiting for an answer in Craneye CAD: try again in a moment";
+pub const WAITED: &str = "waited too long for an answer in Craneye CAD";
+pub const OPENED_DIALOG: &str = "that would open a dialog in Craneye CAD, which is not available to a coding agent";
 
 /// The methods a coding agent may call.
 pub const ALLOWED: &[&str] = &[
@@ -61,8 +67,9 @@ pub const ALLOWED: &[&str] = &[
 /// Answered whatever the agent switch says, so a launcher can tell the person why it is refused.
 const EXEMPT: &[&str] = &["agent.hello", "agent.state", "ping", "control.methods"];
 
-/// Methods that change nothing, allowed in read-only mode.
-const READS: &[&str] = &[
+/// The methods that change nothing: the whole of what read-only mode allows (with the commands
+/// of [`READ_ONLY_COMMANDS`] through `engine.execute`).
+const READ_METHODS: &[&str] = &[
     "cmdline.state",
     "engine.commands",
     "drawing.inspect",
@@ -73,33 +80,51 @@ const READS: &[&str] = &[
     "agent.state",
     "ping",
     "control.methods",
-    "cmdline.key",
-    "app.open",
 ];
 
-/// Commands no agent may run, whatever they are asked: they run LISP or scripts that load files
-/// from disk, open the settings, or change what a typed name means.
-pub const ALWAYS_REFUSED: &[&str] = &["script", "lisp", "appload", "options", "aliasedit", "reinit"];
+/// The commands known to change nothing in the drawing, the only ones read-only mode runs.
+pub const READ_ONLY_COMMANDS: &[&str] = &[
+    "entities",
+    "texts",
+    "list",
+    "dist",
+    "area",
+    "id",
+    "status",
+    "time",
+    "properties.describe",
+    "massprop",
+    "getvar",
+    "sysvars",
+    "blocks.list",
+    "drawing.inspect",
+    "lift.inspect",
+    "lift.plan.validate",
+    "lift.plan.read",
+    "lift.plan.checks",
+];
 
 /// Words in a command id that mean it touches the agent's permissions or the sign-in.
 const POWER_WORDS: &[&str] = &["agent", "signout", "sign-out", "signin", "sign-in", "account", "permission", "options"];
 
-/// File commands that only read what they are given; every other command of the file class writes.
-const READERS: &[&str] = &[
-    "open",
-    "import",
-    "insert",
-    "minsert",
-    "attach",
-    "image",
-    "imageattach",
-    "xattach",
-    "pdfimport",
-    "blocklibimport",
-    "whohas",
-    "-xref",
-    "xref",
-    "xopen",
+/// File commands that write a file the person is asked about first (the others of the file class
+/// read, or change a setting; under folders they are confined, and none of them is a file written).
+pub const WRITERS: &[&str] = &[
+    "export",
+    "exportpdf",
+    "plot",
+    "publish",
+    "pdfbook",
+    "saveas",
+    "qsave",
+    "wblock",
+    "-wblock",
+    "layout.saveas",
+    "tableexport",
+    "dataextraction",
+    "eattext",
+    "compareexport",
+    "lift.plan.export",
 ];
 
 /// A reply that says the request did nothing and can be sent again.
@@ -117,7 +142,7 @@ pub fn locked_reply(app: &CadApp) -> Option<Value> {
 pub struct Plan {
     /// The method, as the log shows it.
     pub tool: String,
-    /// The command it runs, when it runs one.
+    /// The command it runs, when it is one the engine knows (never the agent's own text).
     pub command: Option<String>,
     /// The undo step's label.
     pub label: String,
@@ -125,97 +150,52 @@ pub struct Plan {
     pub files: bool,
     /// Whether it changes the drawing (undoable commands, typed lines).
     pub changes: bool,
+    /// Whether it uses the command line or the open drawings (and so must not meet the person's own
+    /// command).
+    pub session: bool,
     /// Whether it writes a file, and which.
     pub write: Option<Write>,
     /// Paths the request gives that the folders must hold, with how they are used.
     pub paths: Vec<(String, Access)>,
 }
 
-/// A file a request would write, for the question asked first.
+/// A file a request would write, for the question asked first: what the person reads, made safe.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Write {
-    pub name: String,
+    /// The names of the files, as they will be written.
+    pub names: String,
+    /// The folder, as the file system names it when it can.
     pub folder: String,
 }
 
-/// Whether `id` is of the file class and writes (every file command but the readers).
-pub fn is_writer(id: &str) -> bool {
-    classes::FILES.contains(&id) && !READERS.contains(&id)
-}
-
-/// How a name reaches a command: by `engine.execute`, or typed in a line or script.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Via {
-    Execute,
-    Text,
-}
-
-/// The spellings a typed name can take: as typed, without the marks that stand before a command
-/// (`_OPEN`, `'OPEN`, `.OPEN`), and as the Latin keys of a Greek-layout name.
-fn spellings(name: &str) -> Vec<String> {
-    let lower = name.trim().to_lowercase();
-    let bare = lower.trim_start_matches(['_', '.', '\'']).to_string();
-    let mut v = vec![lower, bare.clone(), bare.trim_start_matches('-').to_string()];
-    if let Some(latin) = cadcraft_engine::keyboard::latin_keys(&bare) {
-        v.push(latin);
+/// Text an agent supplied, made safe to show: no control or direction characters, no newlines,
+/// and not longer than a line.
+pub fn shown(s: &str) -> String {
+    let mut out: String = s
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2028}' | '\u{2029}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}') { '?' } else { c })
+        .take(120)
+        .collect();
+    if s.chars().count() > 120 {
+        out.push('…');
     }
-    v.retain(|s| !s.is_empty());
-    v.dedup();
-    v
+    out
 }
 
-/// Why command `id` (already resolved) may not be run by an agent this way; `None` when it may.
-pub fn id_refusal(id: &str, via: Via, web: bool) -> Option<String> {
+/// Whether `id` is a file command that writes a file (the person is asked first).
+pub fn is_writer(id: &str) -> bool {
+    WRITERS.contains(&id)
+}
+
+/// Why a command the engine runs by exact id may not be run by an agent; `None` when it may. The
+/// engine's agent mode refuses the rest (file commands, undo, close ...) after its own resolution.
+pub fn id_refusal(id: &str) -> Option<String> {
     let power = POWER_WORDS.iter().any(|w| id.contains(w));
-    if id.starts_with("ui.")
-        || crate::menus::is_ui_command(id)
-        || power
-        || ALWAYS_REFUSED.contains(&id)
-        || classes::REFUSED.iter().any(|(c, _)| *c == id)
-    {
+    if id.starts_with("ui.") || crate::menus::is_ui_command(id) || power {
         return Some(format!("{id} is {NOT_AVAILABLE}"));
     }
-    if classes::FILES.contains(&id) {
-        if web {
-            return Some(format!("{id}: {WEB_NO_FILES}"));
-        }
-        if via == Via::Text {
-            return Some(format!(
-                "{id} reads or writes files: a coding agent runs it with engine.execute, app.open or app.save, which keep to the chosen folders"
-            ));
-        }
-    }
-    None
-}
-
-/// Why the name (or alias, however spelled) `name` may not be run by an agent this way.
-pub fn name_refusal(name: &str, via: Via, web: bool) -> Option<String> {
-    for s in spellings(name) {
-        let mut ids = vec![s.clone(), cadcraft_engine::cmd::resolve_alias(&s)];
-        ids.extend(cadcraft_engine::cmd::file::user_alias_command(&s));
-        for id in ids {
-            if let Some(why) = id_refusal(&id, via, web) {
-                return Some(why);
-            }
-        }
-    }
-    None
-}
-
-/// Why typed text (a line or a script) may not be run by an agent. Every word of it is looked at,
-/// not just the first: in a script the words after a finished command are commands again, and a
-/// line break is any of `\n`, `\r`, or a semicolon. A word that begins a LISP form is refused too.
-pub fn text_refusal(text: &str, web: bool) -> Option<String> {
-    for word in text.split(|c: char| c.is_whitespace() || c == ';' || c == '\u{0085}' || c == '\u{2028}' || c == '\u{2029}') {
-        if word.starts_with('(') || (word.starts_with('!') && word.len() > 1 && word.contains('(')) {
-            return Some(format!("LISP is {NOT_AVAILABLE}"));
-        }
-        if word.is_empty() {
-            continue;
-        }
-        if let Some(why) = name_refusal(word, Via::Text, web) {
-            return Some(why);
-        }
+    if let Some((_, why)) = classes::AGENT_REFUSED.iter().find(|(c, _)| *c == id) {
+        return Some(format!("{id} is {NOT_AVAILABLE}: {why}"));
     }
     None
 }
@@ -226,13 +206,31 @@ fn path_param(p: &Value) -> Option<String> {
 
 fn split_path(path: &str) -> Write {
     let p = std::path::Path::new(path);
+    let folder = p.parent().filter(|f| !f.as_os_str().is_empty());
+    let resolved = folder.and_then(|f| std::fs::canonicalize(f).ok()).or_else(|| folder.map(std::path::Path::to_path_buf));
     Write {
-        name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string()),
-        folder: p.parent().map(|f| f.display().to_string()).filter(|f| !f.is_empty()).unwrap_or_else(|| "the current folder".into()),
+        names: shown(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())),
+        folder: shown(&resolved.map(|f| f.display().to_string()).unwrap_or_else(|| "the current folder".into())),
     }
 }
 
-/// What request `req` will do, or why it may not be done (steps 2 to 4 of the policy).
+/// The files `lift.plan.export` would write, as named in the question: the sheet and its data
+/// sheet, the drawing.
+fn export_files(name: &str, formats: &[String]) -> Vec<String> {
+    let mut v = Vec::new();
+    for f in formats {
+        match f.as_str() {
+            "pdf" => {
+                v.push(format!("{name}.pdf"));
+                v.push(format!("{name}-lift-data.pdf"));
+            }
+            other => v.push(format!("{name}.{other}")),
+        }
+    }
+    v
+}
+
+/// What request `req` will do, or why it may not be done (steps 2 to 5 of the policy).
 pub fn classify(app: &CadApp, req: &ControlRequest) -> Result<Plan, String> {
     let (m, p) = (req.method.as_str(), &req.params);
     if !ALLOWED.contains(&m) {
@@ -243,93 +241,135 @@ pub fn classify(app: &CadApp, req: &ControlRequest) -> Result<Plan, String> {
     }
     let web = app.services.no_file_system;
     let mut plan = Plan { tool: m.to_string(), label: format!("Agent: {m}"), ..Plan::default() };
+    let mut read_only_command = false;
     match m {
         "engine.execute" => {
             let raw = p.get("command").or_else(|| p.get("id")).and_then(Value::as_str).ok_or("missing `command`")?;
-            let id = cadcraft_engine::cmd::resolve_alias(raw.trim().to_lowercase().trim_start_matches(['_', '.', '\'']));
-            // The one file-class command that can do its work without a path: an export with no
-            // folder hands the bytes back, so it is allowed where no files can be reached.
-            let bytes_only = id == "lift.plan.export" && p.get("params").and_then(|x| x.get("folder")).is_none_or(Value::is_null);
-            if let Some(why) = name_refusal(raw, Via::Execute, web && !bytes_only) {
+            let id = raw.trim().to_lowercase();
+            if let Some(why) = id_refusal(&id) {
                 return Err(why);
             }
-            plan.command = Some(id.clone());
-            plan.label = format!("Agent: {id}");
-            plan.changes = cadcraft_engine::find_command(&id).is_none_or(|s| s.undoable);
+            let spec = cadcraft_engine::find_command(&id);
+            if spec.is_some() {
+                plan.command = Some(id.clone());
+                plan.label = format!("Agent: {id}");
+            }
+            read_only_command = READ_ONLY_COMMANDS.contains(&id.as_str());
+            plan.changes = spec.is_none_or(|s| s.undoable);
+            // A lift-plan command given no path or folder takes and gives its data in the request:
+            // the one sort of file command that can work where no file can be reached.
+            let key = match id.as_str() {
+                "lift.plan.export" => Some("folder"),
+                _ => None,
+            };
+            let params = p.get("params").unwrap_or(&Value::Null);
+            let bytes_only = key.is_some_and(|k| params.get(k).is_none_or(Value::is_null));
             plan.files = classes::FILES.contains(&id.as_str()) && !bytes_only;
             if is_writer(&id) && !bytes_only {
-                let params = p.get("params").unwrap_or(&Value::Null);
                 plan.write = Some(match (params.get("folder").and_then(Value::as_str), params.get("name").and_then(Value::as_str)) {
-                    (Some(folder), Some(name)) => Write { name: name.to_string(), folder: folder.to_string() },
-                    _ => path_param(params).map(|x| split_path(&x)).unwrap_or(Write { name: "a file".into(), folder: "a folder you chose".into() }),
+                    (Some(folder), Some(name)) => {
+                        if !cadcraft_engine::cmd::lift_plan_export_name_ok(name.trim()) {
+                            return Err("`name` is not a plain file name".to_string());
+                        }
+                        let formats: Vec<String> = params
+                            .get("formats")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                            .filter(|v: &Vec<String>| !v.is_empty())
+                            .unwrap_or_else(|| vec!["pdf".into(), "dxf".into()]);
+                        let files = export_files(name.trim(), &formats);
+                        for f in &files {
+                            plan.paths.push((std::path::Path::new(folder).join(f).to_string_lossy().into_owned(), Access::Write));
+                        }
+                        let w = split_path(&std::path::Path::new(folder).join("x").to_string_lossy());
+                        Write { names: shown(&files.join(", ")), folder: w.folder }
+                    }
+                    _ => path_param(params).map(|x| split_path(&x)).unwrap_or(Write { names: "a file".into(), folder: "a folder you chose".into() }),
                 });
             }
-            if let Some(path) = path_param(p.get("params").unwrap_or(&Value::Null)) {
+            if let Some(path) = path_param(params)
+                && plan.paths.is_empty()
+            {
                 plan.paths.push((path, if is_writer(&id) { Access::Write } else { Access::Read }));
             }
         }
         "cmdline.input" | "cmdline.script" => {
-            let text = p.get("text").and_then(Value::as_str).unwrap_or("");
-            if let Some(why) = text_refusal(text, web) {
-                return Err(why);
-            }
             plan.changes = true;
-            let first = text.split_whitespace().next().unwrap_or("").to_uppercase();
-            plan.command = (m == "cmdline.input" && !first.is_empty()).then(|| first.chars().take(24).collect());
+            plan.session = true;
         }
         "cmdline.key" => {
+            // Escape cancels what is running and clears the selection: the person's, unless the
+            // agent started the command.
             if !matches!(p.get("key").and_then(Value::as_str).map(str::to_ascii_lowercase).as_deref(), Some("escape" | "esc")) {
                 return Err(format!("cmdline.key {NOT_AVAILABLE} except Escape"));
             }
+            if app.session.running.is_some() && !owns_running(app) {
+                return Err(PERSON_RUNNING.to_string());
+            }
+            if !owns_running(app) {
+                return Err("Escape is for a command the agent started: there is none running".to_string());
+            }
+            plan.session = true;
         }
         "app.open" => {
             let path = path_param(p).ok_or("missing path")?;
             plan.files = true;
+            plan.session = true;
             plan.paths.push((path, Access::Read));
         }
         "app.save" => {
             plan.files = true;
-            plan.changes = false;
+            plan.session = true;
             let path = path_param(p);
             plan.write = Some(match &path {
                 Some(path) => split_path(path),
                 None => {
                     let st = app.session.state().map_err(|e| e.to_string())?;
-                    st.path.as_deref().map(split_path).unwrap_or(Write { name: st.title.clone(), folder: "a folder you chose".into() })
+                    st.path.as_deref().map(split_path).unwrap_or(Write { names: shown(&st.title), folder: "a folder you chose".into() })
                 }
             });
             if let Some(path) = path {
                 plan.paths.push((path, Access::Write));
             }
         }
-        "ui.render" | "ui.screenshot" => {
+        "ui.render" => {
             if let Some(path) = path_param(p) {
                 plan.files = true;
                 plan.write = Some(split_path(&path));
                 plan.paths.push((path, Access::Write));
             }
         }
+        // The picture is written some frames later, outside the request: the agent gets it in the
+        // reply, or asks `ui.render` for a file, which is written inside the folders.
+        "ui.screenshot" if path_param(p).is_some() => {
+            return Err("ui.screenshot returns the picture in its reply: use ui.render with a path to write a file".to_string());
+        }
         _ => {}
     }
     if plan.files && web {
         return Err(WEB_NO_FILES.to_string());
     }
-    // Read-only: only what changes nothing, and no file written.
+    // Read-only: only what is known to change nothing, and no file written.
     if app.agent.settings.read_only && !EXEMPT.contains(&m) {
-        let harmless = match m {
-            "engine.execute" => !plan.changes,
-            "cmdline.input" | "cmdline.script" => false,
-            other => READS.contains(&other),
-        };
+        let harmless = READ_METHODS.contains(&m) || (m == "engine.execute" && read_only_command);
         if !harmless || plan.write.is_some() {
             return Err(READ_ONLY.to_string());
         }
     }
+    // The agent never meets what the person is doing: no text into their command, no Escape.
+    if (plan.changes || plan.session) && app.session.running.is_some() && !owns_running(app) {
+        return Err(PERSON_RUNNING.to_string());
+    }
     Ok(plan)
 }
 
-/// The folders a request runs inside: `None` when the request needs no files or none are chosen
-/// and it needs none. A request that needs files with no folder chosen is refused.
+/// Whether the command running now is one the agent started (and nothing has started since).
+fn owns_running(app: &CadApp) -> bool {
+    app.session.running.is_some() && app.agent.owned_command == Some(app.session.commands_started)
+}
+
+/// The folders a request runs inside: `None` when none are chosen and it needs none. A request
+/// that needs files with no folder chosen is refused.
 pub fn roots(app: &CadApp, plan: &Plan) -> Result<Option<Arc<AutomationRoots>>, String> {
     let s = &app.agent.settings;
     if s.read_folder.is_none() && s.write_folder.is_none() {
@@ -364,9 +404,18 @@ pub fn prepare(app: &CadApp, req: &ControlRequest) -> Result<(Plan, Option<Arc<A
 
 /// Handle one agent request: refuse it, hold it for the person's answer, or run it.
 pub fn dispatch(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest) {
-    // Behind a request waiting for the person's answer: in order.
+    // A locked app runs nothing, whatever was queued before it locked.
+    if let Some(reply) = locked_reply(app) {
+        let _ = req.reply.send(reply);
+        return;
+    }
+    // Behind a request waiting for the person's answer: in order, but only so many.
     if app.agent.ask.pending.is_some() || !app.agent.ask.waiting.is_empty() {
-        app.agent.ask.waiting.push_back(req);
+        if app.agent.ask.waiting.len() >= super::ask::MAX_WAITING {
+            refuse(app, &req, BUSY.to_string());
+        } else {
+            app.agent.ask.waiting.push_back((crate::now_ms(), req));
+        }
         return;
     }
     match prepare(app, &req) {
@@ -376,9 +425,9 @@ pub fn dispatch(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest) {
     }
 }
 
-/// Answer `req` as not run, and enter it in the log.
+/// Answer `req` as not run, and enter it in the log (the reason is ours, not the agent's text).
 pub fn refuse(app: &mut CadApp, req: &ControlRequest, why: String) {
-    log(app, &req.method, None, false, format!("refused: {why}"));
+    log(app, &req.method, None, false, "refused".to_string());
     let _ = req.reply.send(not_run(why));
 }
 
@@ -391,12 +440,12 @@ pub fn log(app: &mut CadApp, tool: &str, command: Option<String>, ok: bool, summ
     app.agent.activity.push(Entry::new(uid, document, tool, command, ok, summary, depth));
 }
 
-/// What a request's reply says about itself, without file contents or figures: counts and ids.
+/// What a request's reply says about itself, without file contents, figures or the agent's own
+/// text: the command or tool, counts and the plan's id.
 fn summary_of(plan: &Plan, reply: &Value) -> String {
     let what = plan.command.clone().unwrap_or_else(|| plan.tool.clone());
     if reply["ok"] != json!(true) {
-        let e = reply["error"].as_str().unwrap_or("failed");
-        return format!("{what}: failed: {}", e.chars().filter(|c| !c.is_control()).take(120).collect::<String>());
+        return format!("{what}: failed");
     }
     let r = &reply["result"];
     let mut parts = vec![format!("{what}: ok")];
@@ -416,21 +465,37 @@ fn summary_of(plan: &Plan, reply: &Value) -> String {
     parts.join(", ")
 }
 
-/// Run request `req` (steps 6 and 8, 9): inside the folders, as one undo step, then log it.
+/// Run request `req` (steps 6, 8 and 9): in the agent mode, inside the folders, as one undo step,
+/// then log it.
 pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Plan, roots: Option<Arc<AutomationRoots>>) {
     // The drawing as it is, to put back when the request fails half way.
     let start = app.session.state().ok().map(|st| (st.uid, st.doc.clone(), st.selection.clone(), st.undo.len(), st.redo.clone()));
+    let dialog_before = app.ui.dialog.clone();
+    let (closing_was, quit_before) = (app.closing.is_some(), app.quit_requested);
+    let (started_before, owned_before) = (app.session.commands_started, owns_running(app));
     if plan.changes
         && let Ok(st) = app.session.state_mut()
     {
         st.begin_undo_group();
     }
-    let outcome = confine(roots.as_ref(), || control::handle(app, ctx, &req));
+    let outcome = file_access::agent(roots.as_ref(), || control::handle(app, ctx, &req));
     if let Some((uid, ..)) = &start
         && let Some(st) = app.session.docs.iter_mut().find(|d| d.uid == *uid)
     {
         st.end_undo_group();
     }
+    // A request that opened a dialog is undone: the person did not ask for it, and the agent
+    // cannot answer it.
+    let asked_to_close = !closing_was && app.closing.is_some();
+    let opened_dialog = app.ui.dialog != dialog_before || asked_to_close || app.quit_requested != quit_before;
+    if opened_dialog {
+        app.ui.dialog = dialog_before;
+        if asked_to_close {
+            app.closing = None;
+        }
+        app.quit_requested = quit_before;
+    }
+    let outcome = if opened_dialog { Outcome::Done(not_run(OPENED_DIALOG)) } else { outcome };
     let reply_value = match &outcome {
         Outcome::Done(v) => Some(v.clone()),
         Outcome::Screenshot { .. } => None,
@@ -448,16 +513,18 @@ pub fn run(app: &mut CadApp, ctx: &egui::Context, req: ControlRequest, plan: Pla
             st.redo = redo;
             st.revision += 1;
             rolled_back = true;
-        } else if st.undo.len() > depth {
-            if let Some(step) = st.undo.get_mut(depth) {
-                step.label = plan.label.clone();
-            }
-            app.agent.activity.note_first_step(uid, depth);
+        } else if st.undo.len() > depth
+            && let Some(step) = st.undo.get_mut(depth)
+        {
+            step.label = plan.label.clone();
         }
     }
     if rolled_back {
         app.session.cancel();
     }
+    // A command the request left running is the agent's, until another one starts.
+    let owned = app.session.running.is_some() && !rolled_back && (app.session.commands_started != started_before || owned_before);
+    app.agent.owned_command = owned.then_some(app.session.commands_started);
     match outcome {
         Outcome::Done(v) => {
             log(app, &plan.tool, plan.command.clone(), !failed, summary_of(&plan, &v));
