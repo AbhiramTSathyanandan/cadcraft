@@ -79,11 +79,25 @@ refuses to work unless the app is running, signed in and has the switch on.
 Where the launcher is:
 
 - Mac: `/Applications/Craneye CAD.app/Contents/MacOS/craneye-cad-mcp`
-- Windows (installer): `C:\Program Files\Craneye\CAD\craneye-cad-mcp.exe`; (portable zip): the
-  same folder as `cadcraft.exe`.
+- Windows (installer): the folder the installer chose, next to `cadcraft.exe`. The installer defaults to
+  one user, `%LOCALAPPDATA%\Programs\Craneye\CAD\craneye-cad-mcp.exe`; installed for all users it is
+  `C:\Program Files\Craneye\CAD\craneye-cad-mcp.exe`. (Portable zip): the same folder as `cadcraft.exe`.
 
 The panel shows the real path of the running install. A dev build's launcher talks only to a dev
 app, and a production one only to a production app. `craneye-cad-mcp --status` says whether it can
 reach the app and, if not, why (not running, locked, signed out, switched off, field-crew account,
 no workspace). **Reset access** in the panel disconnects every agent and makes a new connection
 secret; the agents reconnect by themselves.
+
+### What the Windows build does not do
+
+The connection is held to the same rules on Windows as on the Mac, except two things the Rust
+standard library alone cannot do: the files `craneye-cad-<stage>-agent.json` and
+`cadcraft-control-<port>.token` get the folder ACL of `%LOCALAPPDATA%` (you, SYSTEM and
+Administrators) rather than an explicit owner-only ACL, and the loopback port is bound without
+`SO_EXCLUSIVEADDRUSE` (that needs a socket crate or `unsafe`, which this repository does not use).
+What stands in for them: the launcher refuses a discovery or token file that is a link or junction,
+and it never sends the token or a request to a program that has not first proved, with an HMAC of a
+fresh nonce keyed by the token, that it is the app that wrote the file. A program that merely
+shares the port can therefore neither learn the token nor be taken for the app. This has been
+checked by reading, not run on Windows.
