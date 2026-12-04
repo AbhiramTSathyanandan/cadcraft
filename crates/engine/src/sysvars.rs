@@ -180,6 +180,8 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         // file's own objects hold, as allocation skips them.
         "HANDSEED" => json!(format!("{:X}", s.doc().ok()?.next_handle().0)),
         // The drawing's folder with a trailing separator ("" while it has no file); DWGTITLED is 1 once it has one.
+        // craneye: where the person keeps their files is not told to a coding agent.
+        "DWGPREFIX" if crate::file_access::is_agent() => json!(""),
         "DWGPREFIX" => json!(s.state().ok().and_then(|d| d.path.as_deref()).map(dwg_prefix).unwrap_or_default()),
         "DWGTITLED" => json!(s.state().map(|d| i32::from(d.path.is_some())).unwrap_or(0)),
         "CMDACTIVE" => json!(i32::from(s.running.is_some())),
@@ -318,9 +320,26 @@ pub fn format_angle_list(angles: &[f64]) -> String {
     angles.iter().map(|a| format!("{}", (a.to_degrees() * 1e6).round() / 1e6)).collect::<Vec<_>>().join(";")
 }
 
+/// Whether `name` is a setting of the person's session and application rather than of the drawing:
+/// editing options, autosave, fonts, the new-drawing template ... Their values outlast a request and
+/// are not part of any undo step, so a coding agent may not set them (default deny: only the
+/// variables saved in the drawing's header are open to it).
+pub fn is_app_wide(name: &str) -> bool {
+    let n = name.trim().to_ascii_uppercase();
+    SESSION_VARS.contains(&n.as_str()) || table::is_toggle(&n)
+}
+
 /// Set a system variable, refusing values out of its range and folders the automation roots can't hold.
 pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
     let n = name.trim().to_ascii_uppercase();
+    // craneye: a coding agent changes the drawing, not the person's settings.
+    // The headless MCP server is held to its folders the same way (it runs with roots, not in agent mode).
+    if (crate::file_access::is_agent() || crate::file_access::current().is_some()) && is_app_wide(&n) {
+        return Err(EngineError::BadParams {
+            cmd: "setvar".into(),
+            msg: format!("{n} is an application-wide setting, not available to a coding agent"),
+        });
+    }
     if is_read_only(&n) {
         return Err(EngineError::BadParams { cmd: "setvar".into(), msg: format!("{n} is read-only") });
     }

@@ -111,6 +111,11 @@ fn toggle(name: &str) -> Option<&'static Toggle> {
     SETTINGS.iter().find(|(n, _, _)| *n == name)
 }
 
+/// Whether `name` (upper case) is an on/off setting of the session (craneye: not the drawing).
+pub(super) fn is_toggle(name: &str) -> bool {
+    toggle(name).is_some()
+}
+
 /// Whether `name` (upper case) is a table variable SETVAR can't change.
 pub(super) fn is_read_only(name: &str) -> bool {
     header_var(name).is_some_and(|(_, k, _)| matches!(k, Kind::ReadOnlyStr))
