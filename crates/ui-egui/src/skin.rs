@@ -109,12 +109,36 @@ pub fn card_frame(card: bool) -> egui::Frame {
     if !card {
         return egui::Frame::NONE;
     }
-    egui::Frame::new().fill(Tokens::get().craneye.card).corner_radius(CARD).inner_margin(egui::Margin::symmetric(6, 6)).outer_margin(egui::Margin {
-        left: 6,
-        right: 6,
-        top: 0,
-        bottom: 6,
-    })
+    // craneye: in Light a 1 px edge in the border colour, so a white card reads on the workspace.
+    egui::Frame::new()
+        .fill(Tokens::get().craneye.card)
+        .stroke(if is_light() { Stroke::new(1.0, Tokens::get().border) } else { Stroke::NONE })
+        .corner_radius(CARD)
+        .inner_margin(egui::Margin::symmetric(6, 6))
+        .outer_margin(egui::Margin { left: 6, right: 6, top: 0, bottom: 6 })
+}
+
+/// Whether the Light theme is shown (the separators and header bands below exist only there; Dark
+/// keeps its look).
+pub fn is_light() -> bool {
+    theme::active() == egui::Theme::Light
+}
+
+/// The 1 px line between two regions of the chrome and the drawing area: the border colour in
+/// Light, nothing in Dark.
+pub fn separator(p: &egui::Painter, from: egui::Pos2, to: egui::Pos2) {
+    if is_light() {
+        p.line_segment([from, to], Stroke::new(1.0, Tokens::of(egui::Theme::Light).border));
+    }
+}
+
+/// The tint band behind a section header on a card (Layers, Properties): the card a little
+/// towards the workspace, in Light only.
+pub fn section_band(p: &egui::Painter, rect: Rect) {
+    if is_light() {
+        let c = Tokens::of(egui::Theme::Light).craneye;
+        p.rect_filled(rect, 6.0, theme::blend(c.card, c.workspace, 0.5));
+    }
 }
 
 /// A filled pill button with no edge at rest ([`primary`], [`main_action`]). egui paints a
@@ -227,7 +251,9 @@ pub fn field_edge(p: &egui::Painter, rect: Rect, radius: f32) {
 /// A resting navigation pill on the chrome behind a row such as a Tool Sets group header.
 pub fn nav_pill(p: &egui::Painter, rect: Rect, hovered: bool) {
     let c = bar();
-    p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), PILL, if hovered { c.bar_control } else { c.bar_nav });
+    // craneye: in Light the resting pill is a grey, so a hovered one steps darker, not lighter.
+    let hover = if is_light() { c.bar_control_hover } else { c.bar_control };
+    p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), PILL, if hovered { hover } else { c.bar_nav });
 }
 
 /// A sidebar of the chrome: the dark background with the glow of the design's sidebar in its

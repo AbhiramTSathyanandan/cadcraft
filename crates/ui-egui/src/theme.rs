@@ -266,11 +266,28 @@ impl Tokens {
         // ruling 2026-12-03): light chrome, white cards on a pale workspace, a light drawing area.
         // Green #0D5065 is the interactive colour and secondary text is a neutral grey (owner
         // rulings over Figma's #0A86A1 links and #5E777C captions).
-        canvas: Color32::WHITE,
-        grid_minor: Color32::from_rgb(0xf2, 0xf2, 0xf2),
-        grid_major: Color32::from_rgb(0xe3, 0xe3, 0xe3),
-        axis_x: Color32::from_rgb(0xf1, 0xc1, 0xc1),
-        axis_y: Color32::from_rgb(0xc1, 0xe7, 0xc6),
+        // craneye: the drawing area is a light grey (#E4E9EC) so it reads against the white cards
+        // (1.22:1 to white; the ink on it is 6.7:1), and its grid is stronger than on white: minor
+        // lines 9% and major 20% towards black (`with_model_background`).
+        canvas: Color32::from_rgb(0xe4, 0xe9, 0xec),
+        grid_minor: Color32::from_rgb(0xcf, 0xd4, 0xd7),
+        grid_major: Color32::from_rgb(0xb6, 0xba, 0xbd),
+        axis_x: Color32::from_rgb(0xde, 0xb2, 0xb4),
+        axis_y: Color32::from_rgb(0xae, 0xd8, 0xb8),
+        // craneye: upstream's selection, hover, grip, snap and compare colours are made for a dark
+        // drawing area (the snap green is 1.7:1 on this grey); these are the same hues darkened to
+        // 3:1 or more on it.
+        selection: Color32::from_rgb(0x2b, 0x6b, 0xe0),
+        hover: Color32::from_rgb(0x3f, 0x7b, 0xe0),
+        grip: Color32::from_rgb(0x1f, 0x4f, 0xd8),
+        grip_hot: Color32::from_rgb(0xd4, 0x2a, 0x2a),
+        grip_dyn: Color32::from_rgb(0x0b, 0x7f, 0x99),
+        snap: Color32::from_rgb(0x19, 0x8a, 0x40),
+        compare_this: Color32::from_rgb(0x19, 0x8a, 0x40),
+        compare_other: Color32::from_rgb(0xd4, 0x2a, 0x2a),
+        compare_area: Color32::from_rgb(0xa8, 0x64, 0x00),
+        window_stroke: Color32::from_rgb(0x2b, 0x6b, 0xe0),
+        crossing_stroke: Color32::from_rgb(0x2a, 0x8a, 0x2a),
         canvas_ink: Color32::from_rgb(0x47, 0x50, 0x5c),
         crosshair: Color32::from_rgb(0x20, 0x20, 0x20),
         chrome: Color32::WHITE,
@@ -279,7 +296,9 @@ impl Tokens {
         tab_active: Color32::WHITE,
         control: Color32::from_rgb(0xeb, 0xf0, 0xf1),       // 49:2658
         control_hover: Color32::from_rgb(0xdc, 0xe8, 0xec), // derived: one step darker than control
-        border: Color32::from_rgb(0xcf, 0xdc, 0xe0),        // brand green tint 9:289
+        // craneye: the card and panel edge, 1.8:1 on white and 1.3:1 on the workspace (the brand
+        // tint #CFDCE0 was 1.2:1, so cards had no visible edge).
+        border: Color32::from_rgb(0xb4, 0xc6, 0xcc),
         text: Color32::from_rgb(0x0d, 0x12, 0x14),
         text_dim: Color32::from_rgb(0x5e, 0x62, 0x64),   // derived: neutral (ERP #5B6366 is tinted)
         text_faint: Color32::from_rgb(0x6a, 0x6d, 0x6f), // derived: neutral, 4.5:1 on the workspace
@@ -300,20 +319,22 @@ impl Tokens {
         warn: Color32::from_rgb(0x96, 0x5f, 0x00), // craneye: ERP amber (180,115,10) is 3.9:1 on this panel; same hue, darker
         accent_fg: Color32::WHITE,                 // white on the green accent
         craneye: Craneye {
-            workspace: Color32::from_rgb(0xe9, 0xf1, 0xf4),      // 29:4414
+            // craneye: darker than Figma's #E9F1F4 (29:4414, 1.14:1 to the white cards) so the cards
+            // and the drawing area stand out: 1.32:1 to white, text_dim on it 4.7:1.
+            workspace: Color32::from_rgb(0xd8, 0xe2, 0xe7),
             card: Color32::WHITE,                                // 49:3889
             secondary: Color32::from_rgb(0xeb, 0xf0, 0xf1),      // 49:2658
             secondary_text: Color32::from_rgb(0x0d, 0x50, 0x65), // 29:4432
             segment_text: Color32::from_rgb(0x0d, 0x50, 0x65),   // derived: Figma's #417E92 is 3.9:1 on the track
             pressed_fg: Color32::from_rgb(0x0d, 0x12, 0x14),
-            field_edge: Color32::from_rgb(0x6f, 0x86, 0x8c), // derived: grey-green between brand #86A7B2 and #3D7384, 3.8:1 on white
+            field_edge: Color32::from_rgb(0x5f, 0x77, 0x7d), // derived: grey-green between brand #86A7B2 and #3D7384, 3.6:1 on the workspace
             focus_edge: Color32::from_rgb(0x0d, 0x50, 0x65), // the accent green
             // The light chrome: white bars with dark text and icons, green details, the selected
             // item a light grey pill (derived from the light frames' sidebar and brand greys).
             bar: Color32::WHITE,
             bar_glow: Color32::from_rgb(0xf5, 0xf5, 0xf5), // brand grey #F5F5F5
             bar_control: Color32::from_rgb(0xf2, 0xf4, 0xf5),
-            bar_nav: Color32::WHITE,
+            bar_nav: Color32::from_rgb(0xee, 0xf2, 0xf4), // craneye: a visible resting pill (white vanished on the white chrome)
             bar_control_hover: Color32::from_rgb(0xe6, 0xeb, 0xec),
             bar_text: Color32::from_rgb(0x0d, 0x12, 0x14),
             bar_text_dim: Color32::from_rgb(0x5e, 0x62, 0x64),
@@ -348,10 +369,13 @@ impl Tokens {
     pub fn with_model_background(self, bg: Color32) -> Tokens {
         let light = luminance(bg) > 0.5;
         let ink = if light { Color32::BLACK } else { Color32::WHITE };
+        // craneye: a light ground takes a stronger grid (9% / 20%) than upstream's 5% / 11%, which
+        // vanished on grey.
+        let (minor, major) = if light { (0.09, 0.20) } else { (0.05, 0.11) };
         Tokens {
             canvas: bg,
-            grid_minor: mix(bg, ink, 0.05),
-            grid_major: mix(bg, ink, 0.11),
+            grid_minor: mix(bg, ink, minor),
+            grid_major: mix(bg, ink, major),
             axis_x: mix(bg, Color32::from_rgb(0xd0, 0x30, 0x30), 0.3),
             axis_y: mix(bg, Color32::from_rgb(0x30, 0xb0, 0x40), 0.3),
             canvas_ink: if light { Color32::from_rgb(0x47, 0x50, 0x5c) } else { Tokens::DARK.canvas_ink },
@@ -439,7 +463,7 @@ impl Tokens {
                     tab_active: c.pill,
                     control: l.control,
                     control_hover: l.control_hover,
-                    border: l.border,
+                    border: Color32::from_rgb(0xcf, 0xdc, 0xe0), // craneye: the brand tint; the card edge (`LIGHT.border`) is darker
                     text: c.pill_text,
                     text_dim: l.text_dim,
                     text_faint: l.text_faint,
@@ -525,6 +549,11 @@ pub fn ink_on(bg: Color32) -> Color32 {
 /// Relative luminance of `c` (0 black … 1 white).
 pub fn luminance(c: Color32) -> f32 {
     (0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b())) / 255.0
+}
+
+/// `a` moved the fraction `f` towards `b`.
+pub fn blend(a: Color32, b: Color32, f: f32) -> Color32 {
+    mix(a, b, f)
 }
 
 /// `a` moved the fraction `f` towards `b`.
@@ -1414,6 +1443,34 @@ mod tests {
         }
     }
 
+    /// Light has regions you can tell apart (owner report 2026-12-04: "too white everywhere"): the
+    /// drawing area is a grey that differs from the white cards, the workspace behind the cards is
+    /// darker than them, the grid's major lines are stronger than its minor ones and both show on
+    /// the canvas, and the card edge shows on the workspace and on the card.
+    #[test]
+    fn light_regions_are_distinguishable() {
+        use super::Tokens;
+        let t = Tokens::LIGHT;
+        let c = t.craneye;
+        assert!(contrast(t.canvas, c.card) >= 1.15, "canvas vs card {:.2}", contrast(t.canvas, c.card));
+        assert!(contrast(c.workspace, c.card) >= 1.25, "workspace vs card {:.2}", contrast(c.workspace, c.card));
+        assert!(contrast(t.grid_minor, t.canvas) >= 1.15, "minor grid {:.2}", contrast(t.grid_minor, t.canvas));
+        assert!(contrast(t.grid_major, t.canvas) >= 1.45, "major grid {:.2}", contrast(t.grid_major, t.canvas));
+        assert!(contrast(t.grid_major, t.canvas) > contrast(t.grid_minor, t.canvas) + 0.2, "major clearly stronger than minor");
+        for (what, bg) in [("card", c.card), ("workspace", c.workspace), ("canvas", t.canvas)] {
+            assert!(contrast(t.border, bg) >= 1.3, "border on the {what} {:.2}", contrast(t.border, bg));
+        }
+        // The resting pill on the light chrome shows against the chrome, and its text reads.
+        assert!(contrast(c.bar_nav, c.bar) >= 1.05, "nav pill {:.2}", contrast(c.bar_nav, c.bar));
+        assert!(contrast(c.bar_text, c.bar_nav) >= 4.5 && contrast(c.bar_text_dim, c.bar_nav) >= 4.5);
+        // The section-header band is darker than the card and its text reads on it.
+        let band = super::blend(c.card, c.workspace, 0.5);
+        assert!(contrast(band, c.card) >= 1.1 && contrast(t.text, band) >= 4.5);
+        // A user's own light canvas gets the same stronger grid.
+        let made = Tokens::DARK.with_model_background(t.canvas);
+        assert!(contrast(made.grid_major, made.canvas) > contrast(made.grid_minor, made.canvas));
+    }
+
     /// A panic while painting on the chrome (the frame guard catches it) leaves the content
     /// palette in place for the next frame.
     #[test]
@@ -1478,37 +1535,24 @@ mod tests {
                 [made.canvas, made.grid_minor, made.grid_major, made.axis_x, made.axis_y, made.canvas_ink, made.crosshair],
                 "{name}"
             );
-            assert_eq!(
-                [
-                    t.selection,
-                    t.hover,
-                    t.grip,
-                    t.grip_hot,
-                    t.grip_dyn,
-                    t.snap,
-                    t.compare_this,
-                    t.compare_other,
-                    t.compare_area,
-                    t.window_stroke,
-                    t.crossing_stroke,
-                    t.paper
-                ],
-                [
-                    Tokens::DARK.selection,
-                    Tokens::DARK.hover,
-                    Tokens::DARK.grip,
-                    Tokens::DARK.grip_hot,
-                    Tokens::DARK.grip_dyn,
-                    Tokens::DARK.snap,
-                    Tokens::DARK.compare_this,
-                    Tokens::DARK.compare_other,
-                    Tokens::DARK.compare_area,
-                    Tokens::DARK.window_stroke,
-                    Tokens::DARK.crossing_stroke,
-                    Tokens::DARK.paper
-                ],
-                "{name}"
-            );
+            // Light's selection, grip, snap, compare and window colours are made for the grey
+            // drawing area: each reads on it at 3:1 (a graphic, not text); the paper is upstream's.
+            for (what, c) in [
+                ("selection", t.selection),
+                ("hover", t.hover),
+                ("grip", t.grip),
+                ("hot grip", t.grip_hot),
+                ("dynamic grip", t.grip_dyn),
+                ("snap", t.snap),
+                ("compare this", t.compare_this),
+                ("compare other", t.compare_other),
+                ("compare area", t.compare_area),
+                ("window stroke", t.window_stroke),
+                ("crossing stroke", t.crossing_stroke),
+            ] {
+                assert!(contrast(c, t.canvas) >= 3.0, "{name}: {what} on the drawing area {:.2}", contrast(c, t.canvas));
+            }
+            assert_eq!(t.paper, Tokens::DARK.paper, "{name}");
             assert!(contrast(t.canvas_ink, t.canvas) >= 4.5 && contrast(t.crosshair, t.canvas) >= 4.5, "{name}: ink on the light drawing area");
         }
         // The user's own drawing-area colour wins over the theme's.
