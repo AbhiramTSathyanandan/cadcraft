@@ -2496,6 +2496,316 @@ fn sess_sig(r: &Rig) -> String {
     )
 }
 
+// ---------- Connect a coding agent (Task 11) ----------
+
+use cadcraft_ui_egui::agent_ui::connect::{self, HostInfo};
+
+const LAUNCHER: &str = "/Applications/Craneye CAD.app/Contents/MacOS/craneye-cad-mcp";
+
+fn signed_in(r: &mut Rig, role: &str) {
+    let a = &mut r.app_mut().agent;
+    a.identity = cadcraft_ui_egui::agent_ui::Identity {
+        stage: "dev".into(),
+        email: Some("owner@example.test".into()),
+        workspace: Some("Acme Lifting".into()),
+        role: Some(role.into()),
+    };
+    a.host = HostInfo { available: true, running: false, clients: 0, launcher_path: Some(LAUNCHER.into()), failed: None, reset_requested: false };
+}
+
+fn open_panel(r: &mut Rig) {
+    r.app_mut().run(connect::SHOW, json!({})).unwrap();
+    r.h.run_steps(3);
+}
+
+const SWITCH: &str = "Let coding agents use Craneye CAD";
+
+#[test]
+fn connect_panel_switch_turns_the_agent_on_and_off() {
+    let mut r = rig();
+    r.app_mut().agent.settings.enabled = false;
+    signed_in(&mut r, "operations");
+    open_panel(&mut r);
+    assert!(!r.app().agent.settings.enabled, "off until the person switches it on");
+    r.h.get_by_label(SWITCH).click();
+    r.h.run_steps(3);
+    assert!(r.app().agent.settings.enabled);
+    r.h.get_by_label(SWITCH).click();
+    r.h.run_steps(3);
+    assert!(!r.app().agent.settings.enabled);
+    // The status line follows the host: on and waiting, then one connected.
+    r.h.get_by_label(SWITCH).click();
+    r.app_mut().agent.host.running = true;
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label_contains("Waiting for a coding agent").is_some());
+    r.app_mut().agent.host.clients = 1;
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label_contains("1 coding agent is connected").is_some());
+    // A port or a token is never in the panel.
+    assert!(r.h.query_by_label_contains("127.0.0.1").is_none() && r.h.query_by_label_contains("token").is_none());
+}
+
+#[test]
+fn connect_panel_says_why_the_switch_cannot_be_turned_on() {
+    for (case, expect) in [
+        ("locked", policy::LOCKED),
+        ("field", "Field crew accounts cannot use Craneye CAD."),
+        ("nows", "has no workspace"),
+        ("out", "Nobody is signed in"),
+    ] {
+        let mut r = rig();
+        signed_in(&mut r, "operations");
+        match case {
+            "locked" => r.app_mut().agent.locked = true,
+            "field" => r.app_mut().agent.identity.role = Some("field".into()),
+            "nows" => r.app_mut().agent.identity.workspace = None,
+            _ => r.app_mut().agent.identity.email = None,
+        }
+        r.app_mut().agent.settings.enabled = false;
+        open_panel(&mut r);
+        assert!(r.h.query_by_label_contains(expect).is_some(), "{case}: the reason is not shown");
+        assert!(r.h.get_by_label(SWITCH).accesskit_node().is_disabled(), "{case}: the switch can be turned on");
+        r.h.get_by_label(SWITCH).click();
+        r.h.run_steps(2);
+        assert!(!r.app().agent.settings.enabled, "{case}");
+    }
+    // Signed in and free: nothing in the way, and a running connection can always be turned off.
+    let mut r = rig();
+    signed_in(&mut r, "owner");
+    open_panel(&mut r);
+    assert!(!r.h.get_by_label(SWITCH).accesskit_node().is_disabled());
+    assert_eq!(connect::blocked(r.app()), None);
+}
+
+#[test]
+fn connect_panel_shows_the_setup_for_each_agent_and_copies_only_that() {
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    open_panel(&mut r);
+    for tab in connect::Tab::ALL {
+        r.h.get_by_label(tab.label()).click();
+        r.h.run_steps(3);
+        let node = r.h.get_by_role(egui::accesskit::Role::MultilineTextInput);
+        let text = node.accesskit_node().value().unwrap_or_default().to_string();
+        assert!(text.contains(LAUNCHER) && text == connect::snippet(tab, LAUNCHER), "{}: {text}", tab.label());
+        assert!(!text.contains("token") && !text.contains("@") && !text.contains("127.0.0.1"), "{text}");
+        r.h.get_by_label("Copy setup").click();
+        r.h.step();
+        let copied: Vec<String> =
+            r.h.output()
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(copied, vec![text], "{}: Copy copies the launcher setup and nothing else", tab.label());
+    }
+    // No launcher found: no setup text, and it says so.
+    r.app_mut().agent.host.launcher_path = None;
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label_contains("launcher was not found").is_some());
+    assert!(r.h.query_by_role(egui::accesskit::Role::MultilineTextInput).is_none());
+}
+
+#[test]
+fn connect_panel_folders_are_chosen_checked_and_cleared() {
+    let read = folder("connect-read");
+    let write = folder("connect-write");
+    let answer: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
+    let a2 = answer.clone();
+    let mut r = rig_with(Services { pick_folder: Some(Box::new(move |_| a2.borrow().clone())), ..Services::default() });
+    signed_in(&mut r, "operations");
+    open_panel(&mut r);
+    let choose = |r: &mut Rig, which: usize| {
+        r.h.get_all_by_label("Choose…").nth(which).unwrap().click();
+        r.h.run_steps(4);
+    };
+    *answer.borrow_mut() = Some(read.to_string_lossy().into_owned());
+    choose(&mut r, 0);
+    assert_eq!(r.app().agent.settings.read_folder.as_deref(), Some(read.as_path()));
+    *answer.borrow_mut() = Some(write.to_string_lossy().into_owned());
+    choose(&mut r, 1);
+    assert_eq!(r.app().agent.settings.write_folder.as_deref(), Some(write.as_path()));
+    // A path that is not a folder is not kept, and the person is told.
+    let file = read.join("a-file.txt");
+    std::fs::write(&file, b"x").unwrap();
+    *answer.borrow_mut() = Some(file.to_string_lossy().into_owned());
+    choose(&mut r, 1);
+    assert_eq!(r.app().agent.settings.write_folder.as_deref(), Some(write.as_path()));
+    assert!(r.h.query_by_label_contains("is not a folder").is_some());
+    // Clear takes a folder away.
+    r.h.get_all_by_label("Clear").nth(1).unwrap().click();
+    r.h.run_steps(3);
+    assert!(r.app().agent.settings.write_folder.is_none() && r.app().agent.settings.read_folder.is_some());
+    // No folder dialog on this host: the buttons say it by being off.
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    open_panel(&mut r);
+    assert!(r.h.get_all_by_label("Choose…").all(|n| n.accesskit_node().is_disabled()));
+    for d in [&read, &write] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn connect_panel_safety_modes_and_reset_access() {
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    r.app_mut().agent.settings.enabled = true;
+    r.app_mut().agent.host.running = true;
+    open_panel(&mut r);
+    let ro = "Read-only (the agent can look but not change)";
+    let ask = "Ask me before the agent saves or overwrites a file";
+    assert!(r.app().agent.settings.ask_before_save && !r.app().agent.settings.read_only);
+    r.h.get_by_label(ro).click();
+    r.h.get_by_label(ask).click();
+    r.h.run_steps(3);
+    assert!(r.app().agent.settings.read_only && !r.app().agent.settings.ask_before_save);
+    // Reset access asks first; Cancel is the default and changes nothing.
+    r.h.get_by_label("Reset access").click();
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label_contains("Every connected coding agent is disconnected").is_some());
+    assert!(!r.app().agent.host.reset_requested);
+    r.h.get_by_label("Cancel").click();
+    r.h.run_steps(3);
+    assert!(!r.app().agent.host.reset_requested && r.h.query_by_label_contains("Every connected coding agent").is_none());
+    r.h.get_by_label("Reset access").click();
+    r.h.run_steps(3);
+    r.h.get_all_by_label("Reset access").last().unwrap().click();
+    r.h.run_steps(3);
+    assert!(r.app().agent.host.reset_requested, "the host is asked to reset");
+    // Activity opens the activity panel.
+    r.h.get_by_label("Activity…").click();
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Copy log").is_some());
+}
+
+#[test]
+fn the_agent_cannot_open_or_change_this_panel() {
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    r.app_mut().agent.settings.enabled = true;
+    let before = r.app().agent.settings.clone();
+    for (method, params) in [
+        ("engine.execute", json!({"command": "agent.connect.show", "params": {}})),
+        ("engine.execute", json!({"command": "ui.menu.invoke", "params": {"id": "agent.connect.show"}})),
+        ("ui.menu.invoke", json!({"id": "agent.connect.show"})),
+        ("ui.click", json!({"label": SWITCH})),
+        ("ui.set", json!({"label": SWITCH, "value": false})),
+        ("cmdline.input", json!({"text": "agent.connect.show"})),
+        ("cmdline.script", json!({"text": "agent.connect.show\n"})),
+    ] {
+        let reply = r.agent(method, params.clone());
+        // Everything that names the command or a UI input is refused outright; the typed lines find
+        // no such command. None of them opens the panel.
+        if !method.starts_with("cmdline") {
+            assert!(is_not_run(&reply), "{method} {params}: {reply}");
+        }
+        assert!(!r.app().agent.connect.open, "{method} {params} opened the panel");
+    }
+    assert_eq!(r.app().agent.settings, before);
+    assert!(!r.app().agent.host.reset_requested);
+}
+
+#[test]
+fn panel_is_labelled_keyboard_reachable_and_themed() {
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    r.app_mut().agent.settings.enabled = true;
+    r.app_mut().agent.host.running = true;
+    open_panel(&mut r);
+    // Every control has its role and a name that is its visible label.
+    for (label, role) in [
+        (SWITCH, egui::accesskit::Role::CheckBox),
+        ("Read-only (the agent can look but not change)", egui::accesskit::Role::CheckBox),
+        ("Ask me before the agent saves or overwrites a file", egui::accesskit::Role::CheckBox),
+        ("Copy setup", egui::accesskit::Role::Button),
+        ("Reset access", egui::accesskit::Role::Button),
+        ("Activity…", egui::accesskit::Role::Button),
+        ("Choose…", egui::accesskit::Role::Button),
+    ] {
+        assert_eq!(r.h.get_all_by_label(label).next().unwrap().accesskit_node().role(), role, "{label}");
+    }
+    assert!(
+        r.h.get_by_label("Claude Code").accesskit_node().toggled().is_some()
+            || r.h.get_by_label("Claude Code").accesskit_node().is_selected().is_some()
+    );
+    // The keyboard moves focus through the panel's controls with no trap.
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..30 {
+        r.h.key_press(egui::Key::Tab);
+        r.h.run_steps(1);
+        if let Some(id) = r.h.ctx.memory(|m| m.focused()) {
+            seen.insert(id);
+        }
+    }
+    assert!(seen.len() >= 8, "Tab reached only {} controls", seen.len());
+    // Both themes draw the panel from the tokens: nothing is left unreadable (the text is drawn).
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        cadcraft_ui_egui::theme::apply(&r.h.ctx, theme, false);
+        r.h.run_steps(3);
+        assert!(r.h.query_by_label(SWITCH).is_some());
+    }
+}
+
+#[test]
+fn web_build_has_no_agent_host() {
+    let mut r = web_rig();
+    assert!(!r.app().agent.host.available, "a copy with no host says so by default");
+    open_panel(&mut r);
+    assert!(r.h.query_by_label_contains("Connect button in Craneye").is_some());
+    assert!(r.h.query_by_label(SWITCH).is_none(), "no switch where there is nothing to switch");
+    assert!(r.h.query_by_label_contains("Agent on").is_none());
+}
+
+#[test]
+fn the_status_bar_shows_a_pill_while_the_agent_switch_is_on() {
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    r.app_mut().agent.settings.enabled = false;
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Agent on").is_none() && r.h.query_by_label("Agent connected").is_none());
+    r.app_mut().agent.settings.enabled = true;
+    r.app_mut().agent.host.running = true;
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Agent on").is_some());
+    r.app_mut().agent.host.clients = 2;
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Agent connected").is_some());
+    r.h.get_by_label("Agent connected").click();
+    r.h.run_steps(3);
+    assert!(r.app().agent.connect.open, "the pill opens the panel");
+}
+
+/// For looking at: with CADCRAFT_LIFT_SHOTS set to a folder, the panel is rendered there, light and
+/// dark, in the states a person meets.
+#[test]
+fn connect_panel_renders_for_looking() {
+    let Some(dir) = std::env::var_os("CADCRAFT_LIFT_SHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut r = rig();
+    signed_in(&mut r, "operations");
+    let w = folder("look-connect");
+    with_folders(&mut r, Some(&w), Some(&w));
+    r.app_mut().agent.settings.enabled = true;
+    r.app_mut().agent.host.running = true;
+    r.app_mut().agent.host.clients = 1;
+    open_panel(&mut r);
+    for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+        cadcraft_ui_egui::theme::apply(&r.h.ctx, theme, false);
+        r.h.run_steps(3);
+        r.h.render().unwrap().save(dir.join(format!("t11-connect-{name}.png"))).unwrap();
+    }
+    r.app_mut().agent.locked = true;
+    r.app_mut().agent.settings.enabled = false;
+    r.h.run_steps(3);
+    r.h.render().unwrap().save(dir.join("t11-connect-locked-dark.png")).unwrap();
+    let _ = std::fs::remove_dir_all(&w);
+}
+
 // craneye: desktop. The host's own lock (the sign-in panel over the editor) is the same lock as
 // the agent's: one check, `state: "not-run"`, at every layer.
 #[test]

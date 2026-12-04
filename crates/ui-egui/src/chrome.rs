@@ -378,6 +378,8 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         // MODEL / PAPER (layouts only): toggles MSPACE and PSPACE like AutoCAD's status button.
         let mut coord_right = rx - 8.0;
         // The annotation scale list (model space).
+        // craneye: the coding agent pill while the agent switch is on.
+        coord_right = crate::agent_ui::connect::status(app, ui, coord_right, r.center().y);
         coord_right = annoscale::status(app, ui, coord_right, r.center().y);
         if matches!(app.session.layout_space(), cadcraft_doc::Space::Paper(_)) {
             let model = app.session.state().is_ok_and(|st| st.mspace.is_some());
