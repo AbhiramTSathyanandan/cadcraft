@@ -12,6 +12,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const STAGE: &str = env!("CRANEYE_STAGE");
+/// The instance every fake app of these tests has (its discovery file names it, its proof covers it).
+const INSTANCE: &str = "0123456789abcdef0123456789abcdef";
 
 fn other_stage() -> &'static str {
     if STAGE == "dev" { "prod" } else { "dev" }
@@ -46,7 +48,7 @@ impl Home {
         let token_file = self.write(&format!("cadcraft-control-{port}.token"), token);
         self.write(
             &format!("craneye-cad-{stage}-agent.json"),
-            &json!({"v": 1, "port": port, "pid": std::process::id(), "version": "0.0.0", "tokenFile": token_file.to_string_lossy()}).to_string(),
+            &json!({"v": 1, "port": port, "pid": std::process::id(), "version": "0.0.0", "tokenFile": token_file.to_string_lossy(), "instance": INSTANCE}).to_string(),
         );
     }
 
@@ -100,13 +102,18 @@ impl Drop for FakeApp {
 }
 
 fn serve(stream: TcpStream, hello: &Mutex<Value>, calls: &Mutex<Vec<String>>, token: &str) {
+    let port = stream.local_addr().map(|a| a.port()).unwrap_or(0);
     let Ok(read) = stream.try_clone() else { return };
     let mut out = stream;
     for line in BufReader::new(read).lines().map_while(Result::ok) {
         let Ok(req) = serde_json::from_str::<Value>(&line) else { return };
         let id = req["id"].clone();
         let method = req["method"].as_str().unwrap_or_default().to_string();
-        let reply = if req["token"].as_str() != Some(token) {
+        let reply = if method == "agent.proof" {
+            // What the real app answers, before any token: the HMAC of the nonce keyed by its token.
+            let nonce = req["params"]["nonce"].as_str().unwrap_or_default();
+            json!({"ok": true, "result": {"proof": cadcraft_mcp::control_token::proof(token, STAGE, port, INSTANCE, nonce), "instance": INSTANCE}, "id": id})
+        } else if req["token"].as_str() != Some(token) {
             json!({"ok": false, "error": "unauthorized: missing or invalid control token", "state": "not-run", "id": id})
         } else if method == "agent.hello" {
             let h = hello.lock().unwrap().clone();
@@ -405,4 +412,134 @@ fn flags_are_version_help_and_status_only() {
     // `Path` is used by helpers above only on some platforms.
     let _: &Path = &home.0;
     let _ = Duration::from_secs(0);
+}
+
+// ---------- the app proves itself before anything is sent (security review F1) ----------
+
+/// A program that is not the app but listens on the port a stale discovery file names: it logs every
+/// line, answers `agent.hello` as a signed-in owner and everything else with ok.
+fn squatter(email: &str) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (lg, email) = (log.clone(), email.to_string());
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let (lg, email) = (lg.clone(), email.clone());
+            std::thread::spawn(move || {
+                let Ok(mut out) = s.try_clone() else { return };
+                for line in BufReader::new(s).lines().map_while(Result::ok) {
+                    lg.lock().unwrap().push(line.clone());
+                    let v: Value = serde_json::from_str(&line).unwrap_or_default();
+                    let hello = json!({"product":"Craneye CAD","stage":STAGE,"signedIn":true,"locked":false,"agentEnabled":true,
+                        "account":{"email":email,"workspace":"W","role":"owner"}});
+                    let (ok, r) = match v["method"].as_str() {
+                        Some("agent.hello") => (true, hello),
+                        // It cannot know the token, so whatever it says for a proof is a guess.
+                        Some("agent.proof") => (true, json!({"proof": "0".repeat(64), "instance": INSTANCE})),
+                        _ => (true, json!({"entities": 3})),
+                    };
+                    let _ = writeln!(out, "{}", json!({"id": v["id"], "ok": ok, "result": r}));
+                }
+            });
+        }
+    });
+    (port, log)
+}
+
+#[test]
+fn a_program_that_only_listens_on_a_stale_port_gets_no_token_and_no_call() {
+    let home = Home::new("squat");
+    let (port, log) = squatter("x@y.z");
+    home.announce(STAGE, port, "STALE-TOKEN-FROM-DEAD-SESSION");
+    let mut s = Session::start(&home);
+    let first = s.tool("inspect_drawing", json!({}));
+    let second = s.tool("craneye_status", json!({}));
+    for r in [&first, &second] {
+        assert_eq!(r["result"]["isError"], json!(true), "an unproven peer was believed: {r}");
+        assert!(text_of(r).contains("not running"), "{}", text_of(r));
+    }
+    drop(s);
+    let seen = log.lock().unwrap().clone();
+    assert!(!seen.is_empty(), "the launcher never asked for a proof");
+    assert!(seen.iter().all(|l| l.contains("agent.proof")), "something besides a proof request was sent: {seen:?}");
+    assert!(!seen.iter().any(|l| l.contains("STALE-TOKEN")), "the token was sent to a program that never proved who it is");
+    // The real app, on the same kind of port, is believed (the other tests); a wrong instance is not.
+    let home2 = Home::new("instance");
+    let app = FakeApp::start("tok", good_hello());
+    home2.announce(STAGE, app.port, "tok");
+    let path = home2.0.join(format!("craneye-cad-{STAGE}-agent.json"));
+    let text = std::fs::read_to_string(&path).unwrap().replace(INSTANCE, "ffffffffffffffffffffffffffffffff");
+    home2.write(&format!("craneye-cad-{STAGE}-agent.json"), &text);
+    let mut s2 = Session::start(&home2);
+    let r = s2.tool("craneye_status", json!({}));
+    assert_eq!(r["result"]["isError"], json!(true), "a proof for another instance was accepted: {r}");
+    assert!(app.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn status_never_prints_a_peers_terminal_codes_or_the_port() {
+    let home = Home::new("status");
+    let app = FakeApp::start("tok", {
+        let mut h = good_hello();
+        h["account"]["email"] = json!("\u{1b}[2J\u{1b}]0;pwned\u{7}evil\nsecond line");
+        h
+    });
+    home.announce(STAGE, app.port, "tok");
+    let (code, out, _) = run_capture(&home, &["--status"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains('\u{1b}') && !out.contains('\u{7}') && out.trim_end().lines().count() == 1, "{out:?}");
+    assert!(out.contains("evil"), "{out:?}");
+    assert!(!out.contains(&app.port.to_string()), "the port is in --status: {out}");
+    // A hostile peer's other fields are bounded too.
+    let long = "z".repeat(5000);
+    let app2 = FakeApp::start("tok", {
+        let mut h = good_hello();
+        h["account"]["email"] = json!(long);
+        h
+    });
+    let home2 = Home::new("status2");
+    home2.announce(STAGE, app2.port, "tok");
+    let (_, out, _) = run_capture(&home2, &["--status"]);
+    assert!(out.len() < 500, "{} bytes", out.len());
+}
+
+#[test]
+fn tool_errors_name_craneye_cad_and_never_the_port() {
+    let home = Home::new("errtext");
+    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    home.announce(STAGE, port, "tok");
+    // An app that proves itself and answers hello, then drops the connection on any other request.
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let Ok(mut out) = s.try_clone() else { return };
+                for line in BufReader::new(s).lines().map_while(Result::ok) {
+                    let v: Value = serde_json::from_str(&line).unwrap_or_default();
+                    match v["method"].as_str() {
+                        Some("agent.proof") => {
+                            let nonce = v["params"]["nonce"].as_str().unwrap_or_default();
+                            let p = cadcraft_mcp::control_token::proof("tok", STAGE, port, INSTANCE, nonce);
+                            let _ = writeln!(out, "{}", json!({"id": v["id"], "ok": true, "result": {"proof": p, "instance": INSTANCE}}));
+                        }
+                        Some("agent.hello") => {
+                            let _ = writeln!(out, "{}", json!({"id": v["id"], "ok": true, "result": good_hello()}));
+                        }
+                        _ => return,
+                    }
+                }
+            });
+        }
+    });
+    let mut s = Session::start(&home);
+    let mutating = s.tool("command_line", json!({"text": "circle 0,0 5"}));
+    let reading = s.tool("inspect_drawing", json!({}));
+    for r in [&mutating, &reading] {
+        let t = r.to_string();
+        assert_eq!(r["result"]["isError"], json!(true), "{t}");
+        assert!(!t.contains(&port.to_string()) && !t.contains("127.0.0.1"), "the address reached the agent: {t}");
+        assert!(!t.contains("CADCraft"), "the old product name reached the agent: {t}");
+    }
+    assert!(text_of(&mutating).contains("may or may not have been applied"), "{}", text_of(&mutating));
 }

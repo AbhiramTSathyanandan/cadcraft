@@ -863,6 +863,15 @@ fn person_circle(r: &mut Rig, x: i32) {
     assert_eq!(r.local("engine.execute", json!({"command": "circle", "params": {"center": [x, 0], "radius": 1}}))["ok"], json!(true));
 }
 
+/// A request that arrived `age_ms` ago (its arrival put back), so what depends on how long it has
+/// waited does not depend on the clock of the machine running the test.
+fn queue_aged(r: &mut Rig, method: &str, params: Value, age_ms: f64) -> cadcraft_ui_egui::PendingReply {
+    let (mut req, pending) = ControlRequest::with_source(Source::Agent, method, params);
+    req.arrived_ms -= age_ms;
+    r.tx.send(req).unwrap();
+    pending
+}
+
 fn queue(r: &mut Rig, method: &str, params: Value) -> cadcraft_ui_egui::PendingReply {
     let (req, pending) = ControlRequest::with_source(Source::Agent, method, params);
     r.tx.send(req).unwrap();
@@ -1066,12 +1075,15 @@ fn a_request_that_waited_past_its_callers_patience_is_not_run_late() {
     let w = folder("waited");
     let mut r = rig();
     with_folders(&mut r, None, Some(&w));
-    r.app_mut().agent.ask.deadline_ms = 40.0;
     let save = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
     r.h.run_steps(3);
-    let circle = queue(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    assert!(ask_visible(&r));
+    // A request that arrived while the question was up, and whose caller's time ran out meanwhile (its
+    // arrival is put back by more than the budget: no waiting on a clock, so no race with a slow machine).
+    let circle = queue_aged(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}), 26_000.0);
     r.h.run_steps(3);
-    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(circle.try_reply().is_none(), "it waits behind the question");
+    r.h.get_by_label("Deny").click();
     r.h.run_steps(4);
     assert!(is_not_run(&save.try_reply().unwrap()));
     let late = circle.try_reply().expect("answered");
@@ -1274,26 +1286,21 @@ fn a_held_request_is_refused_when_its_budget_from_arrival_is_spent() {
     let w = folder("arrival-budget");
     let mut r = rig();
     with_folders(&mut r, None, Some(&w));
-    r.app_mut().agent.ask.deadline_ms = 600.0;
+    let budget = r.app().agent.ask.deadline_ms;
     let a = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
     r.h.run_steps(3);
-    let b = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}));
+    // B arrived 24 s ago (its arrival is put back; no waiting on a clock): a second of its budget is left.
+    let b = queue_aged(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}), 24_000.0);
     r.h.run_steps(3);
     assert!(ask_visible(&r) && b.try_reply().is_none());
-    std::thread::sleep(std::time::Duration::from_millis(350));
     r.h.get_by_label("Deny").click();
     r.h.run_steps(4);
     assert!(is_not_run(&a.try_reply().expect("A was answered")));
-    // B now has the question, with what is left of its own 600 ms. Wait past it, and press Allow
-    // if the question is still there.
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    if let Some(allow) = r.h.query_by_label("Allow") {
-        allow.click();
-    }
-    r.h.run_steps(6);
-    let reply = b.try_reply().expect("B was answered");
-    assert!(is_not_run(&reply), "{reply}");
-    assert!(!w.join("b.dxf").exists(), "B ran after its caller's time was spent");
+    // B has the question now, with the budget it has left, counted from its own arrival.
+    let (deadline, arrived) = r.app().agent.ask.pending.as_ref().map(|h| (h.deadline, h.req.arrived_ms)).expect("B is being asked about");
+    assert!((deadline - arrived - budget).abs() < 1e-6, "B's deadline is {} ms after its arrival, not {budget}", deadline - arrived);
+    assert!(deadline - cadcraft_ui_egui::now_ms() <= 1_500.0, "B was given a fresh budget when its turn came");
+    assert!(!w.join("b.dxf").exists());
     let _ = std::fs::remove_dir_all(&w);
 }
 
@@ -3069,4 +3076,195 @@ fn hello_and_state_report_the_host_lock() {
     r.app_mut().set_input_locked(true);
     assert_eq!(cadcraft_ui_egui::agent_ui::hello(r.app())["locked"], json!(true));
     assert_eq!(cadcraft_ui_egui::agent_ui::state(r.app())["locked"], json!(true));
+}
+
+// ---------- security review F1 (desktop half) ----------
+
+/// The agent's own request queue, as the desktop's agent server has it (separate from the person's).
+fn agent_queue(r: &mut Rig) -> Sender<ControlRequest> {
+    let (tx, rx) = channel();
+    r.app_mut().set_agent_control(Some(rx));
+    tx
+}
+
+fn via(tx: &Sender<ControlRequest>, source: Source, method: &str, params: Value) -> cadcraft_ui_egui::PendingReply {
+    let (req, pending) = ControlRequest::with_source(source, method, params);
+    tx.send(req).unwrap();
+    pending
+}
+
+fn answer(r: &mut Rig, p: &cadcraft_ui_egui::PendingReply) -> Option<Value> {
+    for _ in 0..40 {
+        r.h.run_steps(1);
+        if let Some(v) = p.try_reply() {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// An agent request in the agent queue is held to the policy; the same request in the person's
+/// queue is not. The request's source decides, not the queue it came through.
+#[test]
+fn the_agent_queue_is_held_to_policy_and_the_local_queue_is_not() {
+    io_hooks();
+    let w = folder("f1-queues");
+    let mut r = rig();
+    let agent_tx = agent_queue(&mut r);
+    let p = via(&agent_tx, Source::Agent, "ui.click", json!({"x": 5, "y": 5}));
+    assert!(is_not_run(&answer(&mut r, &p).unwrap()));
+    let p = via(&r.tx.clone(), Source::Local, "ui.inspect", json!({}));
+    assert_eq!(answer(&mut r, &p).unwrap()["ok"], json!(true));
+    // No folders: an agent's export is refused; the person's own is not confined.
+    let p = via(&agent_tx, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("agent.dxf").to_string_lossy()}}));
+    assert!(is_not_run(&answer(&mut r, &p).unwrap()));
+    assert!(!w.join("agent.dxf").exists());
+    let mine = w.join("local.dxf");
+    let p = via(&r.tx.clone(), Source::Local, "engine.execute", json!({"command": "export", "params": {"path": mine.to_string_lossy()}}));
+    assert_eq!(answer(&mut r, &p).unwrap()["ok"], json!(true));
+    assert!(mine.exists());
+    // A request labelled Agent that comes by the person's queue is still the agent's.
+    let p = via(&r.tx.clone(), Source::Agent, "ui.click", json!({"x": 5, "y": 5}));
+    assert!(is_not_run(&answer(&mut r, &p).unwrap()));
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn the_lock_covers_both_queues() {
+    let mut r = rig();
+    let agent_tx = agent_queue(&mut r);
+    let n = r.entities();
+    r.app_mut().agent.locked = true;
+    let a = via(&agent_tx, Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    let l = via(&r.tx.clone(), Source::Local, "engine.execute", json!({"command": "circle", "params": {"center": [3, 0], "radius": 1}}));
+    assert!(is_not_run(&answer(&mut r, &a).unwrap()) && is_not_run(&answer(&mut r, &l).unwrap()));
+    assert_eq!(r.entities(), n);
+    r.app_mut().agent.locked = false;
+    r.app_mut().set_input_locked(true);
+    let a = via(&agent_tx, Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    assert!(is_not_run(&answer(&mut r, &a).unwrap()));
+    assert_eq!(r.entities(), n);
+}
+
+/// Reset access (and a stop) answers the question being asked and everything queued behind it as
+/// not run: what the old connection handed over cannot be allowed, or run, afterwards.
+#[test]
+fn reset_access_revokes_the_requests_the_old_connection_held() {
+    io_hooks();
+    let w = folder("f1-reset");
+    let mut r = rig();
+    r.app_mut().agent.settings.write_folder = Some(w.clone());
+    let agent_tx = agent_queue(&mut r);
+    let save = via(&agent_tx, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("old.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    let circle = via(&agent_tx, Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    let typed = via(&agent_tx, Source::Agent, "cmdline.input", json!({"text": "circle 5,5 1"}));
+    r.h.run_steps(4);
+    let n = r.entities();
+    // Reset access, as the host does it: the old queue goes, a new one comes.
+    r.app_mut().set_agent_control(None);
+    let new_tx = agent_queue(&mut r);
+    r.h.run_steps(4);
+    for (what, p) in [("the save", &save), ("the circle", &circle), ("the typed line", &typed)] {
+        let reply = p.try_reply().unwrap_or_else(|| panic!("{what} was not answered when the connection was reset"));
+        assert!(is_not_run(&reply), "{what}: {reply}");
+    }
+    assert!(!ask_visible(&r), "the old question is still on the screen");
+    assert!(r.h.query_by_label("Allow").is_none());
+    assert_eq!(r.entities(), n);
+    assert!(!w.join("old.dxf").exists());
+    // The new connection works.
+    let p = via(&new_tx, Source::Agent, "engine.execute", json!({"command": "circle", "params": {"center": [9, 9], "radius": 1}}));
+    assert_eq!(answer(&mut r, &p).unwrap()["ok"], json!(true));
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn switching_the_agent_off_answers_everything_held() {
+    io_hooks();
+    let w = folder("f1-off");
+    let mut r = rig();
+    r.app_mut().agent.settings.write_folder = Some(w.clone());
+    let agent_tx = agent_queue(&mut r);
+    let save = via(&agent_tx, Source::Agent, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    r.app_mut().agent.settings.enabled = false;
+    r.app_mut().set_agent_control(None);
+    r.h.run_steps(4);
+    assert!(is_not_run(&save.try_reply().expect("answered")));
+    assert!(!w.join("a.dxf").exists() && !ask_visible(&r));
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// The lock check in the question's answer stands alone: Allow in a locked app runs nothing, with no
+/// frame in between to have answered the queue first.
+#[test]
+fn allow_in_a_locked_app_runs_nothing_whatever_else_would_have_caught_it() {
+    io_hooks();
+    let w = folder("f1-finish");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let pending = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("x.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    let ctx = r.h.ctx.clone();
+    r.app_mut().agent.locked = true;
+    cadcraft_ui_egui::agent_ui::ask::answer_allow(r.app_mut(), &ctx);
+    let reply = pending.try_reply().expect("answered at once");
+    assert!(is_not_run(&reply) && error_of(&reply) == policy::LOCKED, "{reply}");
+    assert!(!w.join("x.dxf").exists());
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// The questions the person must answer are announced when they appear (rule 21).
+#[test]
+fn the_ask_and_reset_questions_are_live_regions() {
+    io_hooks();
+    let w = folder("f1-live");
+    let mut r = rig();
+    with_folders(&mut r, None, Some(&w));
+    let _pending = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("x.dxf").to_string_lossy()}}));
+    r.h.run_steps(4);
+    let live = r.h.get_by_label_contains("The coding agent wants to save").accesskit_node().live();
+    assert!(live != egui::accesskit::Live::Off, "the save question is not a live region: {live:?}");
+    r.h.get_by_label("Deny").click();
+    r.h.run_steps(3);
+    signed_in(&mut r, "operations");
+    r.app_mut().agent.settings.enabled = true;
+    r.app_mut().agent.host.running = true;
+    open_panel(&mut r);
+    r.h.get_by_label("Reset access").click();
+    r.h.run_steps(3);
+    let live = r.h.get_by_label_contains("Every connected coding agent is disconnected").accesskit_node().live();
+    assert!(live != egui::accesskit::Live::Off, "the reset question is not a live region: {live:?}");
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+/// On the desktop an agent works as the person signed in: no account, no workspace or a field-crew
+/// role means nothing runs, and hello says so.
+#[test]
+fn an_agent_runs_nothing_without_an_account_with_a_workspace_that_is_not_field_crew() {
+    for (case, tweak) in [("no email", 0), ("no workspace", 1), ("no role", 2), ("field", 3)] {
+        let mut r = rig();
+        signed_in(&mut r, "operations");
+        match tweak {
+            0 => r.app_mut().agent.identity.email = None,
+            1 => r.app_mut().agent.identity.workspace = None,
+            2 => r.app_mut().agent.identity.role = None,
+            _ => r.app_mut().agent.identity.role = Some("field".into()),
+        }
+        let n = r.entities();
+        let reply = r.exec("circle", json!({"center": [0, 0], "radius": 1}));
+        assert!(is_not_run(&reply) && error_of(&reply) == policy::NO_ACCOUNT, "{case}: {reply}");
+        assert_eq!(r.entities(), n);
+        let hello = r.agent("agent.hello", json!({}));
+        if tweak == 0 {
+            assert_eq!(hello["result"]["signedIn"], json!(false), "{case}: {hello}");
+        }
+    }
+    let mut r = rig();
+    signed_in(&mut r, "owner");
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 1}))["ok"], json!(true));
 }
