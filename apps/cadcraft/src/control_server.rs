@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
-use cadcraft_ui_egui::ControlRequest;
+use cadcraft_ui_egui::{ControlRequest, Source};
 use serde_json::{Value, json};
 
 /// Resource bounds for the control server.
@@ -39,6 +39,9 @@ struct Limits {
     write_timeout: Duration,
     /// How long a request waits for the app's answer.
     reply_timeout: Duration,
+    // craneye: who the requests of this server are from: the person's own tools (the default) or a
+    // coding agent, whose requests the app holds to its agent policy.
+    source: Source,
 }
 
 impl Default for Limits {
@@ -54,6 +57,7 @@ impl Default for Limits {
             idle_timeout: Duration::from_secs(600),
             write_timeout: Duration::from_secs(30),
             reply_timeout: Duration::from_secs(60),
+            source: Source::Local,
         }
     }
 }
@@ -61,6 +65,12 @@ impl Default for Limits {
 /// Start the loopback server with a fresh session token and a bounded request queue.
 /// Binding or token-issuance failure returns a disconnected receiver.
 pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
+    start_as(port, ctx, Source::Local)
+}
+
+// craneye: the same server for any source: a server made for a coding agent passes
+// `Source::Agent`, and every request it queues is the agent's.
+fn start_as(port: u16, ctx: egui::Context, source: Source) -> Receiver<ControlRequest> {
     match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => {
             // Loopback TCP cannot tell local users apart, so issue an unguessable per-session
@@ -77,7 +87,7 @@ pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
             if let Ok(path) = cadcraft_mcp::control_token::token_path(port) {
                 log::info!("control server listening on 127.0.0.1:{port} (token in {})", path.display());
             }
-            serve_listener(l, Limits::default(), ctx, token)
+            serve_listener(l, Limits { source, ..Limits::default() }, ctx, token)
         }
         Err(e) => {
             log::error!("control server failed to bind 127.0.0.1:{port}: {e}");
@@ -391,7 +401,7 @@ fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context
                             break;
                         }
                     };
-                    let (req, pending) = ControlRequest::new(method, params);
+                    let (req, pending) = ControlRequest::with_source(limits.source, method, params); // craneye: the server's source
                     let mut r = match tx.try_send(req) {
                         Ok(()) => {
                             ctx.request_repaint();
@@ -609,6 +619,20 @@ mod tests {
         assert_eq!((busy["id"].as_i64(), busy["state"].as_str()), (Some(2), Some("not-run")), "{busy}");
         assert_eq!(first.join().unwrap()[0]["state"], "not-run");
         drop(rx);
+    }
+
+    /// A server made for a coding agent marks every request it queues as the agent's; the
+    /// ordinary server marks them as local ones.
+    #[test]
+    fn a_server_for_an_agent_queues_agent_requests() {
+        for source in [Source::Local, Source::Agent] {
+            let (addr, rx) = serve_with(Limits { source, ..short() });
+            let client = std::thread::spawn(move || exchange(addr, req_line(1, "ping").as_bytes()));
+            let got = rx.recv_timeout(Duration::from_secs(4)).expect("the request was queued");
+            assert_eq!(got.source, source);
+            drop(got);
+            let _ = client.join();
+        }
     }
 
     /// Connections can't together buffer more request-line bytes than the budget: a second large

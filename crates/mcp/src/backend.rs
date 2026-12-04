@@ -610,6 +610,36 @@ mod tests {
             server.join().unwrap();
         }
     }
+    /// A locked app answers every request `state: "not-run"` with the lock's own text: the call
+    /// fails without a resend (the app never started it), says it is safe to send again, and the
+    /// connection stays usable for the next one.
+    #[test]
+    fn locked_reply_is_not_run() {
+        const LOCKED: &str = "Craneye CAD is locked until someone signs in.";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut out = conn;
+            let mut seen = 0;
+            for id in 1..=2 {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                seen += 1;
+                writeln!(out, "{}", json!({"id": id, "ok": false, "error": LOCKED, "state": "not-run"})).unwrap();
+            }
+            seen
+        });
+        let mut remote = Remote::connect(&addr).unwrap();
+        for method in ["engine.execute", "drawing.inspect"] {
+            let err = remote.call(method, json!({"command": "circle", "params": {}})).unwrap_err();
+            assert!(err.contains(LOCKED) && err.contains("safe to send again"), "{err}");
+            assert!(!err.contains("may or may not"), "{err}");
+        }
+        assert_eq!(server.join().unwrap(), 2, "each request reached the app once, on one connection");
+    }
+
     /// Retrying a read after a lost reply reloads the replacement server session token.
     #[test]
     fn safe_retry_rereads_a_rotated_token_after_a_lost_reply() {

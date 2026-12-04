@@ -17,6 +17,7 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     ..craft_update::suite::CADCRAFT
 };
 
+pub mod agent_ui; // craneye: coding agent policy, activity log (new files)
 pub mod aliasdlg;
 pub mod animation;
 pub mod attedit;
@@ -93,7 +94,7 @@ use cadcraft_engine::Session;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use control::{ControlRequest, ControlResponse, PendingReply};
+pub use control::{ControlRequest, ControlResponse, PendingReply, Source};
 
 /// The host storage key for [`CadApp::prefs_json`].
 pub const PREFS_KEY: &str = "cadcraft.prefs";
@@ -404,6 +405,8 @@ pub struct CadApp {
     pub attedit: attedit::State,
     /// The Lift plan checks panel (`lift_ui::plan_checks`). // craneye:
     pub lift_checks: lift_ui::plan_checks::State,
+    /// What a coding agent may do here, and what it did (`agent_ui`). // craneye:
+    pub agent: agent_ui::Agent,
     /// The problems of the lift-plan file last imported by hand (`lift_ui::plan_import`). // craneye:
     pub lift_import: lift_ui::plan_import::State,
     /// The Edit Block Definition dialog ([`bedit`]).
@@ -476,6 +479,7 @@ impl CadApp {
             array_dlg: None,
             attedit: attedit::State::default(),
             lift_checks: lift_ui::plan_checks::State::default(), // craneye:
+            agent: agent_ui::Agent::default(),                   // craneye:
             lift_import: lift_ui::plan_import::State::default(), // craneye:
             bedit: bedit::State::default(),
             wblock: wblock::State::default(),
@@ -1031,6 +1035,7 @@ impl CadApp {
         // Consume-based queues: each item is handled once, whichever callback delivers it. A
         // reply arriving during a later pass is never starved until the next frame.
         self.drain_control(ctx);
+        agent_ui::tick(self, ctx); // craneye: answers to held agent requests, deadlines
         self.finish_pick(ctx);
         self.finish_opening();
         // Finishing an open switches to the new drawing.
@@ -1264,6 +1269,7 @@ impl CadApp {
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, ui.ctx());
         dialogs::show(self, ui.ctx());
+        agent_ui::show(self, ui.ctx()); // craneye: the ask-before-save question, the activity panel
         palettes::patterns::prompt_picker(self, ui.ctx());
         closing::prompt(self, ui.ctx());
         save_loss::prompt(self, ui.ctx());
@@ -1284,6 +1290,19 @@ impl CadApp {
                 continue;
             }
             let reply = req.reply.clone();
+            // craneye: a locked app runs nothing, whoever asks, and says so (`state: not-run`).
+            if let Some(refusal) = agent_ui::policy::locked_reply(self) {
+                let _ = reply.send(refusal);
+                continue;
+            }
+            // craneye: a coding agent's request goes through the agent policy, which answers it
+            // (now, or after the person's answer to an ask-before-save question).
+            if req.source == control::Source::Agent {
+                agent_ui::policy::dispatch(self, ctx, req);
+                capture::note_identity(self, ctx);
+                ctx.request_repaint();
+                continue;
+            }
             match control::handle(self, ctx, &req) {
                 control::Outcome::Done(v) => {
                     let _ = reply.send(v);
