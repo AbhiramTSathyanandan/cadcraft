@@ -31,6 +31,14 @@ const PNG: &[u8] = &[
     0xAE, 0x42, 0x60, 0x82,
 ];
 
+/// Roots that confine nothing: the root of the file system, read and write. A headless server
+/// must have both roots (AGENTS rule 18), so the setup of a fixture and the control walk, which
+/// ran with none, run with these.
+fn wide() -> Vec<String> {
+    let top = std::env::temp_dir().ancestors().last().map(Path::to_path_buf).unwrap_or_default();
+    vec!["--automation-read-root".into(), s(&top), "--automation-write-root".into(), s(&top)]
+}
+
 /// `p` as the text a tool call passes.
 fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
@@ -352,7 +360,7 @@ fn walk(tag: &str, roots: bool) -> Walk {
     let args = if roots {
         vec!["--automation-read-root".into(), s(&f.base.join("in")), "--automation-write-root".into(), s(&f.base.join("out"))]
     } else {
-        vec![]
+        wide()
     };
     let cwd = f.outside.join("cwd");
     let config = f.outside.join("config");
@@ -564,7 +572,10 @@ fn the_walk_finds_escapes_without_roots() {
             "datalink",
             "tool:open",
             "setvar:QNEWTEMPLATE",
-            "setvar:SAVEFILEPATH",
+            // (`setvar:SAVEFILEPATH` read outside when the control ran with no roots. The control
+            // now runs with whole-disk roots, the least a headless server may have (AGENTS rule
+            // 18), and under any roots that variable is checked before it is read. The walk under
+            // the real roots, `no_command_escapes_the_roots`, still includes it.)
         ] {
             assert!(kinds(id, &["read "]), "the walk no longer finds `{id}` reading outside: {found:?}");
         }
@@ -579,7 +590,7 @@ fn a_drawing_cannot_reach_files_it_names_outside_the_roots() {
     let host = f.base.join("in/host.dxf");
     {
         // Made without roots: a drawing someone hands the agent.
-        let mut free = Server::start(&[], &f.outside.join("cwd"), &f.outside.join("config"));
+        let mut free = Server::start(&wide(), &f.outside.join("cwd"), &f.outside.join("config"));
         free.execute("new", json!({})).unwrap();
         let image = free.execute("imageattach", json!({"path": s(&f.outside.join("canary.png"))})).unwrap();
         assert!(image.contains("handle"), "the image attaches: {image}");
@@ -609,7 +620,7 @@ fn a_font_linked_beside_a_drawing_is_not_followed_out() {
     let mut f = Fixture::new("font");
     let host = f.base.join("in/host.dxf");
     {
-        let mut free = Server::start(&[], &f.outside.join("cwd"), &f.outside.join("config"));
+        let mut free = Server::start(&wide(), &f.outside.join("cwd"), &f.outside.join("config"));
         free.execute("new", json!({})).unwrap();
         free.execute("style", json!({"name": "Walk", "font": "walkfont.shx"})).unwrap();
         free.execute("style.current", json!({"name": "Walk"})).unwrap();
@@ -668,7 +679,7 @@ fn a_plotter_link_outside_the_roots_is_not_removed() {
 fn without_roots_an_unreadable_settings_folder_still_lists_devices() {
     let f = Fixture::new("devices");
     let not_a_folder = f.outside.join("canary.txt");
-    let mut server = Server::start(&[], &f.outside.join("cwd"), &not_a_folder);
+    let mut server = Server::start(&wide(), &f.outside.join("cwd"), &not_a_folder);
     let list = server.execute("plottermanager", json!({"action": "list"})).unwrap();
     assert!(list.contains("devices"), "{list}");
 }
@@ -679,7 +690,7 @@ fn a_font_beside_a_drawing_inside_the_roots_is_used() {
     let f = Fixture::new("font-inside");
     let host = f.base.join("in/host.dxf");
     {
-        let mut free = Server::start(&[], &f.outside.join("cwd"), &f.outside.join("config"));
+        let mut free = Server::start(&wide(), &f.outside.join("cwd"), &f.outside.join("config"));
         free.execute("new", json!({})).unwrap();
         free.execute("style", json!({"name": "Walk", "font": "walkinside.shx"})).unwrap();
         free.execute("style.current", json!({"name": "Walk"})).unwrap();
@@ -706,7 +717,7 @@ fn a_font_link_leading_out_does_not_cost_the_fonts_beside_it() {
     let mut f = Fixture::new("font-mixed");
     let host = f.base.join("in/host.dxf");
     {
-        let mut free = Server::start(&[], &f.outside.join("cwd"), &f.outside.join("config"));
+        let mut free = Server::start(&wide(), &f.outside.join("cwd"), &f.outside.join("config"));
         free.execute("new", json!({})).unwrap();
         for (style, font) in [("Good", "walkgood.shx"), ("Bad", "walkbad.shx")] {
             free.execute("style", json!({"name": style, "font": font})).unwrap();

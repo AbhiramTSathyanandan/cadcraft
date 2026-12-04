@@ -260,6 +260,7 @@ pub fn classify(app: &CadApp, req: &ControlRequest) -> Result<Plan, String> {
             // the one sort of file command that can work where no file can be reached.
             let key = match id.as_str() {
                 "lift.plan.export" => Some("folder"),
+                "lift.plan.validate" | "lift.plan.draw" => Some("path"),
                 _ => None,
             };
             let params = p.get("params").unwrap_or(&Value::Null);

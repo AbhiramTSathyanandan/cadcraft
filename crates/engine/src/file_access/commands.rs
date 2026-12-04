@@ -34,7 +34,9 @@ pub const FILES: &[&str] = &[
     "insert",
     "layout",
     "layout.saveas",
+    "lift.plan.draw",
     "lift.plan.export",
+    "lift.plan.validate",
     "linetype",
     "lisp",
     "minsert",
@@ -571,9 +573,8 @@ pub const NO_FILES: &[&str] = &[
     "lift.titleblock.a3",
     "lift.titleblock.a1",
     "lift.underlay.scale",
-    // craneye: lift.plan.validate and lift.plan.draw (cmd/lift/plan): a plan as data, no path.
-    "lift.plan.validate",
-    "lift.plan.draw",
+    // craneye: lift.plan.checks and lift.plan.read (cmd/lift/plan): the drawing's own data, no path.
+    // (lift.plan.validate and lift.plan.draw may read a plan from a path: they are file commands.)
     "lift.plan.checks",
     "lift.plan.read",
 ];
@@ -599,7 +600,7 @@ pub const AGENT_REFUSED: &[(&str, &str)] = &[
 
 /// Commands that write only through paths checked at the write (`check_write`), so a coding agent
 /// with no folder may start them: the check refuses every path it gives (craneye).
-pub const AGENT_CHECKED_INSIDE: &[&str] = &["lift.plan.export"];
+pub const AGENT_CHECKED_INSIDE: &[&str] = &["lift.plan.export", "lift.plan.validate", "lift.plan.draw"];
 
 /// Why command `id` may not run here; `None` when it may. Without roots in force, and not as a
 /// coding agent, everything may.

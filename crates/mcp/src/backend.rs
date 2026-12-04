@@ -192,14 +192,22 @@ fn not_open(addr: &str, e: std::io::Error) -> std::io::Error {
     )
 }
 
-/// Open the app with the control port of `addr` (macOS: `open -a CADCraft`).
+/// The app `--launch` opens (craneye: the product's own name).
+pub(crate) const APP_NAME: &str = "Craneye CAD";
+
+/// The arguments of the macOS `open` that starts the app with a control port.
+pub(crate) fn launch_args(port: &str) -> Vec<String> {
+    ["-a", APP_NAME, "--args", "--control", port].iter().map(|s| (*s).to_string()).collect()
+}
+
+/// Open the app with the control port of `addr` (macOS: `open -a "Craneye CAD"`).
 fn launch_app(addr: &str) -> std::io::Result<()> {
     let port = addr.rsplit(':').next().filter(|p| p.parse::<u16>().is_ok()).ok_or_else(|| std::io::Error::other(format!("no port in {addr}")))?;
     if cfg!(target_os = "macos") {
-        let ok = std::process::Command::new("open").args(["-a", "CADCraft", "--args", "--control", port]).status()?.success();
-        if ok { Ok(()) } else { Err(std::io::Error::other("could not open CADCraft (is it in Applications?)")) }
+        let ok = std::process::Command::new("open").args(launch_args(port)).status()?.success();
+        if ok { Ok(()) } else { Err(std::io::Error::other(format!("could not open {APP_NAME} (is it in Applications?)"))) }
     } else {
-        Err(std::io::Error::other(format!("CADCraft is not running; start it with `cadcraft --control {port}`")))
+        Err(std::io::Error::other(format!("{APP_NAME} is not running; start it with `cadcraft --control {port}`")))
     }
 }
 
@@ -213,6 +221,8 @@ fn is_read_only(method: &str) -> bool {
             | "cmdline.state"
             | "control.methods"
             | "ping"
+            | "agent.hello"
+            | "agent.state"
             | "ui.inspect"
             | "ui.render"
             | "ui.screenshot"
@@ -333,7 +343,7 @@ impl Backend for Remote {
     }
     /// What this backend talks to, for messages.
     fn describe(&self) -> String {
-        format!("connected to CADCraft at {}", self.addr)
+        format!("connected to Craneye CAD at {}", self.addr)
     }
 }
 
@@ -396,6 +406,28 @@ impl Headless {
                 let id = str_p("command").ok_or("missing `command`")?;
                 let params = p.get("params").cloned().filter(|v| !v.is_null()).unwrap_or(json!({}));
                 s.execute(&id, &params).map_err(|e| e.to_string())
+            }
+            // craneye: what a launcher asks first. A headless session is always "signed in" and
+            // unlocked; its folders are the roots it was given.
+            "agent.hello" | "agent.state" => {
+                let roots = self.roots.as_ref();
+                let folder = |p: Option<&std::path::Path>| p.map(|p| p.display().to_string());
+                Ok(json!({
+                    "product": "Craneye CAD",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "stage": "headless",
+                    "signedIn": true,
+                    "account": {"email": null, "workspace": null, "role": null},
+                    "locked": false,
+                    "agentEnabled": true,
+                    "readOnly": false,
+                    "askBeforeSave": false,
+                    "folders": {
+                        "read": roots.and_then(|r| folder(r.read_root())).into_iter().collect::<Vec<_>>(),
+                        "write": roots.and_then(|r| folder(r.write_root())),
+                    },
+                    "documents": s.docs.len(),
+                }))
             }
             "cmdline.input" => {
                 let before = s.log_mark();
@@ -523,7 +555,7 @@ impl Backend for Headless {
     }
     /// What this backend talks to, for messages.
     fn describe(&self) -> String {
-        "headless CADCraft session".into()
+        "headless Craneye CAD session".into()
     }
 }
 

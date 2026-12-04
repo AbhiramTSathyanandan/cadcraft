@@ -198,34 +198,33 @@ fn writes_go_only_into_the_write_root_and_leave_no_temp_file_outside() {
     assert!(temps.is_empty(), "no temporary file beside or outside the roots: {temps:?}");
 }
 
-/// A root left out grants none of its own access: a read root allows no writes, while a write root also allows reads.
+/// A root left out is not a root with no access: the server does not start with one root (AGENTS
+/// rule 18), so a read root cannot be used without a write root to name, or the reverse.
 #[test]
-fn a_root_left_out_grants_none_of_its_access() {
+fn a_root_left_out_stops_the_server_at_startup() {
     let base = folders("left-out");
+    for args in [vec!["--automation-read-root", &s(&base.join("in"))], vec!["--automation-write-root", &s(&base.join("out"))]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cadcraft-cli")).arg("mcp").args(&args).stdin(Stdio::null()).output().expect("run cadcraft-cli");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("needs both --automation-read-root and --automation-write-root"), "{args:?}");
+    }
+    // A read root grants no writes, and the write root also allows reads.
     let (out, t) = run(
-        &["--automation-read-root", &s(&base.join("in"))],
-        &[("open", json!({"path": s(&base.join("in/a.dxf"))})), ("save", json!({"path": s(&base.join("out/a.dxf"))})), ("save", json!({}))],
-    );
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    ok(&t[0]);
-    refused(&t[1], "write authority is absent");
-    // QSAVE writes over the opened drawing's own path, which is not writable either.
-    refused(&t[2], "write authority is absent");
-
-    let (out, t) = run(
-        &["--automation-write-root", &s(&base.join("out"))],
+        &["--automation-read-root", &s(&base.join("in")), "--automation-write-root", &s(&base.join("out"))],
         &[
             ("open", json!({"path": s(&base.join("in/a.dxf"))})),
+            ("save", json!({"path": s(&base.join("in/new.dxf"))})),
             ("save", json!({"path": s(&base.join("out/new.dxf"))})),
             // Reads are allowed under the write root: the agent can reopen what it saved.
             ("open", json!({"path": s(&base.join("out/new.dxf"))})),
         ],
     );
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    refused(&t[0], "outside the read root (or the write root)");
-    ok(&t[1]);
-    assert!(base.join("out/new.dxf").is_file());
+    ok(&t[0]);
+    refused(&t[1], "outside the write root");
     ok(&t[2]);
+    ok(&t[3]);
 }
 
 /// The shared plotter settings folder is outside the roots: every action refuses and it is unchanged.
@@ -272,16 +271,12 @@ fn plotter_settings_outside_the_roots_are_refused() {
     assert!(!settings.join("Office.plotter.json.cadcraft-tmp").exists());
 }
 
-/// With no roots nothing changes: files anywhere can be reached.
+/// With no roots the server does not start: files anywhere are not reachable (AGENTS rule 18).
 #[test]
-fn without_roots_files_are_reachable_as_before() {
-    let base = folders("none");
-    let (out, t) =
-        run(&[], &[("open", json!({"path": s(&base.join("outside/b.dxf"))})), ("save", json!({"path": s(&base.join("outside/new.dxf"))}))]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    ok(&t[0]);
-    ok(&t[1]);
-    assert!(base.join("outside/new.dxf").is_file());
+fn without_roots_the_server_does_not_start() {
+    let out = Command::new(env!("CARGO_BIN_EXE_cadcraft-cli")).arg("mcp").stdin(Stdio::null()).output().expect("run cadcraft-cli");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
 }
 
 /// A link inside a root leading out is refused for reads and writes.
@@ -364,11 +359,11 @@ fn missing_roots_and_roots_with_connect_fail_at_startup() {
         }
         child.wait_with_output().expect("wait for cadcraft-cli")
     };
-    let out = start(&["--automation-read-root", &s(&base.join("nope"))]);
+    let out = start(&["--automation-read-root", &s(&base.join("nope")), "--automation-write-root", &s(&base.join("out"))]);
     assert!(!out.status.success() && out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot open the automation read root"));
 
-    let out = start(&["--automation-write-root", &s(&base.join("in/a.dxf"))]);
+    let out = start(&["--automation-read-root", &s(&base.join("in")), "--automation-write-root", &s(&base.join("in/a.dxf"))]);
     assert!(!out.status.success() && out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot open the automation write root"));
 

@@ -1530,3 +1530,43 @@ fn a_float_that_re_reads_differently_is_not_a_hand_change_but_a_real_move_is() {
     let third = draw(&mut s, &small());
     assert!(third["overwritten"].as_array().unwrap().iter().any(|v| *v == json!(crane.hex())), "{}", third["overwritten"]);
 }
+
+// ---------- a plan read from a path ----------
+
+#[test]
+fn a_plan_can_be_read_from_a_path_inside_the_read_folder_and_nowhere_else() {
+    use cadcraft_engine::file_access::{AutomationRoots, confine};
+    real_io();
+    let (rd, out) = (std::fs::canonicalize(scratch_folder("path-r")).unwrap(), std::fs::canonicalize(scratch_folder("path-out")).unwrap());
+    let text = serde_json::to_string(&small()).unwrap();
+    std::fs::write(rd.join("plan.json"), &text).unwrap();
+    std::fs::write(out.join("plan.json"), &text).unwrap();
+    let roots = AutomationRoots::new(Some(&rd), None).unwrap();
+    let mut s = Session::new();
+    let inside = rd.join("plan.json").to_string_lossy().into_owned();
+    let outside = out.join("plan.json").to_string_lossy().into_owned();
+    confine(roots.as_ref(), || {
+        let v = s.execute("lift.plan.validate", &json!({"path": inside})).unwrap();
+        assert_eq!(v["ok"], json!(true), "{v}");
+        let e = s.execute("lift.plan.validate", &json!({"path": outside})).unwrap_err().to_string();
+        assert!(e.contains("outside"), "{e}");
+        assert!(s.execute("lift.plan.draw", &json!({"path": outside})).is_err());
+        let before = s.doc().unwrap().model.len();
+        let d = s.execute("lift.plan.draw", &json!({"path": inside})).unwrap();
+        assert_eq!(d["ok"], json!(true), "{d}");
+        assert!(s.doc().unwrap().model.len() > before);
+    });
+    // One way of giving the plan, not two; the wrong kind of path; a null is not given.
+    for p in [json!({"plan": small(), "path": inside}), json!({"text": text, "path": inside}), json!({"path": 5}), json!({"path": null}), json!({})] {
+        assert!(s.execute("lift.plan.validate", &p).is_err(), "{p}");
+    }
+    assert_eq!(s.execute("lift.plan.validate", &json!({"plan": small(), "path": null})).unwrap()["ok"], json!(true));
+    // A file that is too big is refused before it is read.
+    let big = rd.join("big.json");
+    std::fs::File::create(&big).unwrap().set_len(8 * 1024 * 1024 + 1).unwrap();
+    let e = s.execute("lift.plan.validate", &json!({"path": big.to_string_lossy()})).unwrap_err().to_string();
+    assert!(e.contains("larger than 8 MiB"), "{e}");
+    for d in [&rd, &out] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

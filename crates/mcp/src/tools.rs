@@ -48,12 +48,12 @@ pub fn tool_definitions(has_ui: bool) -> Value {
 }
 
 /// Wrap a JSON value as a successful MCP result containing pretty-printed text.
-fn text(v: &Value) -> Value {
+pub(crate) fn text(v: &Value) -> Value {
     json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(v).unwrap_or_default()}]})
 }
 
 /// Wrap an error message as an MCP tool error result (`isError`), not a protocol error.
-fn err_text(e: &str) -> Value {
+pub(crate) fn err_text(e: &str) -> Value {
     json!({"content": [{"type": "text", "text": e}], "isError": true})
 }
 
@@ -82,7 +82,12 @@ fn fits(v: &Value, schema: &Value) -> bool {
 /// each given property fitting its schema (`null` counts as not given). `Err` is the
 /// invalid-params message.
 fn check_args(name: &str, args: &Value) -> Result<Value, String> {
-    let defs = tool_definitions(true);
+    check_args_for(&tool_definitions(true), name, args)
+}
+
+/// [`check_args`] against the tool list `defs` (a `tools/list` payload), for a profile that offers
+/// other tools than the upstream ones. craneye:
+pub(crate) fn check_args_for(defs: &Value, name: &str, args: &Value) -> Result<Value, String> {
     let schema = defs["tools"].as_array().and_then(|t| t.iter().find(|t| t["name"] == name)).map(|t| t["inputSchema"].clone());
     let Some(schema) = schema else { return Err(format!("unknown tool `{name}`")) };
     let a = match args {

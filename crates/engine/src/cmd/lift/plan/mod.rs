@@ -31,8 +31,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(VALIDATE, "Validate Lift Plan", run_validate)
             .params(
-                "{plan: a Craneye lift plan as an object | text: the same plan as JSON text} → {ok, errors: [{code, pointer, \
-                 message}], warnings, summary: {cranes, loads, stages}, disclaimer}. Checks the plan without drawing anything: \
+                "{plan: a Craneye lift plan as an object | text: the same plan as JSON text | path: a lift-plan file in a folder the agent \
+                 may read} → {ok, errors: [{code, pointer, message}], warnings, summary: {cranes, loads, stages}, disclaimer}. Checks the plan without drawing anything: \
                  every error, each with the JSON pointer of its place in the plan",
             )
             .noundo(),
@@ -62,7 +62,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             )
             .noundo(),
         CommandSpec::new(DRAW, "Draw Lift Plan", run_draw).params(
-            "{plan: a Craneye lift plan as an object | text: the same plan as JSON text, replace?: true (default) | false} → {ok, \
+            "{plan: a Craneye lift plan as an object | text: the same plan as JSON text | path: a lift-plan file in a folder the agent may \
+             read, replace?: true (default) | false} → {ok, \
              planId, layout, handles: {cranes: {craneId: {stageId: {elevation, plan}}}, loads, rigging, site, zones, dims, \
              titleBlock}, warnings, overwritten, disclaimer} or {ok: false, errors}. Draws the whole sheet in one undo step: each \
              crane in plan at its site position and in elevation once per stage, loads and rigging on the hooks, site objects, zones, \
@@ -72,14 +73,44 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// The file the request carries: `plan` (an object) or `text` (JSON text), read and checked.
+/// The most a lift-plan file read from a path may be, bytes: a plan is a few kilobytes.
+const MAX_PLAN_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The lift-plan file at `path`, read under the automation folders (when there are any): its size
+/// is looked at before it is read.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_path(cmd: &str, path: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
+    let f = std::fs::File::open(path).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
+    let len = f.metadata().map_err(|e| bad(cmd, format!("{path}: {e}")))?.len();
+    if len > MAX_PLAN_BYTES {
+        return Err(bad(cmd, format!("{path} is larger than {} MiB, which no lift plan is", MAX_PLAN_BYTES / 1024 / 1024)));
+    }
+    let mut bytes = Vec::new();
+    f.take(MAX_PLAN_BYTES + 1).read_to_end(&mut bytes).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
+    Ok(bytes)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_path(cmd: &str, _path: &str) -> Result<Vec<u8>> {
+    Err(bad(cmd, "this build has no files to read a path from: give the plan as `plan` or `text`"))
+}
+
+/// The file the request carries: `plan` (an object), `text` (JSON text) or `path` (a file), read
+/// and checked.
 fn read(cmd: &str, p: &Value) -> Result<std::result::Result<LiftPlan, Vec<Problem>>> {
-    let bytes = match (p.get("plan"), p.get("text")) {
-        (Some(plan), None) => serde_json::to_vec(plan).map_err(|e| bad(cmd, format!("`plan` could not be read: {e}")))?,
-        (None, Some(Value::String(t))) => t.clone().into_bytes(),
-        (None, Some(_)) => return Err(bad(cmd, "`text` must be the lift-plan file as JSON text")),
-        (Some(_), Some(_)) => return Err(bad(cmd, "give the file once: `plan` (an object) or `text` (JSON text), not both")),
-        (None, None) => return Err(bad(cmd, "`plan` (the lift-plan file as an object) or `text` (as JSON text) is required")),
+    let given = ["plan", "text", "path"].iter().filter(|k| p.get(**k).is_some_and(|v| !v.is_null())).count();
+    if given > 1 {
+        return Err(bad(cmd, "give the file once: `plan` (an object), `text` (JSON text) or `path`, not more than one"));
+    }
+    let bytes = match (p.get("plan"), p.get("text"), p.get("path")) {
+        (Some(plan), _, _) if !plan.is_null() => serde_json::to_vec(plan).map_err(|e| bad(cmd, format!("`plan` could not be read: {e}")))?,
+        (_, Some(Value::String(t)), _) => t.clone().into_bytes(),
+        (_, Some(t), _) if !t.is_null() => return Err(bad(cmd, "`text` must be the lift-plan file as JSON text")),
+        (_, _, Some(Value::String(path))) => read_path(cmd, path)?,
+        (_, _, Some(v)) if !v.is_null() => return Err(bad(cmd, "`path` must be the path of a lift-plan file")),
+        _ => return Err(bad(cmd, "`plan` (the lift-plan file as an object), `text` (as JSON text) or `path` is required")),
     };
     Ok(cadcraft_liftplan::parse(&bytes))
 }

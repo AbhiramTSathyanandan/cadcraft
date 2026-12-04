@@ -47,7 +47,12 @@ fn connect_without_address_fails_before_serving() {
 
 #[test]
 fn no_connect_still_serves_headless() {
-    let out = mcp(&[], &format!("{INIT}\n{CIRCLE}\n"));
+    // Headless needs both roots (AGENTS rule 18).
+    let dir = std::env::temp_dir().join(format!("craneye-cli-headless-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    let out = mcp(&["--automation-read-root", &d, "--automation-write-root", &d], &format!("{INIT}\n{CIRCLE}\n"));
+    let _ = std::fs::remove_dir_all(&dir);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let r = replies(&out);
     let instructions = r.iter().find(|v| v["id"] == 1).and_then(|v| v["result"]["instructions"].as_str()).unwrap_or_default();
@@ -78,7 +83,7 @@ fn connect_with_address_routes_to_that_endpoint() {
     assert_eq!(req["method"], "ui.inspect");
     let r = replies(&out);
     let instructions = r.iter().find(|v| v["id"] == 1).and_then(|v| v["result"]["instructions"].as_str()).unwrap_or_default();
-    assert!(instructions.contains(&format!("connected to CADCraft at {addr}")), "{instructions}");
+    assert!(instructions.contains(&format!("connected to Craneye CAD at {addr}")), "{instructions}");
     let text = r.iter().find(|v| v["id"] == 2).and_then(|v| v["result"]["content"][0]["text"].as_str()).unwrap_or_default();
     assert!(text.contains("loopback"), "{r:?}");
 }

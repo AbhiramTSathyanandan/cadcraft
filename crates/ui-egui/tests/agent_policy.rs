@@ -1233,3 +1233,33 @@ fn a_screenshot_path_is_not_taken_from_an_agent() {
     assert!(is_not_run(&reply) && error_of(&reply).contains("ui.render"), "{reply}");
     let _ = std::fs::remove_dir_all(&w);
 }
+#[test]
+fn a_lift_plan_command_with_a_path_is_a_file_command_and_without_one_is_not() {
+    io_hooks();
+    let plan = json!({"format": "craneye-lift-plan", "version": 1, "id": "p", "units": {"length": "m", "angle": "deg"},
+        "cranes": [{"id": "c1", "type": "allTerrain", "position": {"at": [0.0, 0.0]}}],
+        "stages": [{"id": "s", "cranes": [{"crane": "c1", "pose": {"slewDeg": 90, "boomAngleDeg": 60}}]}]});
+    // On the web a path is refused, and the plan inline is not.
+    let mut r = web_rig();
+    for command in ["lift.plan.validate", "lift.plan.draw"] {
+        let reply = r.exec(command, json!({"path": "plan.json"}));
+        assert!(is_not_run(&reply), "{command}: {reply}");
+        assert_eq!(r.exec(command, json!({"plan": plan.clone()}))["ok"], json!(true), "{command}");
+    }
+    // On the desktop a path is held to the read folder, with no folder it is refused, and
+    // reading a plan never asks whether it may save.
+    let (rd, outside) = (folder("lp-r"), folder("lp-out"));
+    std::fs::write(rd.join("plan.json"), plan.to_string()).unwrap();
+    std::fs::write(outside.join("plan.json"), plan.to_string()).unwrap();
+    let mut d = rig();
+    let reply = d.exec("lift.plan.validate", json!({"path": rd.join("plan.json").to_string_lossy()}));
+    assert!(is_not_run(&reply) && error_of(&reply).contains("Choose a folder"), "{reply}");
+    with_folders(&mut d, Some(&rd), None);
+    assert_eq!(d.exec("lift.plan.validate", json!({"path": rd.join("plan.json").to_string_lossy()}))["ok"], json!(true));
+    assert!(!ask_visible(&d), "reading a plan asked to save");
+    let reply = d.exec("lift.plan.draw", json!({"path": outside.join("plan.json").to_string_lossy()}));
+    assert_eq!(reply["ok"], json!(false), "{reply}");
+    for dir in [&rd, &outside] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
