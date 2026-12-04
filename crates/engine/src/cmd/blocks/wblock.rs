@@ -189,7 +189,7 @@ fn exists(path: &str) -> bool {
     {
         // Outside the automation roots the answer would say whether a file is there; the write
         // that follows is refused anyway.
-        crate::file_access::check_write(path).is_ok() && std::path::Path::new(path).exists()
+        crate::file_access::may_write(path) && std::path::Path::new(path).exists()
     }
     #[cfg(target_arch = "wasm32")]
     {

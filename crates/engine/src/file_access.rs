@@ -130,17 +130,38 @@ thread_local! {
     static ROOTS: RefCell<Option<Arc<AutomationRoots>>> = const { RefCell::new(None) };
     /// This thread is running a coding agent's request (craneye: see [`agent`]).
     static AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the person must approve a file the agent writes (craneye: see [`agent_with`]).
+    static APPROVAL: std::cell::Cell<Approval> = const { std::cell::Cell::new(Approval::NotAsked) };
+    /// The first file a request wanted to write while approval was required.
+    static WANTED: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
+
+/// The person's say over the files a coding agent writes (craneye).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// Nobody is asked (ask-before-save is off).
+    NotAsked,
+    /// The first write is refused with [`NEEDS_APPROVAL`] and noted ([`take_wanted_write`]); the
+    /// caller asks the person and runs the request again as [`Approval::Approved`].
+    Ask,
+    /// The person said yes to this request's writes.
+    Approved,
+}
+
+/// What a write is refused with until the person has approved it. The question is asked where the
+/// file is written, so no spelling of a command (typed, aliased, scripted) can skip it.
+pub const NEEDS_APPROVAL: &str = "the person has not approved saving this file yet";
 
 /// What a coding agent with no folder to work in is told when it reaches for a file.
 pub const AGENT_NO_FILES: &str = "a coding agent cannot reach files here: it has no folder to read from or write to (or this is a browser tab)";
 
 /// Puts the agent mode it replaced back when dropped (also when `f` panics).
-struct RestoreAgent(bool);
+struct RestoreAgent(bool, Approval);
 
 impl Drop for RestoreAgent {
     fn drop(&mut self) {
         AGENT.with(|a| a.set(self.0));
+        APPROVAL.with(|a| a.set(self.1));
     }
 }
 
@@ -152,9 +173,42 @@ impl Drop for RestoreAgent {
 /// - the commands an agent may never run (undo, close, new, scripts, LISP ...) are refused, and
 ///   LISP does not start.
 pub fn agent<T>(roots: Option<&Arc<AutomationRoots>>, f: impl FnOnce() -> T) -> T {
+    agent_with(roots, Approval::NotAsked, f)
+}
+
+/// [`agent`], with the person's say over the files written ([`Approval`]).
+pub fn agent_with<T>(roots: Option<&Arc<AutomationRoots>>, approval: Approval, f: impl FnOnce() -> T) -> T {
     let previous = AGENT.with(|a| a.replace(true));
-    let _restore = RestoreAgent(previous);
+    let previous_approval = APPROVAL.with(|a| a.replace(approval));
+    let _restore = RestoreAgent(previous, previous_approval);
+    WANTED.with(|w| *w.borrow_mut() = None);
     confine(roots, f)
+}
+
+/// What a helper thread holds to be treated as the thread that starts it is: the roots, whether it
+/// is a coding agent's, and what the person has approved. Roots and agent mode are per thread, so
+/// every thread an engine command starts runs its work through [`Inherit::run`].
+pub struct Inherit {
+    roots: Option<Arc<AutomationRoots>>,
+    agent: bool,
+    approval: Approval,
+}
+
+/// This thread's roots and agent mode, for a thread it starts.
+pub fn inherit() -> Inherit {
+    Inherit { roots: current(), agent: is_agent(), approval: APPROVAL.with(std::cell::Cell::get) }
+}
+
+impl Inherit {
+    /// Run `f` on the current thread as the thread that made `self` was.
+    pub fn run<T>(&self, f: impl FnOnce() -> T) -> T {
+        if self.agent { agent_with(self.roots.as_ref(), self.approval, f) } else { confine(self.roots.as_ref(), f) }
+    }
+}
+
+/// The file the last [`agent_with`] request wanted to write before it was approved, if it did.
+pub fn take_wanted_write() -> Option<PathBuf> {
+    WANTED.with(|w| w.borrow_mut().take())
 }
 
 /// Whether this thread is running a coding agent's request ([`agent`]).
@@ -193,13 +247,35 @@ pub fn check_read(path: impl AsRef<Path>) -> Result<(), String> {
     }
 }
 
-/// May `path` be written here? Always, without roots in force, unless a coding agent has no folder.
-pub fn check_write(path: impl AsRef<Path>) -> Result<(), String> {
+/// Whether `path` may be written here, as a question only (is there a file already?): the folders
+/// are consulted but nothing is noted for the person's approval, since nothing is written.
+pub fn may_write(path: impl AsRef<Path>) -> bool {
     match current() {
-        Some(r) => r.check(path, Access::Write),
-        None if is_agent() => Err(AGENT_NO_FILES.to_string()),
-        None => Ok(()),
+        Some(r) => r.check(path.as_ref(), Access::Write).is_ok(),
+        None => !is_agent(),
     }
+}
+
+/// May `path` be written here? Always, without roots in force, unless a coding agent has no folder.
+/// A coding agent's write waits for the person's approval when it is required ([`Approval::Ask`]):
+/// the file is noted and refused with [`NEEDS_APPROVAL`].
+pub fn check_write(path: impl AsRef<Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    match current() {
+        Some(r) => r.check(path, Access::Write)?,
+        None if is_agent() => return Err(AGENT_NO_FILES.to_string()),
+        None => {}
+    }
+    if is_agent() && APPROVAL.with(std::cell::Cell::get) == Approval::Ask {
+        WANTED.with(|w| {
+            let mut w = w.borrow_mut();
+            if w.is_none() {
+                *w = Some(path.to_path_buf());
+            }
+        });
+        return Err(NEEDS_APPROVAL.to_string());
+    }
+    Ok(())
 }
 
 /// `path` made absolute with its links followed; for a path that doesn't exist (yet), its nearest

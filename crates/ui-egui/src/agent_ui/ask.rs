@@ -49,7 +49,8 @@ impl Default for State {
 
 /// Hold `req` for the person's answer.
 pub fn hold(app: &mut CadApp, req: ControlRequest, plan: Plan) {
-    let deadline = crate::now_ms() + app.agent.ask.deadline_ms;
+    // From its arrival, not from when its turn came: its caller gave up on its own schedule.
+    let deadline = req.arrived_ms + app.agent.ask.deadline_ms;
     app.agent.ask.pending = Some(Held { req, plan, deadline, focus: true });
 }
 
@@ -71,7 +72,7 @@ fn finish(app: &mut CadApp, ctx: &egui::Context, answer: Answer) {
     }
     match answer {
         Answer::Allow => match policy::prepare(app, &held.req) {
-            Ok((plan, roots)) => policy::run(app, ctx, held.req, plan, roots),
+            Ok((plan, roots)) => policy::run(app, ctx, held.req, plan, roots, true),
             Err(why) => policy::refuse(app, &held.req, why),
         },
         Answer::Deny => policy::refuse(app, &held.req, "the person denied saving the file".to_string()),
@@ -107,7 +108,7 @@ pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
     while app.agent.ask.pending.is_none() {
         let Some((arrived, next)) = app.agent.ask.waiting.pop_front() else { break };
         // One that waited past what its caller waits for is not run late: its caller was told.
-        if crate::now_ms() - arrived > app.agent.ask.deadline_ms {
+        if crate::now_ms() - arrived.min(next.arrived_ms) > app.agent.ask.deadline_ms {
             policy::refuse(app, &next, policy::WAITED.to_string());
         } else {
             policy::dispatch(app, ctx, next);
