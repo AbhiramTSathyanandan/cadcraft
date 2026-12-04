@@ -8,9 +8,10 @@
 use cadcraft_geom::Vec2;
 
 use super::defaults::{self as d, AT};
+use super::dims::given;
 use super::outriggers::{self, Style};
 use super::{AFrame, Frame, counterweight_plan, slabs_elevation, tail_swing};
-use crate::params::CraneParams;
+use crate::params::{CraneParams, DimField};
 use crate::prim::{Part, Piece, Sink};
 
 /// Superstructure base height (the deck) and top.
@@ -22,30 +23,45 @@ fn house_top() -> f64 {
     AT.deck_h + d::CARRIER_HOUSE_H
 }
 
+/// The counterweight's radius behind the slew centre: the engineer's tail swing, or the class's.
+pub(crate) fn tail_radius(c: &CraneParams) -> f64 {
+    given(c, DimField::TailSwing).unwrap_or(AT.tail)
+}
+
+/// The boom foot pin: the engineer's, or the class's.
+pub(crate) fn pivot(c: &CraneParams) -> Vec2 {
+    Vec2::new(given(c, DimField::BoomPivotOffset).unwrap_or(AT.pivot_x), given(c, DimField::BoomPivotHeight).unwrap_or(AT.pivot_h))
+}
+
 /// The front of the counterweight, which is also the back of the house.
-fn cw_front() -> f64 {
-    -AT.tail + d::CARRIER_CW_DEPTH
+fn cw_front(c: &CraneParams) -> f64 {
+    -tail_radius(c) + d::CARRIER_CW_DEPTH
 }
 
 pub(crate) fn frame(c: &CraneParams) -> Frame {
-    let tail = tail_swing(cw_front(), d::PLAN_HOUSE_HALF_W, (c.counterweight.slabs > 0).then_some(AT.tail));
+    let tail = tail_swing(cw_front(c), d::PLAN_HOUSE_HALF_W, (c.counterweight.slabs > 0).then_some(tail_radius(c)));
     Frame {
-        pivot: Vec2::new(AT.pivot_x, AT.pivot_h),
+        pivot: pivot(c),
         boom_depth: AT.boom_depth,
         boom_base: AT.boom_base,
         tail,
         aframe: AFrame {
             front_foot: Vec2::new(d::CARRIER_AFRAME_FOOT, house_top()),
-            back_foot: Vec2::new(cw_front(), house_top()),
-            apex: Vec2::new(-AT.tail * d::AFRAME_BACK, house_base() + d::CARRIER_AFRAME_H),
+            back_foot: Vec2::new(cw_front(c), house_top()),
+            apex: Vec2::new(-tail_radius(c) * d::AFRAME_BACK, house_base() + d::CARRIER_AFRAME_H),
         },
         hang: super::Hang::JibTip,
     }
 }
 
+/// The slew centre's distance behind the carrier front: the engineer's, or the class's share.
+pub(crate) fn slew_from_front(c: &CraneParams) -> f64 {
+    given(c, DimField::SlewCentreFromFront).map_or(c.chassis.length_m * d::SLEW_FROM_FRONT, |v| v.min(c.chassis.length_m))
+}
+
 /// Front and rear ends of the carrier along x.
 fn ends(c: &CraneParams) -> (f64, f64) {
-    let front = c.chassis.length_m * d::SLEW_FROM_FRONT;
+    let front = slew_from_front(c);
     (front, front - c.chassis.length_m)
 }
 
@@ -92,12 +108,20 @@ pub(crate) fn outrigger_xs(c: &CraneParams) -> [f64; 2] {
             .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
             .unwrap_or(x)
     };
-    [clear(AT.or_front * k), clear(-AT.or_rear * k)]
+    match given(c, DimField::OutriggerSpreadLong) {
+        None => [clear(AT.or_front * k), clear(-AT.or_rear * k)],
+        // The engineer's spread, shared front and rear as the class shares it; drawn where given.
+        Some(s) => {
+            let front = s * AT.or_front / (AT.or_front + AT.or_rear);
+            [front, front - s]
+        }
+    }
 }
 
-/// The carrier's outriggers: box beams at the ERP's stations, the ERP's transverse base.
+/// The carrier's outriggers: box beams at the ERP's stations, the ERP's transverse base (or the
+/// engineer's).
 pub(crate) fn style(c: &CraneParams) -> Style {
-    Style::Box { stations: outrigger_xs(c), full_span: AT.or_trans }
+    Style::Box { stations: outrigger_xs(c), full_span: given(c, DimField::OutriggerSpreadTrans).unwrap_or(AT.or_trans) }
 }
 
 pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
@@ -123,14 +147,14 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
 
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
     let (base, top) = (house_base(), house_top());
-    s.part(Part::Superstructure).rect(Piece::House, cw_front(), base, d::CARRIER_HOUSE_FRONT, top).rect(
+    s.part(Part::Superstructure).rect(Piece::House, cw_front(c), base, d::CARRIER_HOUSE_FRONT, top).rect(
         Piece::CraneCab,
         d::CRANE_CAB_X0,
         top,
         d::CRANE_CAB_X1,
         top + d::CRANE_CAB_H,
     );
-    slabs_elevation(s, c.counterweight.slabs, d::CARRIER_CW_SLABS, -AT.tail, d::CARRIER_CW_DEPTH, base, d::CARRIER_CW_H);
+    slabs_elevation(s, c.counterweight.slabs, d::CARRIER_CW_SLABS, -tail_radius(c), d::CARRIER_CW_DEPTH, base, d::CARRIER_CW_H);
 }
 
 pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
@@ -149,7 +173,7 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
 
 pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
     let hw = d::PLAN_HOUSE_HALF_W;
-    s.part(Part::Superstructure).rect(Piece::House, cw_front(), -hw, d::PLAN_HOUSE_FRONT, hw).rect(
+    s.part(Part::Superstructure).rect(Piece::House, cw_front(c), -hw, d::PLAN_HOUSE_FRONT, hw).rect(
         Piece::CraneCab,
         d::CRANE_CAB_X0,
         d::PLAN_CAB_Y0,
@@ -157,6 +181,6 @@ pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
         hw - 0.1,
     );
     if c.counterweight.slabs > 0 {
-        counterweight_plan(s, cw_front(), AT.tail, hw);
+        counterweight_plan(s, cw_front(c), tail_radius(c), hw);
     }
 }

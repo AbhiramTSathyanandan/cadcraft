@@ -322,6 +322,7 @@ pub const MODELING: &[(&str, &[Tool], &[Tool])] = &[
 fn section_header(ui: &mut egui::Ui, title: &str) -> Rect {
     let t = Tokens::get();
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    crate::skin::section_band(ui.painter(), hr); // craneye: a tint band in Light so the groups read
     ui.painter().text(
         pos2(hr.left() + 10.0, hr.center().y),
         egui::Align2::LEFT_CENTER,

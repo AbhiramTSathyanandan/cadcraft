@@ -796,14 +796,20 @@ fn bad_values() {
 }
 
 /// `mcp` serves on the process's real stdin and stdout, so the headless server runs through the
-/// binary, with a closed stdin.
+/// binary, with a closed stdin: it needs both folders to start (AGENTS rule 18), and stops quietly
+/// when the input ends.
 #[test]
 fn mcp_headless_with_a_closed_stdin() {
+    let dir = std::env::temp_dir().join(format!("craneye-usage-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_cadcraft-cli"))
         .arg("mcp")
+        .args(["--automation-read-root", &d, "--automation-write-root", &d])
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run cadcraft-cli");
+    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
 }

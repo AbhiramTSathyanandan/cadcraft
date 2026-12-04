@@ -18,6 +18,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 fn harness() -> Harness<'static, CadApp> {
+    harness_sized(vec2(1600.0, 1000.0))
+}
+
+fn harness_sized(size: egui::Vec2) -> Harness<'static, CadApp> {
     let mut session = Session::empty();
     session.open_drawing(Drawing::new_metric(), "Lift tools", None);
     session.execute("view.set", &json!({"center": [0, 0], "height": 100_000})).unwrap();
@@ -26,7 +30,10 @@ fn harness() -> Harness<'static, CadApp> {
     app.integrated_titlebar = true;
     app.ui.in_window_menu = false;
     app.canvas.zoom_pending = false;
-    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 1000.0)).build_ui_state(
+    let builder = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(size);
+    // CADCRAFT_LIFT_SHOTS=<folder>: render the frames this test draws, to look at them.
+    let builder = if std::env::var_os("CADCRAFT_LIFT_SHOTS").is_some() { builder.wgpu() } else { builder };
+    let mut h = builder.build_ui_state(
         |ui, app: &mut CadApp| {
             app.logic(&ui.ctx().clone());
             app.ui(ui);
@@ -947,4 +954,334 @@ fn a_mobile_tower_angle_grip_is_named_jib_angle() {
     assert!(text.starts_with("Jib angle"), "{text}");
     let a = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
     assert!(describe(h.state(), a, GripId::BoomAngle).unwrap_or_default().starts_with("Boom angle"));
+}
+
+// ---------- Agent MCP Task 2: the engineer's own dimensions in Properties ----------
+
+/// The colours of every painted text that contains `needle`.
+fn text_colours(h: &Harness<'_, CadApp>, needle: &str) -> Vec<egui::Color32> {
+    fn walk(shape: &egui::Shape, needle: &str, out: &mut Vec<egui::Color32>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, needle, out)),
+            egui::Shape::Text(t) if t.galley.text().contains(needle) => {
+                out.extend(t.galley.job.sections.iter().map(|s| s.format.color));
+                out.push(t.fallback_color);
+                out.extend(t.override_text_color);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|s| walk(&s.shape, needle, &mut out));
+    out
+}
+
+fn open_dimensions(h: &mut Harness<'_, CadApp>) {
+    if h.query_by_role_and_label(Role::TextInput, "Boom pivot height (m)").is_none()
+        && h.query_by_role_and_label(Role::TextInput, "Tail swing (m)").is_none()
+    {
+        h.get_by_role_and_label(Role::DisclosureTriangle, "Dimensions").click();
+        steps(h, 3);
+    }
+}
+
+#[test]
+fn dimensions_section_lists_the_types_dims() {
+    use cadcraft_engine::doc::lift::{DimField, dim_limits};
+    let mut h = harness_sized(vec2(1600.0, 2400.0));
+    for (t, name) in [(CraneType::AllTerrain, "all_terrain"), (CraneType::CrawlerLattice, "crawler_lattice"), (CraneType::MiniSpider, "mini_spider")]
+    {
+        place_selected(&mut h, json!({"type": name, "view": "elevation", "at": CRANE_AT}));
+        open_dimensions(&mut h);
+        let uses: Vec<DimField> = dim_limits(t).into_iter().map(|(f, _)| f).collect();
+        for f in DimField::ALL {
+            // A dimension with a Size row of its own (a carrier length) is edited there.
+            let field = h.query_by_role_and_label(Role::TextInput, f.label()).is_some();
+            if !uses.contains(&f) {
+                assert!(!field, "{t:?}: {} is not used by the type", f.label());
+            }
+        }
+        for f in [DimField::BoomPivotHeight, DimField::TailSwing] {
+            assert!(h.query_by_role_and_label(Role::TextInput, f.label()).is_some(), "{t:?}: no {} row", f.label());
+        }
+        let outriggers = h.query_by_role_and_label(Role::TextInput, DimField::OutriggerSpreadTrans.label()).is_some();
+        assert_eq!(outriggers, uses.contains(&DimField::OutriggerSpreadTrans), "{t:?}");
+    }
+    // Typing a dimension sets it through lift.set: one undo step, drawn as typed.
+    let c = place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT}));
+    open_dimensions(&mut h);
+    let d0 = undo_depth(&h);
+    type_into(&mut h, "Boom pivot height (m)", "3.4");
+    assert_eq!(crane_params(&h, c).dims.and_then(|d| d.boom_pivot_height_m), Some(3.4));
+    assert_eq!(undo_depth(&h), d0 + 1);
+    let pivot = anchor(&mut h, c, "boomPivot");
+    let ground = anchor(&mut h, c, "slewCentre");
+    let k = cadcraft_engine::doc::lift::metres_scale(h.state().session.doc().unwrap().header.i64("INSUNITS", 0));
+    assert!(((pivot.y - ground.y) / k - 3.4).abs() < 1e-6, "the pivot is drawn 3.4 m up");
+}
+
+#[test]
+fn clamped_dim_is_shown_amber_with_the_reason() {
+    // Tall enough that the whole Lift section is painted.
+    let mut h = harness_sized(vec2(1600.0, 2400.0));
+    place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"dims": {"boomPivotHeightM": 50}}}));
+    steps(&mut h, 2);
+    let reason = "outside the drawable range, drawn at";
+    assert!(h.query_by_label_contains(reason).is_some(), "the reason is written, not only coloured");
+    let colours = text_colours(&h, reason);
+    let warn = cadcraft_ui_egui::theme::Tokens::get().warn;
+    assert!(colours.contains(&warn), "in the warning colour: {colours:?}");
+    // In range, no warning.
+    place_selected(&mut h, json!({"type": "all_terrain", "view": "elevation", "at": CRANE_AT, "params": {"dims": {"boomPivotHeightM": 3.0}}}));
+    open_dimensions(&mut h);
+    assert!(h.query_by_label_contains(reason).is_none());
+}
+
+#[test]
+fn a_pick_and_carry_front_or_rear_body_can_be_typed_alone() {
+    let mut h = harness_sized(vec2(1600.0, 2400.0));
+    let c = place_selected(&mut h, json!({"type": "pick_and_carry", "view": "elevation", "at": CRANE_AT}));
+    h.get_by_role_and_label(Role::DisclosureTriangle, "Dimensions").click();
+    steps(&mut h, 3);
+    let rear0 = h.state_mut().session.execute("lift.inspect", &json!({"handle": c.hex()})).unwrap()["effectiveDims"]["rearBodyM"].as_f64().unwrap();
+    type_into(&mut h, "Front body (m)", "3.0");
+    let d = crane_params(&h, c).dims.unwrap_or_default();
+    assert_eq!(d.front_body_m, Some(3.0), "{:?}", last_lines(&h, 3));
+    let rear = d.rear_body_m.unwrap_or(f64::NAN);
+    assert!((crane_params(&h, c).chassis.length_m - (3.0 + rear)).abs() < 1e-9, "the rear body kept what was drawn");
+    assert!((rear - rear0).abs() < 1e-9, "the rear body stayed as drawn: {rear} vs {rear0}");
+    type_into(&mut h, "Rear body (m)", "4.0");
+    let d = crane_params(&h, c).dims.unwrap_or_default();
+    assert_eq!((d.front_body_m, d.rear_body_m), (Some(3.0), Some(4.0)));
+}
+
+// ---------- Task 5: the Lift plan checks panel ----------
+
+/// A plan whose boom passes through a tall building, and whose pose says a radius the boom does not
+/// have: two warnings, each with a place.
+fn plan_with_warnings() -> serde_json::Value {
+    json!({
+        "format": "craneye-lift-plan", "version": 1, "id": "panel-plan", "units": {"length": "m", "angle": "deg"},
+        "site": {"objects": [{"id": "tower", "kind": "building", "at": [0.0, 8.0], "widthM": 8, "depthM": 8, "heightM": 60}]},
+        "cranes": [{"id": "c1", "type": "allTerrain", "position": {"at": [0.0, 0.0]}}],
+        "stages": [{"id": "lift", "cranes": [{"crane": "c1", "pose": {"slewDeg": 90, "boomAngleDeg": 60, "radiusM": 5.0}}]}]
+    })
+}
+
+#[test]
+fn plan_checks_button_is_in_lift_plan() {
+    let tool = LIFT_PLAN.iter().flat_map(|(_, l, s)| l.iter().chain(s.iter())).find(|(_, id, _)| *id == "lift.plan.checks.show");
+    let Some((_, id, tip)) = tool else { panic!("no Lift plan checks button") };
+    assert!(cadcraft_ui_egui::menus::is_ui_command(id));
+    assert!(tip.contains("Lift Plan Checks"), "{tip}");
+}
+
+#[test]
+fn plan_checks_panel_lists_warnings_and_zooms_to_one() {
+    let mut h = harness();
+    h.state_mut().session.execute("lift.plan.draw", &json!({"plan": plan_with_warnings()})).unwrap();
+    let k = cadcraft_engine::doc::lift::metres_scale(h.state().session.doc().unwrap().header.i64("INSUNITS", 0));
+    // Somewhere else, so zooming to a warning is a change.
+    h.state_mut().session.execute("view.set", &json!({"center": [9.0e6, 9.0e6], "height": 1000})).unwrap();
+    h.state_mut().run(cadcraft_ui_egui::lift_ui::plan_checks::SHOW, json!({})).unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Lift plan checks").is_some(), "the panel is open");
+    assert!(h.query_by_label_contains("panel-plan").is_some(), "it names the plan");
+    // A row for each warning that has a place; the one about the boom and the building.
+    let rows = &h.state().lift_checks.rows;
+    assert!(rows.iter().any(|r| r.code == "boom_clashes_with_site_object") && rows.iter().any(|r| r.code == "radius_mismatch"), "{rows:?}");
+    let at = rows.iter().find(|r| r.code == "boom_clashes_with_site_object").and_then(|r| r.at).unwrap();
+    h.get_by_label_contains("passes through site object").click();
+    steps(&mut h, 3);
+    let view = h.state_mut().session.execute("view.get", &json!({})).unwrap();
+    let c = (view["center"][0].as_f64().unwrap(), view["center"][1].as_f64().unwrap());
+    assert!(
+        (c.0 - at[0] * k).abs() < 1e-6 * k.max(1.0) && (c.1 - at[1] * k).abs() < 1e-6 * k.max(1.0),
+        "the view is centred on {c:?}, the warning is at {at:?}"
+    );
+    // Opening it changed nothing in the drawing.
+    assert_eq!(h.state().session.layout_space(), cadcraft_engine::doc::Space::Model);
+}
+
+#[test]
+fn plan_checks_panel_without_a_plan_says_so() {
+    let mut h = harness();
+    h.state_mut().run(cadcraft_ui_egui::lift_ui::plan_checks::SHOW, json!({})).unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("no lift plan is drawn").is_some());
+}
+
+/// For looking at: with CADCRAFT_LIFT_SHOTS set to a folder, the panel with three warnings in the
+/// light and the dark theme is rendered there. Without it nothing is rendered.
+#[test]
+fn plan_checks_panel_renders_in_light_and_dark() {
+    let Some(dir) = std::env::var_os("CADCRAFT_LIFT_SHOTS").map(std::path::PathBuf::from) else { return };
+    let mut h = harness_sized(vec2(900.0, 640.0));
+    let mut plan = plan_with_warnings();
+    plan["stages"][0]["cranes"][0]["loadAt"] = json!([60.0, 60.0]);
+    h.state_mut().session.execute("lift.plan.draw", &json!({"plan": plan})).unwrap();
+    h.state_mut().run(cadcraft_ui_egui::lift_ui::plan_checks::SHOW, json!({})).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+        cadcraft_ui_egui::theme::apply(&h.ctx, theme, false);
+        steps(&mut h, 4);
+        h.render().unwrap().save(dir.join(format!("t5-checks-{name}.png"))).unwrap();
+    }
+}
+
+// ---------- Task 6: Import Lift Plan ----------
+
+fn harness_with(services: Services) -> Harness<'static, CadApp> {
+    let app = CadApp::new(Session::new(), services);
+    let mut h = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(1400.0, 900.0)).build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        app,
+    );
+    steps(&mut h, 3);
+    h
+}
+
+fn tagged_entities(app: &CadApp) -> usize {
+    let st = app.session.state().unwrap();
+    std::iter::once(&st.doc.model)
+        .chain(st.doc.layouts.iter().map(|l| &l.entities))
+        .flat_map(|s| s.iter())
+        .filter(|e| cadcraft_engine::doc::xdata_of(&e.common.xdata, "CRANEYE_PLAN").is_some())
+        .count()
+}
+
+#[test]
+fn import_lift_plan_is_in_the_file_menu_and_the_lift_plan_group() {
+    let entry = cadcraft_ui_egui::menus::UI_COMMANDS.iter().find(|c| c.0 == "lift.plan.import").expect("no lift.plan.import UI command");
+    assert_eq!(entry.2, &["File", "Import Lift Plan..."]);
+    let tool = LIFT_PLAN.iter().flat_map(|(_, l, s)| l.iter().chain(s.iter())).find(|(_, id, _)| *id == "lift.plan.import");
+    let Some((_, _, tip)) = tool else { panic!("no Import Lift Plan button in the Lift plan group") };
+    assert!(tip.contains("Import Lift Plan"), "{tip}");
+}
+
+#[test]
+fn import_with_errors_lists_them_and_draws_nothing() {
+    let mut h = harness_with(Services::default());
+    let before = h.state().session.state().unwrap().doc.model.len();
+    let bad = br#"{"format": "craneye-lift-plan", "version": 1, "units": {"length": "m", "angle": "deg"}, "cranes": "none"}"#;
+    let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "bad.json", bad).unwrap();
+    assert_eq!(r["ok"], json!(false));
+    steps(&mut h, 3);
+    let rows = &h.state().lift_import.rows;
+    assert!(rows.len() >= 2, "{rows:?}");
+    assert!(rows.iter().all(|r| !r.message.is_empty()) && rows.iter().any(|r| r.pointer == "/cranes"), "{rows:?}");
+    // The dialog names the file and shows each place in it.
+    assert!(h.query_by_label_contains("bad.json").is_some());
+    assert!(h.query_by_label("/cranes").is_some());
+    // Nothing was drawn, and the drawing has no plan in it.
+    assert_eq!(h.state().session.state().unwrap().doc.model.len(), before);
+    assert_eq!(tagged_entities(h.state()), 0);
+    assert!(h.state().session.log.iter().any(|l| l.contains("nothing was drawn")));
+    // Files that are not a plan are refused in words, not drawn.
+    assert!(cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "x.json", &[0xff, 0xfe, 0x00]).is_err());
+    let big = vec![b' '; cadcraft_ui_egui::lift_ui::plan_import::MAX_BYTES + 1];
+    assert!(cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "big.json", &big).is_err());
+    assert_eq!(tagged_entities(h.state()), 0);
+}
+
+#[test]
+fn import_draws_says_the_warnings_and_opens_the_checks_when_there_are_some() {
+    let mut h = harness_with(Services::default());
+    let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "plan.json", plan_with_warnings().to_string().as_bytes()).unwrap();
+    assert_eq!(r["ok"], json!(true));
+    steps(&mut h, 3);
+    assert!(tagged_entities(h.state()) > 10);
+    let said = h
+        .state()
+        .session
+        .log
+        .iter()
+        .find(|l| l.starts_with("Lift plan panel-plan drawn: "))
+        .cloned()
+        .unwrap_or_else(|| panic!("{:?}", h.state().session.log));
+    assert!(said.contains(" 2 warnings, ") && said.ends_with("Figures supplied by the engineer; not checked by Craneye."), "{said}");
+    let notes = r["warnings"].as_array().unwrap().iter().filter(|c| c["kind"] == json!("sheet")).count();
+    assert!(said.contains(&format!(", {notes} note")), "{said}");
+    assert!(h.query_by_label("Lift plan checks").is_some(), "the checks panel opened");
+    // The shipped example has no geometry warning but carries notes about its sheet (scale, a
+    // second sheet): they are said, and the panel opens for them too.
+    let mut h = harness_with(Services::default());
+    let r = cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(
+        h.state_mut(),
+        "ok.json",
+        include_str!("../../../liftplan/examples/example.json").as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(r["ok"], json!(true));
+    steps(&mut h, 3);
+    let notes = r["warnings"].as_array().unwrap().iter().filter(|c| c["kind"] == json!("sheet")).count();
+    assert!(notes > 0, "the example is expected to carry sheet notes");
+    assert!(
+        h.state().session.log.iter().any(|l| l.contains(" drawn: 0 warnings, ") && l.contains(&format!("{notes} note"))),
+        "{:?}",
+        h.state().session.log
+    );
+    assert!(h.query_by_label("Lift plan checks").is_some(), "the panel opens for notes");
+}
+
+#[test]
+fn import_routes_json_on_web_and_desktop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PICKS: AtomicUsize = AtomicUsize::new(0);
+    // The web asks the browser for a `.json` file; the file comes back as bytes.
+    let mut h = harness_with(Services {
+        no_file_system: true,
+        pick_plan: Some(Box::new(|| {
+            PICKS.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..Services::default()
+    });
+    let r = h.state_mut().run("lift.plan.import", json!({})).unwrap();
+    assert_eq!(r["picking"], json!(true));
+    assert_eq!(PICKS.load(Ordering::SeqCst), 1);
+    // A build with no way to pick says so.
+    let mut none = harness_with(Services { no_file_system: true, ..Services::default() });
+    assert!(none.state_mut().run("lift.plan.import", json!({})).is_err());
+    // The desktop's dialog answers with a path; the file at it is read and drawn.
+    let dir = std::env::temp_dir().join(format!("craneye-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("picked-plan.json");
+    std::fs::write(&path, plan_with_warnings().to_string()).unwrap();
+    let answer = path.to_string_lossy().into_owned();
+    let mut d = harness_with(Services { pick_open: Some(Box::new(move || Some(answer.clone()))), ..Services::default() });
+    d.state_mut().run("lift.plan.import", json!({})).unwrap();
+    steps(&mut d, 3);
+    assert!(tagged_entities(d.state()) > 10, "the picked file was not drawn: {:?}", d.state().session.log);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// For looking at: with CADCRAFT_LIFT_SHOTS set to a folder, the import error dialog is rendered
+/// there. Without it nothing is rendered.
+#[test]
+fn import_errors_dialog_renders_for_looking() {
+    let Some(dir) = std::env::var_os("CADCRAFT_LIFT_SHOTS").map(std::path::PathBuf::from) else { return };
+    let mut h = harness_sized(vec2(900.0, 640.0));
+    let bad = br#"{"format": "craneye-lift-plan", "version": 1, "units": {"length": "m", "angle": "deg"}, "cranes": "none", "stages": [{"id": "s1", "cranes": [{"crane": "ghost", "pose": {"radiusM": -3}}]}]}"#;
+    cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(h.state_mut(), "site-lift.json", bad).unwrap();
+    steps(&mut h, 4);
+    std::fs::create_dir_all(&dir).unwrap();
+    h.render().unwrap().save(dir.join("t6-import-errors.png")).unwrap();
+}
+
+#[test]
+fn a_big_file_picked_on_the_desktop_is_refused_before_it_is_read() {
+    let dir = std::env::temp_dir().join(format!("craneye-import-big-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("big.json");
+    std::fs::File::create(&path).unwrap().set_len(cadcraft_ui_egui::lift_ui::plan_import::MAX_BYTES as u64 + 1).unwrap();
+    let answer = path.to_string_lossy().into_owned();
+    let mut d = harness_with(Services { pick_open: Some(Box::new(move || Some(answer.clone()))), ..Services::default() });
+    let _ = d.state_mut().run("lift.plan.import", json!({}));
+    steps(&mut d, 3);
+    assert_eq!(tagged_entities(d.state()), 0);
+    assert!(d.state().session.log.iter().any(|l| l.contains("larger than 8 MiB")), "{:?}", d.state().session.log);
+    let _ = std::fs::remove_dir_all(&dir);
 }

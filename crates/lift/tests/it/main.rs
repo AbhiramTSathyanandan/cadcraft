@@ -3,6 +3,7 @@
 //! object kind and view, as placed (loads carry the fixed label `12.5 t`). Compared byte for byte; `UPDATE_SNAPSHOTS=1 cargo test -p
 //! cadcraft-lift` rewrites them. A changed snapshot is reviewed by eye before it is accepted.
 
+mod dims;
 mod poses;
 mod review;
 mod svg;

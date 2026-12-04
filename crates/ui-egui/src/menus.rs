@@ -141,6 +141,10 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("lift.underlay", "Site Plan Underlay", &[], None),
     ("lift.underlay.image", "Site Plan Image", &[], None),
     ("lift.underlay.xref", "Site Plan Reference", &[], None),
+    ("lift.plan.checks.show", "Show Lift Plan Checks", &[], None), // craneye: the Lift plan checks panel
+    ("agent.activity.show", "Agent Activity", &["View", "Agent Activity"], None), // craneye: what a coding agent did
+    ("agent.activity.undo", "Undo Everything the Agent Did", &["Edit", "Undo Everything the Agent Did"], None), // craneye: all of it in one action
+    ("lift.plan.import", "Import Lift Plan...", &["File", "Import Lift Plan..."], None), // craneye: a lift-plan file picked by hand
     ("ui.quit", "Quit CADCraft", &[], Some("Cmd+Q")),
 ];
 
@@ -150,6 +154,16 @@ pub fn is_ui_command(id: &str) -> bool {
 
 /// Run a UI-only command. `None` if `id` isn't one.
 pub fn run_ui_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    // craneye: a coding agent runs no UI command (a typed `close` is the unsaved-changes question
+    // and a typed `ui.quit` quits), however the name was dressed.
+    if cadcraft_engine::file_access::is_agent() {
+        let plain = id.trim().trim_start_matches(['_', '.', '-', '\'']).to_lowercase();
+        let resolved = cadcraft_engine::cmd::resolve_alias(&plain);
+        let refused = cadcraft_engine::file_access::commands::AGENT_REFUSED.iter().any(|(c, _)| *c == resolved || *c == plain);
+        if is_ui_command(id) || is_ui_command(&plain) || is_ui_command(&resolved) || refused {
+            return Some(Err(format!("{id} is not available to a coding agent")));
+        }
+    }
     crate::i18n::with_language(app.language(), || run_ui_command_inner(app, id, params))
 }
 
@@ -164,6 +178,18 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
         return Some(r);
     }
     if let Some(r) = crate::attedit::route(app, id, params) {
+        return Some(r);
+    }
+    // craneye: the agent activity panel and Undo everything the agent did (agent_ui).
+    if let Some(r) = crate::agent_ui::route(app, id, params) {
+        return Some(r);
+    }
+    // craneye: File ▸ Import Lift Plan (lift.plan.import), a UI command: it picks a file.
+    if let Some(r) = crate::lift_ui::plan_import::route(app, id, params) {
+        return Some(r);
+    }
+    // craneye: the Lift plan checks panel (lift.plan.checks.show), a UI command.
+    if let Some(r) = crate::lift_ui::plan_checks::route(app, id, params) {
         return Some(r);
     }
     // craneye: Site plan underlay (lift.underlay), a UI command: it picks a file.

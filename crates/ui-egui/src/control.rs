@@ -21,6 +21,7 @@
 //!   `white`, `paper` or `#rrggbb`; `plot_style` names a plot style table, which plots on white
 //!   unless `background` is given, or is `none`; replies `pngBase64`)
 //! - `app.open {path}`, `app.save {path?}`, `app.quit`
+//! - `agent.hello`, `agent.state`: what a coding agent may do here (craneye)
 //! - `control.methods`: this list, with params and a description; `ping`: replies `"pong"`
 
 use std::sync::Arc;
@@ -36,10 +37,22 @@ use crate::CadApp;
 
 pub type ControlResponse = Value;
 
+/// Who sent a request. A coding agent's requests are held to the agent policy
+/// (`agent_ui::policy`); everything else, the host page and local tools, is as it always was.
+// craneye: the source of a control request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Local,
+    Agent,
+}
+
 pub struct ControlRequest {
     pub method: String,
     pub params: Value,
     pub reply: Sender<ControlResponse>,
+    /// Where the request came from (craneye: the agent policy keys on it).
+    pub source: Source,
     state: Arc<AtomicU8>,
 }
 
@@ -50,9 +63,14 @@ const CANCELLED: u8 = 2;
 
 impl ControlRequest {
     pub fn new(method: impl Into<String>, params: Value) -> (Self, PendingReply) {
+        Self::with_source(Source::Local, method, params)
+    }
+
+    // craneye: a request with its source.
+    pub fn with_source(source: Source, method: impl Into<String>, params: Value) -> (Self, PendingReply) {
         let (tx, rx) = std::sync::mpsc::channel();
         let state = Arc::new(AtomicU8::new(QUEUED));
-        (Self { method: method.into(), params, reply: tx, state: state.clone() }, PendingReply { rx, state })
+        (Self { method: method.into(), params, reply: tx, source, state: state.clone() }, PendingReply { rx, state })
     }
 
     /// Mark the request as started. False when the transport already gave up on it
@@ -238,6 +256,17 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("app.save", "{path?}", "Save the drawing (Save As with a path)."),
     ("app.quit", "", "Quit without the unsaved-changes prompt."),
     ("control.methods", "", "This list."),
+    // craneye: the agent methods.
+    (
+        "agent.hello",
+        "",
+        "Who and what answers: product, version, stage, account, whether it is locked, the agent switch, read-only and ask-before-save, the folders, the open documents.",
+    ),
+    (
+        "agent.state",
+        "",
+        "The agent switch, read-only, ask-before-save, a pending ask, and how many activity entries and undoable agent steps there are.",
+    ),
     ("ping", "", "Replies \"pong\"."),
 ];
 
@@ -558,6 +587,9 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ok(Value::Null)
         }
+        // craneye: the agent methods answer for every source.
+        "agent.hello" => ok(crate::agent_ui::hello(app)),
+        "agent.state" => ok(crate::agent_ui::state(app)),
         "control.methods" => ok(methods_json()),
         "ping" => ok(json!("pong")),
         other => err(format!("unknown method `{other}`; `control.methods` lists them (docs/control-protocol.md)")),

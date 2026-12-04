@@ -13,6 +13,8 @@ craft-mcp = { workspace = true }
 craft-jsonrpc = { workspace = true }
 cadcraft-engine = { workspace = true }
 cadcraft-render = { workspace = true }
+# craneye: the lift-plan schema, example and disclaimer the Craneye profile serves.
+cadcraft-liftplan = { workspace = true }
 cadcraft-io = { workspace = true }
 clap = { workspace = true }
 serde_json = { workspace = true }

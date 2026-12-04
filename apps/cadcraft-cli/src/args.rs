@@ -420,6 +420,9 @@ enum UsageError {
         "--automation-read-root and --automation-write-root confine the headless MCP server; a running app enforces its own file access (not yet available: see issue #1585)"
     )]
     AutomationRootsNeedHeadless,
+    // craneye: AGENTS rule 18: a headless agent server reaches only the folders it was given.
+    #[error("mcp without --connect needs both --automation-read-root and --automation-write-root: the agent reaches only the folders you name")]
+    HeadlessNeedsRoots,
 }
 
 impl UsageError {
@@ -427,6 +430,7 @@ impl UsageError {
     fn into_clap(self, cmd: &mut clap::Command) -> clap::Error {
         let kind = match self {
             Self::FramingNeedsImage { .. } | Self::OutIsInput(_) | Self::AutomationRootsNeedHeadless => ErrorKind::ArgumentConflict,
+            Self::HeadlessNeedsRoots => ErrorKind::MissingRequiredArgument, // craneye
         };
         cmd.error(kind, self)
     }
@@ -503,6 +507,12 @@ fn roots_need_headless(cli: &Cli) -> Option<UsageError> {
     let Command::Mcp(m) = &cli.command else { return None };
     (m.connect.is_some() && (m.automation_read_root.is_some() || m.automation_write_root.is_some()))
         .then_some(UsageError::AutomationRootsNeedHeadless)
+}
+
+/// A headless MCP server without both roots (AGENTS rule 18: it refuses to start).
+fn headless_needs_roots(cli: &Cli) -> Option<UsageError> {
+    let Command::Mcp(m) = &cli.command else { return None };
+    (m.connect.is_none() && (m.automation_read_root.is_none() || m.automation_write_root.is_none())).then_some(UsageError::HeadlessNeedsRoots)
 }
 
 /// An output that is the same file as an input, without `--in-place`. An output that doesn't exist
@@ -609,7 +619,7 @@ fn parse_with(mut cmd: clap::Command, args: &[OsString]) -> Result<Cli, clap::Er
     if let (Command::Run(r), Some((_, m))) = (&mut cli.command, matches.subcommand()) {
         (r.drawings, r.steps) = run_order(m);
     }
-    if let Some(e) = framing_error(&cli).or_else(|| out_is_input(&cli)).or_else(|| roots_need_headless(&cli)) {
+    if let Some(e) = framing_error(&cli).or_else(|| out_is_input(&cli)).or_else(|| roots_need_headless(&cli)).or_else(|| headless_needs_roots(&cli)) {
         if let Some(sub) = matches.subcommand_name().and_then(|n| cmd.find_subcommand_mut(n)) {
             return Err(e.into_clap(sub));
         }
@@ -665,10 +675,17 @@ mod tests {
         }
     }
 
-    /// Without `--connect` the server runs headless, confining nothing unless asked.
+    /// Without `--connect` the server runs headless, and only with both roots (AGENTS rule 18).
     #[test]
-    fn mcp_without_connect_is_headless() {
-        assert_eq!(mcp(&[]).unwrap(), McpTarget::Headless { read_root: None, write_root: None });
+    fn mcp_without_connect_is_headless_and_needs_both_roots() {
+        assert_eq!(
+            mcp(&["--automation-read-root", "/in", "--automation-write-root", "/out"]).unwrap(),
+            McpTarget::Headless { read_root: Some("/in".into()), write_root: Some("/out".into()) }
+        );
+        for args in [&[][..], &["--automation-read-root", "/in"], &["--automation-write-root", "/out"]] {
+            let e = mcp(args).unwrap_err().to_string();
+            assert!(e.contains("needs both --automation-read-root and --automation-write-root"), "{args:?}: {e}");
+        }
     }
 
     /// The automation roots confine a headless server; `--connect` is refused with the reason
@@ -829,7 +846,7 @@ mod tests {
         let Command::Convert(c) = parse_args(&["convert", "a.dxf", "b.png", "--config-dir", "/p"]).unwrap().command else { panic!("not convert") };
         assert_eq!(c.settings.settings_dir(), Some(PathBuf::from("/p")));
         assert!(parse_args(&["sample", "bracket", "b.dxf", "--fontalt", "x"]).is_ok());
-        assert!(parse_args(&["mcp", "--config-dir", "/p"]).is_ok());
+        assert!(parse_args(&["mcp", "--config-dir", "/p", "--automation-read-root", "/r", "--automation-write-root", "/w"]).is_ok());
         assert!(parse_args(&["info", "a.dxf", "--config-dir", "/p"]).is_err());
     }
 

@@ -229,6 +229,7 @@ fn services() -> Services {
         })),
         // craneye: the desktop picks a site plan by path (lift_ui::underlay); no web picker.
         pick_into: None,
+        pick_plan: None, // craneye: the desktop picks a path with the file dialog
         // Set in `main` once the Nightly session record exists.
         at_exit: None,
     }

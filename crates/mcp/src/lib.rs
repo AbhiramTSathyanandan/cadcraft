@@ -11,11 +11,16 @@
 pub mod args;
 mod backend;
 pub mod control_token;
+mod craneye_tools; // craneye: the lift-plan tools (new file)
+mod profile; // craneye: the Craneye CAD profile (new file)
 mod server;
 mod tools;
 
 pub use backend::{Backend, Headless, Remote};
+pub use profile::Profile;
 pub use server::{PROTOCOL_VERSION, Server};
 
+#[cfg(test)]
+mod craneye_tests; // craneye: the Craneye CAD profile
 #[cfg(test)]
 mod tests;

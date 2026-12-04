@@ -229,6 +229,9 @@ mod web {
                         // craneye: Site plan underlay takes a PDF or a DXF/DWG into this drawing.
                         let picker = inbox.clone();
                         app.services.pick_into = Some(Box::new(move || picker.pick_into()));
+                        // craneye: Import Lift Plan asks the browser for a `.json` file.
+                        let plan_picker = inbox.clone();
+                        app.services.pick_plan = Some(Box::new(move || plan_picker.pick_plan()));
                         let host = app_bridge.inspect(|bridge| {
                             bridge.listen(inbox.clone());
                             bridge.post_ready();

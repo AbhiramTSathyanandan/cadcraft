@@ -231,6 +231,11 @@ pub fn command_specs() -> &'static [CommandSpec] {
     })
 }
 
+/// Whether `name` is a plain name for the outputs of `lift.plan.export` (craneye).
+pub fn lift_plan_export_name_ok(name: &str) -> bool {
+    lift::plan_export_name_ok(name)
+}
+
 pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
     let l = id.to_ascii_lowercase();
     command_specs().iter().find(|c| c.id == l)

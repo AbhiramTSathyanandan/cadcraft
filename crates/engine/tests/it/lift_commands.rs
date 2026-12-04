@@ -440,6 +440,17 @@ fn hostile_lift_params_never_panic() {
         json!({"jib": {"kind": "rocket", "lengthM": 1e308}}),
         json!({"superlift": {"radiusM": 1e308, "mastM": "x"}}),
         json!({"boom": null, "jib": null, "superlift": []}),
+        json!({"dims": []}),
+        json!({"dims": "wide"}),
+        json!({"dims": {"carrierLenght": 1}}),
+        json!({"dims": {"axles": -1}}),
+        json!({"dims": {"axles": 1e30}}),
+        json!({"dims": {"boomPivotHeightM": "NaN", "tailSwingM": null}}),
+        json!({"dims": {"frontBodyM": 1e308, "rearBodyM": -1e308}}),
+        json!({"dims": {"carrierLengthM": 1e308, "carrierWidthM": -1e308, "boomPivotHeightM": 1e308, "boomPivotOffsetM": -1e308, "slewCentreFromFrontM": 1e308, "tailSwingM": 1e308, "outriggerSpreadLongM": 1e308, "outriggerSpreadTransM": -1e308, "superliftMastM": 1e308}}),
+        json!({"dims": {"carrierLengthM": 0, "carrierWidthM": 0, "boomPivotHeightM": 0, "boomPivotOffsetM": 0, "slewCentreFromFrontM": 0, "tailSwingM": 0, "outriggerSpreadLongM": 0, "outriggerSpreadTransM": 0}}),
+        json!({"dims": {"trackGaugeM": 7}}),
+        json!({"dims": null, "chassis": {"lengthM": 1e308}}),
         json!({"craneType": long.clone()}),
         json!({"view": 7}),
         json!({"type": "load"}),
@@ -525,4 +536,147 @@ fn a_pose_the_erp_solved_is_kept_exactly() {
     s.execute("lift.set", &json!({"handle": h, "params": {"boom": {"angleDeg": 88.01}}})).unwrap();
     let got = s.execute("lift.inspect", &json!({"handle": h})).unwrap();
     assert_eq!(got["params"]["boom"]["angleDeg"], json!(88.0));
+}
+
+// ---------- Agent MCP Task 2: the engineer's own dimensions ----------
+
+fn inspect(s: &mut Session, h: Handle) -> Value {
+    s.execute("lift.inspect", &json!({"handle": h.hex()})).unwrap_or_else(|e| panic!("inspect: {e}"))
+}
+
+#[test]
+fn dims_not_used_by_a_type_are_refused_by_name() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    let before = params(&s, h);
+    let e = s.execute("lift.set", &json!({"handle": h.hex(), "params": {"dims": {"trackGaugeM": 7.0}}})).unwrap_err().to_string();
+    assert!(e.contains("trackGaugeM") && e.contains("allTerrain"), "{e}");
+    assert_eq!(params(&s, h), before, "nothing changed");
+    let e = s
+        .execute("lift.place", &json!({"type": "tower", "view": "plan", "at": [0, 0], "params": {"dims": {"boomPivotHeightM": 3}}}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("boomPivotHeightM"), "{e}");
+    let e = s.execute("lift.set", &json!({"handle": h.hex(), "params": {"dims": {"superliftMastM": 9}}})).unwrap_err().to_string();
+    assert!(e.contains("superliftMastM") && e.contains("superlift"), "{e}");
+    let pc = place(&mut s, json!({"type": "pick_and_carry", "view": "elevation", "at": [0, 0]}));
+    let e = s.execute("lift.set", &json!({"handle": pc.hex(), "params": {"dims": {"frontBodyM": 3}}})).unwrap_err().to_string();
+    assert!(e.contains("rearBodyM"), "{e}");
+    assert!(s.execute("lift.set", &json!({"handle": pc.hex(), "params": {"dims": {"frontBodyM": 3, "rearBodyM": 4}}})).is_ok());
+}
+
+#[test]
+fn dims_out_of_range_are_reported_not_silently_clamped() {
+    let mut s = Session::new();
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "elevation", "at": [0, 0]}));
+    let range = cadcraft_engine::doc::lift::dim_range(CraneType::AllTerrain, cadcraft_engine::doc::lift::DimField::BoomPivotHeight).unwrap();
+    let asked = range.max * 3.0;
+    let mark = s.log.len();
+    s.execute("lift.set", &json!({"handle": h.hex(), "params": {"dims": {"boomPivotHeightM": asked}}})).unwrap();
+    let said = s.log[mark..].join("\n");
+    assert!(said.contains("boomPivotHeightM") && said.contains(&format!("{}", range.max)), "the echo says so: {said}");
+    let i = inspect(&mut s, h);
+    assert_eq!(i["clamped"], json!(["boomPivotHeightM"]));
+    let drawn = i["effectiveDims"]["boomPivotHeightM"].as_f64().unwrap();
+    assert!((drawn - range.max).abs() < 1e-9, "drawn at the limit: {drawn}");
+    // What was asked is kept with the crane, so the report outlives this command.
+    assert_eq!(i["params"]["dims"]["boomPivotHeightM"].as_f64(), Some(asked));
+    // In range: drawn as asked, nothing reported.
+    let mark = s.log.len();
+    s.execute("lift.set", &json!({"handle": h.hex(), "params": {"dims": {"boomPivotHeightM": range.def + 0.5}}})).unwrap();
+    assert!(!s.log[mark..].join("\n").contains("boomPivotHeightM"));
+    assert_eq!(inspect(&mut s, h)["clamped"], json!([]));
+}
+
+#[test]
+fn a_size_typed_later_replaces_the_dimension_it_stands_for() {
+    let mut s = Session::new();
+    let h =
+        place(&mut s, json!({"type": "all_terrain", "view": "plan", "at": [0, 0], "params": {"dims": {"carrierLengthM": 14.0, "tailSwingM": 5.0}}}));
+    assert!((crane(&params(&s, h)).chassis.length_m - 14.0).abs() < 1e-9, "the dimension is the carrier length");
+    s.execute("lift.set", &json!({"handle": h.hex(), "params": {"chassis": {"lengthM": 11.0}}})).unwrap();
+    let p = params(&s, h);
+    let c = crane(&p);
+    assert!((c.chassis.length_m - 11.0).abs() < 1e-9, "the typed length wins");
+    let d = c.dims.clone().unwrap_or_default();
+    assert_eq!(d.carrier_length_m, None, "and the dimension it replaced is gone");
+    assert_eq!(d.tail_swing_m, Some(5.0), "the others stay");
+    // `null` gives a dimension back to the type's default.
+    s.execute("lift.set", &json!({"handle": h.hex(), "params": {"dims": {"tailSwingM": null}}})).unwrap();
+    assert_eq!(crane(&params(&s, h)).dims, None);
+}
+
+#[test]
+fn radius_solver_uses_the_given_pivot() {
+    for (t, pivot) in [
+        ("all_terrain", json!({"boomPivotHeightM": 5.5, "boomPivotOffsetM": 2.0})),
+        ("crawler_lattice", json!({"boomPivotHeightM": 1.8, "boomPivotOffsetM": -1.0})),
+    ] {
+        let mut s = Session::new();
+        let h = place(&mut s, json!({"type": t, "view": "elevation", "at": [0, 0], "params": {"dims": pivot}}));
+        for r in [12.0, 20.0] {
+            s.execute("lift.radius", &json!({"handle": h.hex(), "radiusM": r})).unwrap_or_else(|e| panic!("{t} {r}: {e}"));
+            let got = inspect(&mut s, h)["anchors"]["radiusM"].as_f64().unwrap();
+            assert!((got - r).abs() < 1e-6, "{t}: asked {r}, drawn {got}");
+        }
+    }
+}
+
+#[test]
+fn effective_dims_round_trip_through_dxf() {
+    let mut s = Session::new();
+    let dims = json!({"carrierLengthM": 13.5, "boomPivotHeightM": 3.1, "boomPivotOffsetM": -1.3, "tailSwingM": 4.4, "outriggerSpreadLongM": 7.0, "outriggerSpreadTransM": 7.5});
+    let h = place(&mut s, json!({"type": "all_terrain", "view": "plan", "at": [5, 5], "params": {"dims": dims}}));
+    let before = inspect(&mut s, h);
+    let (refs, _) = round_trip(&mut s, "dxf", None);
+    let lifts: Vec<Handle> = refs.into_iter().filter(|h| s.doc().unwrap().lift_of(*h).is_some()).collect();
+    assert_eq!(lifts.len(), 1);
+    let after = inspect(&mut s, lifts[0]);
+    assert_eq!(after["effectiveDims"], before["effectiveDims"]);
+    assert_eq!(after["params"]["dims"], before["params"]["dims"]);
+    for (k, v) in dims.as_object().unwrap() {
+        assert_eq!(after["effectiveDims"][k].as_f64(), v.as_f64(), "{k}");
+    }
+
+    // A clamped dimension keeps what was asked, and its report, through the DXF too.
+    let mut s = Session::new();
+    let h = place(
+        &mut s,
+        json!({"type": "all_terrain", "view": "elevation", "at": [0, 0], "params": {"dims": {"boomPivotHeightM": 50, "tailSwingM": 4.4}}}),
+    );
+    let before = inspect(&mut s, h);
+    assert_eq!(before["clamped"], json!(["boomPivotHeightM"]));
+    let (refs, _) = round_trip(&mut s, "dxf", None);
+    let lifts: Vec<Handle> = refs.into_iter().filter(|h| s.doc().unwrap().lift_of(*h).is_some()).collect();
+    let after = inspect(&mut s, lifts[0]);
+    assert_eq!(after["clamped"], before["clamped"]);
+    assert_eq!(after["params"]["dims"], before["params"]["dims"]);
+    assert_eq!(after["effectiveDims"], before["effectiveDims"]);
+}
+
+#[test]
+fn a_dropped_dimension_is_said() {
+    let mut s = Session::new();
+    let h =
+        place(&mut s, json!({"type": "crawler_lattice", "view": "plan", "at": [0, 0], "params": {"dims": {"trackLengthM": 9.5, "tailSwingM": 7.5}}}));
+    let said = |s: &mut Session, p: Value| {
+        let mark = s.log.len();
+        s.execute("lift.set", &json!({"handle": h.hex(), "params": p})).unwrap();
+        s.log[mark..].join("\n")
+    };
+    let t = said(&mut s, json!({"chassis": {"lengthM": 8.0}}));
+    assert!(t.contains("dims.trackLengthM") && t.contains("chassis.lengthM"), "{t}");
+    let t = said(&mut s, json!({"superlift": {"kind": "tray"}, "dims": {"superliftRadiusM": 12}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"superlift": null}));
+    assert!(t.contains("dims.superliftRadiusM") && t.contains("superlift"), "{t}");
+    // Cleared on purpose: nothing to say.
+    let t = said(&mut s, json!({"dims": {"tailSwingM": 8.0}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"dims": {"tailSwingM": null}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"dims": {"tailSwingM": 8.0}}));
+    assert!(!t.contains("dropped"), "{t}");
+    let t = said(&mut s, json!({"craneType": "all_terrain"}));
+    assert!(t.contains("dims.tailSwingM") && t.contains("allTerrain"), "{t}");
 }

@@ -1,0 +1,392 @@
+{
+  "comment": "The Craneye CAD agent profile (plan 2026-12-04 Task 9). The desktop launcher's tool list and this relay's are derived from this one file: the relay removes file paths (relayTools in tools.ts). Keep it in step with crates/mcp's Craneye profile; the relay test fails if the derivation rules stop holding.",
+  "name": "craneye-cad",
+  "title": "Craneye CAD",
+  "disclaimer": "Figures supplied by the engineer; not checked by Craneye.",
+  "instructions": "Craneye CAD draws crane lift plans. The engineer owns every figure: Craneye CAD only draws what you give it and warns about geometry; it never checks or computes loads, capacities or utilisation. Never ask Craneye CAD for capacities or charts: it has none. Workflow: (1) read the engineer's documents yourself (load chart, brochure dimension page, site survey); (2) write a lift-plan file that follows the schema (call lift_plan_schema); (3) call validate_lift_plan and fix every error; (4) call draw_lift_plan and tell the user every warning in plain words; never silence a warning by changing a figure to match the drawing; (5) call export_lift_plan into the folder the user chose. Figures are drawn exactly as written, so put units in the figure text.",
+  "webInstructions": "Craneye CAD draws crane lift plans, here in the user's own browser tab. The engineer owns every figure: Craneye CAD only draws what you give it and warns about geometry; it never checks or computes loads, capacities or utilisation. Never ask Craneye CAD for capacities or charts: it has none. Workflow: (1) read the engineer's documents yourself (load chart, brochure dimension page, site survey); (2) write a lift-plan file that follows the schema (call lift_plan_schema); (3) call validate_lift_plan with the file inline and fix every error; (4) call draw_lift_plan and tell the user every warning in plain words; never silence a warning by changing a figure to match the drawing; (5) call export_lift_plan to receive the PDF and DXF, and save to save the drawing to the lift plan once the user approves it in the tab. The web relay takes no file paths: pass the lift-plan file inline. If no tab is connected, ask the user to open the lift plan in Craneye and press Connect a coding agent, then Allow. Keep the tab visible while you work.",
+  "tools": [
+    {
+      "name": "craneye_status",
+      "description": "Whether Craneye CAD is ready for you: signed in, unlocked, the agent switch on, the safety modes and (on the web) which editor tabs are connected.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lift_plan_schema",
+      "description": "The JSON Schema of the Craneye lift-plan file (version 1). Units are fixed: metres and degrees. Every load, weight, capacity and utilisation is a figure {text, value?, unit?, source?} drawn exactly as its text.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "validate_lift_plan",
+      "description": "Check a lift-plan file without drawing it. Returns every error with its JSON pointer and every geometry warning. Fix all errors before drawing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "description": "The lift-plan file, inline."
+          },
+          "path": {
+            "type": "string",
+            "description": "A lift-plan file in a folder the user chose."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "draw_lift_plan",
+      "description": "Draw the whole lift-plan sheet in one undo step: cranes at the engineer's dimensions, loads, rigging, site, zones, dimensions, title block, the lift data table with the figures exactly as supplied, and the disclaimer. Drawing the same plan id again redraws it in place (replace:true). Returns the warnings first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "description": "The lift-plan file, inline."
+          },
+          "path": {
+            "type": "string",
+            "description": "A lift-plan file in a folder the user chose."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Redraw a plan already in the drawing (default true)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_lift_plan",
+      "description": "Read back a lift-plan file stored in the drawing (the newest one, or planId), with the warnings it was drawn with.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_lift_plan",
+      "description": "Export the drawn lift plan as PDF and/or DXF.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string"
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pdf",
+                "dxf"
+              ]
+            },
+            "minItems": 1
+          },
+          "name": {
+            "type": "string",
+            "description": "File name without extension."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace files of the same name in the write folder."
+          }
+        },
+        "required": [
+          "formats",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "execute",
+      "description": "Run any Craneye CAD command with JSON parameters (no prompts or dialogs). Use list_commands to find ids and parameter docs. Each call is one undo step.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "command_line",
+      "description": "Type one line at the Craneye CAD command line, exactly as a user would. Starts commands by name or alias and answers the active prompt.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "script",
+      "description": "Run a multi-line command script: one or more inputs per line, blank line = Enter. The whole script is one undo step.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "list_commands",
+      "description": "List commands with ids, labels, menu paths, aliases and parameter docs. Optional filter: a substring of the id, label or an alias.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "inspect_drawing",
+      "description": "Summary of the active drawing: entity counts, extents, layers, blocks, layouts, selection and undo history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entities": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "query_entities",
+      "description": "Entities filtered by type, layer, selection and/or a window [[x0,y0],[x1,y1]]; paged with offset and limit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "crossing": {
+            "type": "boolean"
+          },
+          "xdata": {
+            "type": [
+              "boolean",
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "find_text",
+      "description": "Read the drawing's texts (TEXT, MTEXT, attributes, multileaders) with position, height, layer and handle. Filter by contains, layer and/or window.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contains": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "window": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "render",
+      "description": "Render the active drawing (or a window of it) to a PNG image.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 16
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 16
+          },
+          "fit": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "background": {
+            "type": "string"
+          },
+          "plot_style": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "new_drawing",
+      "description": "Create a new drawing (metric or imperial).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "open",
+      "description": "Open a DXF or DWG file from a folder the user chose.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "save",
+      "description": "Save the drawing. Asks the user first when ask-before-save is on.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "cancel",
+      "description": "Press Escape: cancel the running command (or clear the selection).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "screenshot",
+      "description": "Screenshot the Craneye CAD window (PNG).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "ui_inspect",
+      "description": "Read-only UI state: panels, canvas rect, view, cursor and snap.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

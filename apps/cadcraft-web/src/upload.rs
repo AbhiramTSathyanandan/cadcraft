@@ -21,6 +21,8 @@ const INPUT_ID: &str = "cadcraft_open_input";
 const ACCEPT: &str = ".dxf,.dwg,.pdf,.shx";
 // craneye: a site plan underlay is taken into the current drawing: a PDF or a DXF/DWG only.
 const ACCEPT_INTO: &str = ".pdf,.dxf,.dwg";
+// craneye: what the Import Lift Plan picker takes.
+const ACCEPT_PLAN: &str = ".json";
 
 /// Most files taken from one pick.
 const MAX_PICKED: u32 = 64;
@@ -50,7 +52,7 @@ impl Inbox {
     /// Show the browser's file picker and return at once. A chosen file arrives through
     /// [`Self::drain`]; cancelling the picker does nothing.
     pub fn pick(&self) {
-        if let Err(e) = self.show_picker(false) {
+        if let Err(e) = self.show_picker(false, "") {
             self.push(Err(format!("Open: the browser's file picker is not available ({e})")));
         }
     }
@@ -58,12 +60,20 @@ impl Inbox {
     // craneye: pick a site plan (PDF, DXF or DWG) to bring into the current drawing; it arrives
     // through [`Self::drain`], which imports it and starts the scale by two points.
     pub fn pick_into(&self) {
-        if let Err(e) = self.show_picker(true) {
+        if let Err(e) = self.show_picker(true, ACCEPT_INTO) {
             self.push(Err(format!("Site plan underlay: the browser's file picker is not available ({e})")));
         }
     }
 
-    fn show_picker(&self, into: bool) -> Result<(), String> {
+    // craneye: pick a lift-plan file (`.json`); it arrives through [`Self::drain`] like a site plan
+    // and is drawn by `lift_ui::plan_import::bring_in_bytes`.
+    pub fn pick_plan(&self) {
+        if let Err(e) = self.show_picker(true, ACCEPT_PLAN) {
+            self.push(Err(format!("Import Lift Plan: the browser's file picker is not available ({e})")));
+        }
+    }
+
+    fn show_picker(&self, into: bool, accept_into: &str) -> Result<(), String> {
         let document = web_sys::window().and_then(|w| w.document()).ok_or("no browser document")?;
         let body = document.body().ok_or("the page has no body")?;
         if let Some(old) = document.get_element_by_id(INPUT_ID) {
@@ -75,7 +85,7 @@ impl Inbox {
             .dyn_into::<web_sys::HtmlInputElement>()
             .map_err(|_| "could not create a file input".to_string())?;
         input.set_type("file");
-        input.set_accept(if into { ACCEPT_INTO } else { ACCEPT });
+        input.set_accept(if into { accept_into } else { ACCEPT });
         // A drawing and the fonts it uses can be chosen together (one site plan at a time).
         input.set_multiple(!into);
         input.set_id(INPUT_ID);
@@ -121,6 +131,10 @@ impl Inbox {
         let len = if size.is_finite() && size >= 0.0 { size as u64 } else { u64::MAX };
         // craneye: a site plan's failures name the underlay, and go to the underlay queue.
         let (what, done): (&str, fn(&Inbox, Upload)) = if into { ("Site plan underlay", Inbox::push_into) } else { ("Open", Inbox::push) };
+        // craneye: a lift plan is a few kilobytes; a larger `.json` is refused before it is read.
+        if into && name.to_ascii_lowercase().ends_with(".json") && len > cadcraft_ui_egui::lift_ui::plan_import::MAX_BYTES as u64 {
+            return done(self, Err(cadcraft_ui_egui::lift_ui::plan_import::too_large(&name)));
+        }
         if let Some(e) = CadApp::open_size_error(&name, len) {
             return done(self, Err(if into { e.replacen("Open", what, 1) } else { e }));
         }
@@ -190,7 +204,14 @@ impl Inbox {
         }
         // craneye: a site plan goes into the current drawing, then is scaled by two points.
         for upload in self.into.take() {
-            let r = upload.and_then(|(name, bytes)| cadcraft_ui_egui::lift_ui::underlay::bring_in_bytes(app, &name, &bytes));
+            // craneye: a `.json` file is a lift plan; anything else is a site plan underlay.
+            let r = upload.and_then(|(name, bytes)| {
+                if name.to_ascii_lowercase().ends_with(".json") {
+                    cadcraft_ui_egui::lift_ui::plan_import::bring_in_bytes(app, &name, &bytes)
+                } else {
+                    cadcraft_ui_egui::lift_ui::underlay::bring_in_bytes(app, &name, &bytes)
+                }
+            });
             if let Err(e) = r {
                 app.session.echo(e);
             }

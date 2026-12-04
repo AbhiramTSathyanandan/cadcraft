@@ -1615,3 +1615,13 @@ menu	View	视图
 	Site Plan Underlay	场地平面底图
 	Site Plan Image	场地平面图像
 	Site Plan Reference	场地平面参照
+	Validate Lift Plan	验证吊装计划
+	Draw Lift Plan	绘制吊装计划
+	Lift Plan Checks	吊装计划检查
+	Show Lift Plan Checks	显示吊装计划检查
+	Read Lift Plan	读取吊装计划
+	Export Lift Plan	导出吊装计划
+	Import Lift Plan	导入吊装计划
+	Import Lift Plan...	导入吊装计划...
+	Agent Activity	智能体活动
+	Undo Everything the Agent Did	撤销智能体所做的一切

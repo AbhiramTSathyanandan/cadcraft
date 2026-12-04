@@ -55,6 +55,7 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
     egui::Panel::top("cc_title_toolbar").exact_size(title_h + tb_h).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
         crate::skin::bar_style(ui); // craneye: the chrome
         let r = ui.max_rect();
+        crate::skin::separator(ui.painter(), r.left_bottom(), r.right_bottom()); // craneye: a thin line under the toolbar (Light)
         if title_h > 0.0 {
             // The window's title bar: its free area moves the window and follows the system's double-click setting.
             let title = match app.session.state() {
@@ -164,6 +165,7 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
         crate::skin::bar_style(ui); // craneye: the chrome
         let r = ui.max_rect();
         crate::skin::glow(ui.painter(), r); // craneye: the header's teal glow
+        crate::skin::separator(ui.painter(), r.left_bottom(), r.right_bottom()); // craneye: under the tab strip (Light)
         let mut x = r.left() + 4.0;
         let ib = Rect::from_min_size(pos2(x, r.top() + 4.0), vec2(18.0, 18.0));
         icons::paint(ui.painter(), ib.shrink(1.0), Icon::Switcher, false);

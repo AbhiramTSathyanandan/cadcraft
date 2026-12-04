@@ -194,6 +194,11 @@ pub struct CraneParams {
     pub counterweight: CounterweightParams,
     pub superlift: Option<SuperliftParams>,
     pub hook_drop_m: f64,
+    /// The engineer's own dimensions, each one given replacing the type's default shape. `None`
+    /// (as every crane saved before them): the type's defaults, drawn exactly as before.
+    /// Boxed: a crane without them stays as small as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dims: Option<Box<CraneDims>>,
 }
 
 /// What a crane's JSON may say. Anything it leaves out takes the default of the crane type it
@@ -210,6 +215,7 @@ struct RawCraneParams {
     counterweight: Option<RawCounterweight>,
     superlift: Option<RawSuperlift>,
     hook_drop_m: Option<f64>,
+    dims: Option<Box<CraneDims>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -313,6 +319,7 @@ impl From<RawCraneParams> for CraneParams {
                 radius_m: s.radius_m.unwrap_or(l.superlift_radius.def),
             }),
             hook_drop_m: r.hook_drop_m.unwrap_or(d.hook_drop_m),
+            dims: r.dims,
         }
     }
 }
@@ -417,6 +424,7 @@ impl CraneParams {
             counterweight: CounterweightParams { slabs: l.slabs.def, carbody: false, counter_jib_m: l.counter_jib.def },
             superlift: None,
             hook_drop_m: l.hook_drop.def,
+            dims: None,
         }
         .clamped()
     }
@@ -424,7 +432,13 @@ impl CraneParams {
     /// Every field held to what the crane type allows: non-finite numbers become the default,
     /// out-of-range numbers the nearest limit, and options the type does not take are removed
     /// or reset. Idempotent.
+    ///
+    /// The engineer's dimensions (`dims`) are kept as asked, so what was asked can still be
+    /// reported ([`crate::clamped_dims`]); the ones the type does not use, or that are not
+    /// numbers, are removed. Those that stand for another field (a carrier length is
+    /// `chassis.lengthM`) are written into it first, so it is clamped with the rest.
     pub fn clamped(mut self) -> CraneParams {
+        crate::recipe::dims::settle(&mut self);
         let l = limits(self.crane_type);
         let c = &mut self.chassis;
         c.length_m = l.chassis_length.fix(c.length_m);
@@ -621,5 +635,219 @@ impl LiftParams {
     /// The default crane of type `t`, drawn in view `v`.
     pub fn default_for(t: CraneType, v: View) -> LiftParams {
         LiftParams { version: LIFT_VERSION, view: v, kind: LiftKind::Crane(CraneParams::default_for(t)) }
+    }
+}
+
+/// One of the engineer's own dimensions, by its name in a lift-plan file and in `lift.set`'s
+/// `dims`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DimField {
+    CarrierLength,
+    CarrierWidth,
+    Axles,
+    FrontBody,
+    RearBody,
+    BodyLength,
+    TrackLength,
+    TrackGauge,
+    TrackShoe,
+    BoomPivotHeight,
+    BoomPivotOffset,
+    SlewCentreFromFront,
+    TailSwing,
+    OutriggerSpreadLong,
+    OutriggerSpreadTrans,
+    LegReach,
+    LegAngle,
+    MastHeight,
+    CounterJib,
+    SuperliftRadius,
+    SuperliftMast,
+}
+
+impl DimField {
+    pub const ALL: [DimField; 21] = [
+        DimField::CarrierLength,
+        DimField::CarrierWidth,
+        DimField::Axles,
+        DimField::FrontBody,
+        DimField::RearBody,
+        DimField::BodyLength,
+        DimField::TrackLength,
+        DimField::TrackGauge,
+        DimField::TrackShoe,
+        DimField::BoomPivotHeight,
+        DimField::BoomPivotOffset,
+        DimField::SlewCentreFromFront,
+        DimField::TailSwing,
+        DimField::OutriggerSpreadLong,
+        DimField::OutriggerSpreadTrans,
+        DimField::LegReach,
+        DimField::LegAngle,
+        DimField::MastHeight,
+        DimField::CounterJib,
+        DimField::SuperliftRadius,
+        DimField::SuperliftMast,
+    ];
+
+    /// The name a file and `lift.set` give it (`carrierLengthM`).
+    pub fn name(self) -> &'static str {
+        match self {
+            DimField::CarrierLength => "carrierLengthM",
+            DimField::CarrierWidth => "carrierWidthM",
+            DimField::Axles => "axles",
+            DimField::FrontBody => "frontBodyM",
+            DimField::RearBody => "rearBodyM",
+            DimField::BodyLength => "bodyLengthM",
+            DimField::TrackLength => "trackLengthM",
+            DimField::TrackGauge => "trackGaugeM",
+            DimField::TrackShoe => "trackShoeM",
+            DimField::BoomPivotHeight => "boomPivotHeightM",
+            DimField::BoomPivotOffset => "boomPivotOffsetM",
+            DimField::SlewCentreFromFront => "slewCentreFromFrontM",
+            DimField::TailSwing => "tailSwingM",
+            DimField::OutriggerSpreadLong => "outriggerSpreadLongM",
+            DimField::OutriggerSpreadTrans => "outriggerSpreadTransM",
+            DimField::LegReach => "legReachM",
+            DimField::LegAngle => "legAngleDeg",
+            DimField::MastHeight => "mastHeightM",
+            DimField::CounterJib => "counterJibM",
+            DimField::SuperliftRadius => "superliftRadiusM",
+            DimField::SuperliftMast => "superliftMastM",
+        }
+    }
+
+    /// The field named `name`, spelled exactly.
+    pub fn from_name(name: &str) -> Option<DimField> {
+        DimField::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    /// What it is, in words, with its unit: the label Properties shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            DimField::CarrierLength => "Carrier length (m)",
+            DimField::CarrierWidth => "Carrier width (m)",
+            DimField::Axles => "Axles",
+            DimField::FrontBody => "Front body (m)",
+            DimField::RearBody => "Rear body (m)",
+            DimField::BodyLength => "Body length (m)",
+            DimField::TrackLength => "Track length (m)",
+            DimField::TrackGauge => "Track gauge (m)",
+            DimField::TrackShoe => "Track shoe (m)",
+            DimField::BoomPivotHeight => "Boom pivot height (m)",
+            DimField::BoomPivotOffset => "Boom pivot offset (m)",
+            DimField::SlewCentreFromFront => "Slew centre from front (m)",
+            DimField::TailSwing => "Tail swing (m)",
+            DimField::OutriggerSpreadLong => "Outrigger spread along (m)",
+            DimField::OutriggerSpreadTrans => "Outrigger spread across (m)",
+            DimField::LegReach => "Leg reach (m)",
+            DimField::LegAngle => "Leg angle (°)",
+            DimField::MastHeight => "Mast height (m)",
+            DimField::CounterJib => "Counter-jib (m)",
+            DimField::SuperliftRadius => "Superlift radius (m)",
+            DimField::SuperliftMast => "Superlift mast (m)",
+        }
+    }
+
+    /// The unit word of the field's figures ("m", "deg", or "" for a count).
+    pub fn unit(self) -> &'static str {
+        match self {
+            DimField::Axles => "",
+            DimField::LegAngle => "deg",
+            _ => "m",
+        }
+    }
+}
+
+/// The engineer's own dimensions of a crane, each optional (metres; degrees for `legAngleDeg`).
+/// Written out in full, unset ones as `null`, so `lift.set` can give any one of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct CraneDims {
+    pub carrier_length_m: Option<f64>,
+    pub carrier_width_m: Option<f64>,
+    pub axles: Option<u32>,
+    pub front_body_m: Option<f64>,
+    pub rear_body_m: Option<f64>,
+    pub body_length_m: Option<f64>,
+    pub track_length_m: Option<f64>,
+    pub track_gauge_m: Option<f64>,
+    pub track_shoe_m: Option<f64>,
+    pub boom_pivot_height_m: Option<f64>,
+    pub boom_pivot_offset_m: Option<f64>,
+    pub slew_centre_from_front_m: Option<f64>,
+    pub tail_swing_m: Option<f64>,
+    pub outrigger_spread_long_m: Option<f64>,
+    pub outrigger_spread_trans_m: Option<f64>,
+    pub leg_reach_m: Option<f64>,
+    pub leg_angle_deg: Option<f64>,
+    pub mast_height_m: Option<f64>,
+    pub counter_jib_m: Option<f64>,
+    pub superlift_radius_m: Option<f64>,
+    pub superlift_mast_m: Option<f64>,
+}
+
+impl CraneDims {
+    /// The value of `f` as given.
+    pub fn get(&self, f: DimField) -> Option<f64> {
+        match f {
+            DimField::CarrierLength => self.carrier_length_m,
+            DimField::CarrierWidth => self.carrier_width_m,
+            DimField::Axles => self.axles.map(f64::from),
+            DimField::FrontBody => self.front_body_m,
+            DimField::RearBody => self.rear_body_m,
+            DimField::BodyLength => self.body_length_m,
+            DimField::TrackLength => self.track_length_m,
+            DimField::TrackGauge => self.track_gauge_m,
+            DimField::TrackShoe => self.track_shoe_m,
+            DimField::BoomPivotHeight => self.boom_pivot_height_m,
+            DimField::BoomPivotOffset => self.boom_pivot_offset_m,
+            DimField::SlewCentreFromFront => self.slew_centre_from_front_m,
+            DimField::TailSwing => self.tail_swing_m,
+            DimField::OutriggerSpreadLong => self.outrigger_spread_long_m,
+            DimField::OutriggerSpreadTrans => self.outrigger_spread_trans_m,
+            DimField::LegReach => self.leg_reach_m,
+            DimField::LegAngle => self.leg_angle_deg,
+            DimField::MastHeight => self.mast_height_m,
+            DimField::CounterJib => self.counter_jib_m,
+            DimField::SuperliftRadius => self.superlift_radius_m,
+            DimField::SuperliftMast => self.superlift_mast_m,
+        }
+    }
+
+    /// `f` set to `v` (`None` clears it). A count is held to what a count holds.
+    pub fn set(&mut self, f: DimField, v: Option<f64>) {
+        let slot = match f {
+            DimField::Axles => {
+                self.axles = v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, f64::from(u32::MAX)) as u32);
+                return;
+            }
+            DimField::CarrierLength => &mut self.carrier_length_m,
+            DimField::CarrierWidth => &mut self.carrier_width_m,
+            DimField::FrontBody => &mut self.front_body_m,
+            DimField::RearBody => &mut self.rear_body_m,
+            DimField::BodyLength => &mut self.body_length_m,
+            DimField::TrackLength => &mut self.track_length_m,
+            DimField::TrackGauge => &mut self.track_gauge_m,
+            DimField::TrackShoe => &mut self.track_shoe_m,
+            DimField::BoomPivotHeight => &mut self.boom_pivot_height_m,
+            DimField::BoomPivotOffset => &mut self.boom_pivot_offset_m,
+            DimField::SlewCentreFromFront => &mut self.slew_centre_from_front_m,
+            DimField::TailSwing => &mut self.tail_swing_m,
+            DimField::OutriggerSpreadLong => &mut self.outrigger_spread_long_m,
+            DimField::OutriggerSpreadTrans => &mut self.outrigger_spread_trans_m,
+            DimField::LegReach => &mut self.leg_reach_m,
+            DimField::LegAngle => &mut self.leg_angle_deg,
+            DimField::MastHeight => &mut self.mast_height_m,
+            DimField::CounterJib => &mut self.counter_jib_m,
+            DimField::SuperliftRadius => &mut self.superlift_radius_m,
+            DimField::SuperliftMast => &mut self.superlift_mast_m,
+        };
+        *slot = v;
+    }
+
+    /// Every field given, in [`DimField::ALL`] order.
+    pub fn given(&self) -> Vec<(DimField, f64)> {
+        DimField::ALL.into_iter().filter_map(|f| self.get(f).map(|v| (f, v))).collect()
     }
 }

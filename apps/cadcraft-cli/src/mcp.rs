@@ -1,7 +1,7 @@
 use super::args::{McpArgs, McpTarget};
 use super::error::{CliError, Result};
 
-/// Serve MCP on stdin and stdout against the running app or a headless session held to any roots given.
+/// Serve MCP on stdin and stdout against the running app or a headless session held to the roots given.
 pub(crate) fn mcp(a: &McpArgs) -> Result {
     let backend: Box<dyn cadcraft_mcp::Backend> = match a.target() {
         McpTarget::Connect { addr, lazy: true, launch } => Box::new(cadcraft_mcp::Remote::lazy(&addr, launch)),
@@ -20,6 +20,7 @@ pub(crate) fn mcp(a: &McpArgs) -> Result {
     };
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    cadcraft_mcp::Server::new(backend).serve(stdin.lock(), stdout.lock())?;
+    // craneye: this is Craneye CAD's server (the upstream profile is the library's default).
+    cadcraft_mcp::Server::with_profile(backend, cadcraft_mcp::Profile::craneye()).serve(stdin.lock(), stdout.lock())?;
     Ok(())
 }

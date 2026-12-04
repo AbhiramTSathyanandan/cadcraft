@@ -5,7 +5,8 @@ use std::io::{BufRead, Write};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
-use crate::tools::{call_tool, tool_definitions};
+use crate::profile::Profile;
+use crate::tools::call_tool;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED: &[&str] = &[PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
@@ -23,16 +24,26 @@ Verify with inspect_drawing / query_entities and look with render.";
 pub struct Server {
     backend: Box<dyn Backend>,
     session: craft_mcp::Session,
+    // craneye: what this server calls itself and offers.
+    profile: Profile,
 }
 
 impl Server {
+    /// The upstream server: [`Profile::upstream`].
     pub fn new(backend: Box<dyn Backend>) -> Self {
+        Self::with_profile(backend, Profile::upstream())
+    }
+
+    // craneye: a server under `profile` (Craneye CAD, or the upstream one).
+    pub fn with_profile(backend: Box<dyn Backend>, profile: Profile) -> Self {
+        let (name, title) = (profile.name().to_string(), profile.title().to_string());
         Self {
             backend,
-            session: craft_mcp::Session::new("cadcraft", env!("CARGO_PKG_VERSION"), craft_mcp::Policy::Compatible)
-                .with_capabilities(json!({"tools": {"listChanged": false}, "resources": {"listChanged": false}}))
-                .unwrap_or_else(|_| craft_mcp::Session::new("cadcraft", env!("CARGO_PKG_VERSION"), craft_mcp::Policy::Compatible))
-                .with_legacy_initialize(SUPPORTED, json!({"name": "cadcraft", "title": "CADCraft", "version": env!("CARGO_PKG_VERSION")})),
+            session: craft_mcp::Session::new(&name, env!("CARGO_PKG_VERSION"), craft_mcp::Policy::Compatible)
+                .with_capabilities(profile.capabilities())
+                .unwrap_or_else(|_| craft_mcp::Session::new(&name, env!("CARGO_PKG_VERSION"), craft_mcp::Policy::Compatible))
+                .with_legacy_initialize(SUPPORTED, json!({"name": name, "title": title, "version": env!("CARGO_PKG_VERSION")})),
+            profile,
         }
     }
     pub fn backend(&mut self) -> &mut dyn Backend {
@@ -82,7 +93,7 @@ impl Server {
             |request| {
                 let mut server = server.borrow_mut();
                 if request.method == "initialize" {
-                    let instructions = format!("{INSTRUCTIONS} Backend: {}.", server.backend.describe());
+                    let instructions = format!("{} Backend: {}.", server.profile.instructions().unwrap_or(INSTRUCTIONS), server.backend.describe());
                     server.session.set_instructions(instructions);
                 }
                 if let Some(result) = server.session.request(request, msg.is_array()) {
@@ -98,25 +109,38 @@ impl Server {
 
     fn request(&mut self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
         match method {
-            "tools/list" => Ok(tool_definitions(self.backend.has_ui())),
+            "tools/list" => Ok(self.profile.tools(self.backend.has_ui())),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "missing tool `name`".to_string()))?;
                 let args = params.get("arguments").unwrap_or(&Value::Null);
+                // craneye: only the tools of the profile are offered, and its own are served here.
+                if !self.profile.offers(name) || (!self.profile.is_craneye() && crate::craneye_tools::serves(name)) {
+                    return Err((INVALID_PARAMS, format!("unknown tool `{name}`")));
+                }
+                if self.profile.is_craneye() && crate::craneye_tools::serves(name) {
+                    return crate::craneye_tools::call(self.backend.as_mut(), name, args).map_err(|m| (INVALID_PARAMS, m));
+                }
                 call_tool(self.backend.as_mut(), name, args).map_err(|m| (INVALID_PARAMS, m))
             }
-            "resources/list" => Ok(json!({"resources": [
-                {"uri": "cadcraft://drawing", "name": "Active drawing", "mimeType": "application/json"},
-                {"uri": "cadcraft://commands", "name": "Command catalog", "mimeType": "application/json"},
-            ]})),
+            "resources/list" => Ok(self.profile.resources()),
             "resources/read" => {
                 let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+                if let Some((body, mime)) = self.profile.static_resource(uri) {
+                    return Ok(json!({"contents": [{"uri": uri, "mimeType": mime, "text": body}]}));
+                }
                 let v = match uri {
-                    "cadcraft://drawing" => self.backend.call("drawing.inspect", json!({})),
-                    "cadcraft://commands" => self.backend.call("engine.commands", json!({})),
+                    "cadcraft://drawing" if !self.profile.is_craneye() => self.backend.call("drawing.inspect", json!({})),
+                    "craneye://drawing" if self.profile.is_craneye() => self.backend.call("drawing.inspect", json!({})),
+                    "cadcraft://commands" if !self.profile.is_craneye() => self.backend.call("engine.commands", json!({})),
                     _ => return Err((-32002, format!("unknown resource `{uri}`"))),
                 }
                 .map_err(|e| (-32603, e))?;
                 Ok(json!({"contents": [{"uri": uri, "mimeType": "application/json", "text": v.to_string()}]}))
+            }
+            "prompts/list" if self.profile.is_craneye() => Ok(self.profile.prompts()),
+            "prompts/get" if self.profile.is_craneye() => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                self.profile.prompt(name, params.get("arguments").unwrap_or(&Value::Null)).ok_or((INVALID_PARAMS, format!("unknown prompt `{name}`")))
             }
             _ => Err((METHOD_NOT_FOUND, format!("method `{method}` not found"))),
         }

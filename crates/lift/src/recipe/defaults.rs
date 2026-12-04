@@ -807,6 +807,13 @@ pub const PROVENANCE: &[(&str, Source)] = &[
     ),
     ("outriggers.legs", Source::Provisional("Craneye: four legs from the body corners at a fixed splay, Half midway between folded and full reach")),
     ("outriggers.track_mats", Source::Provisional("Craneye: one mat per track, the track length plus the pad-mat overhang at each end")),
+    (
+        "dims",
+        Source::Provisional(
+            "Craneye: drawable range of each engineer's dimension (`dim_limits`), wide enough for the class and narrow enough to \
+             draw; not a catalogue of cranes. A dimension that stands for a size the type already has takes that size's range",
+        ),
+    ),
     ("label", Source::Provisional("Craneye: legible at 1:200 on A3")),
     ("rigging.sling", Source::Provisional("Craneye: a master link at the hook, straight legs to the picks, a shackle (bow and pin) on each pick")),
     ("rigging.shackle", Source::Provisional("Craneye: a bow and pin, its height its length between 0.05 m and 0.5 m, its width 0.6 of that")),

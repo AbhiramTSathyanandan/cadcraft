@@ -33,6 +33,8 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         "pdfimport" => crate::exchange::pdf_dialog(app, ctx, &mut open),
         "commands" => commands(app, ctx, &mut open),
         "attedit" => crate::attedit::dialog(app, ctx, &mut open),
+        crate::lift_ui::plan_import::DIALOG => crate::lift_ui::plan_import::dialog(app, ctx, &mut open), // craneye: lift plan import errors
+        crate::lift_ui::plan_checks::DIALOG => crate::lift_ui::plan_checks::dialog(app, ctx, &mut open), // craneye: Lift plan checks
         "bedit" => crate::bedit::dialog(app, ctx, &mut open),
         "authoring" => crate::bedit::authoring_dialog(app, ctx, &mut open),
         "wblock" => crate::wblock::dialog(app, ctx, &mut open),

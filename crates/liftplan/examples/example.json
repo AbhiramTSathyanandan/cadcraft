@@ -1,0 +1,147 @@
+{
+  "$schema": "https://docs.craneye.com/schemas/lift-plan/v1.json",
+  "format": "craneye-lift-plan",
+  "version": 1,
+  "id": "pier4-e101-set",
+  "revision": "B",
+  "units": { "length": "m", "angle": "deg" },
+  "suppliedBy": {
+    "name": "A. Engineer",
+    "organisation": "Example Lifting LLC",
+    "role": "Lift engineer",
+    "agent": "Example coding agent",
+    "agentVersion": "1.0",
+    "preparedAt": "2026-12-04T09:30:00+04:00"
+  },
+  "sources": [
+    { "id": "chart-c1", "kind": "loadChart", "title": "Example crane load chart", "reference": "Table 3, 40 t counterweight, outriggers 6.4 x 7.0 m", "file": "charts/example-crane.pdf" },
+    { "id": "survey", "kind": "survey", "title": "Site survey rev 2", "reference": "DWG S-102" }
+  ],
+  "sheet": { "paper": "A3", "views": ["elevation", "plan"] },
+  "titleBlock": {
+    "project": "Pier 4 exchanger replacement",
+    "client": "Example Client",
+    "title": "Lift plan: set E-101",
+    "drawingNo": "LP-0042",
+    "revision": "B",
+    "scale": "1:200",
+    "sheet": "1 of 1",
+    "date": "2026-12-04",
+    "drawnBy": "",
+    "checkedBy": "",
+    "approvedBy": ""
+  },
+  "site": {
+    "objects": [
+      { "id": "bldg-1", "kind": "building", "at": [18.0, 6.0], "rotationDeg": 0, "widthM": 20.0, "depthM": 12.0, "heightM": 9.5, "label": "Compressor house" },
+      { "id": "rack-1", "kind": "pipeRack", "at": [6.0, -9.0], "rotationDeg": 90, "widthM": 24.0, "depthM": 4.0, "heightM": 7.0 },
+      { "id": "road-1", "kind": "road", "at": [-6.0, 0.0], "rotationDeg": 90, "widthM": 40.0, "depthM": 7.0 }
+    ]
+  },
+  "cranes": [
+    {
+      "id": "c1",
+      "label": "Crane 1",
+      "type": "allTerrain",
+      "model": { "text": "Example 100 t all-terrain" },
+      "position": { "at": [0.0, 0.0], "headingDeg": 0 },
+      "dims": {
+        "carrierLengthM": 13.5,
+        "carrierWidthM": 3.0,
+        "axles": 5,
+        "boomPivotHeightM": 3.1,
+        "boomPivotOffsetM": -1.3,
+        "tailSwingM": 4.4,
+        "outriggerSpreadLongM": 6.4,
+        "outriggerSpreadTransM": 7.0
+      },
+      "configuration": {
+        "boom": { "lengthM": 36.4, "sections": 5 },
+        "jib": null,
+        "counterweight": { "slabs": 4, "weight": { "text": "40 t" } },
+        "superlift": null,
+        "outriggers": { "position": "full", "padM": 0.8, "mats": true },
+        "description": { "text": "36.4 m main boom, 40 t counterweight, outriggers 6.4 x 7.0 m, 360 deg" }
+      }
+    }
+  ],
+  "loads": [
+    {
+      "id": "e101",
+      "shape": "vesselHorizontal",
+      "lengthM": 8.0,
+      "widthM": 2.4,
+      "heightM": 2.8,
+      "label": "E-101",
+      "weight": { "text": "18.6 t", "value": 18.6, "unit": "t", "source": "survey" }
+    }
+  ],
+  "rigging": [
+    {
+      "id": "r1",
+      "crane": "c1",
+      "load": "e101",
+      "kind": "spreaderBeam",
+      "legM": 4.0,
+      "dropM": 2.0,
+      "description": { "text": "6 m spreader beam, 4 x 4 m slings, 4 x 8.5 t shackles" },
+      "weight": { "text": "0.9 t" }
+    }
+  ],
+  "stages": [
+    {
+      "id": "pick",
+      "name": "Pick",
+      "cranes": [
+        {
+          "crane": "c1",
+          "pose": { "slewDeg": 210, "radiusM": 9.0 },
+          "load": "e101",
+          "figures": {
+            "radius": { "text": "9.0 m" },
+            "grossLoad": { "text": "20.1 t (load 18.6 t + rigging 0.9 t + hook block 0.6 t)" },
+            "capacity": { "text": "31.0 t", "source": "chart-c1" },
+            "utilisation": { "text": "65 %" },
+            "chartReference": { "text": "Table 3, 36.4 m boom, 9 m radius" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "set",
+      "name": "Set down",
+      "cranes": [
+        {
+          "crane": "c1",
+          "pose": { "slewDeg": 25, "radiusM": 14.0, "boomAngleDeg": 65.144597 },
+          "load": "e101",
+          "loadAt": [12.69, 5.92],
+          "figures": {
+            "radius": { "text": "14.0 m" },
+            "grossLoad": { "text": "20.1 t" },
+            "capacity": { "text": "23.5 t", "source": "chart-c1" },
+            "utilisation": { "text": "86 %" },
+            "chartReference": { "text": "Table 3, 36.4 m boom, 14 m radius" }
+          }
+        }
+      ]
+    }
+  ],
+  "zones": [
+    { "crane": "c1", "kind": "swing", "marginM": 1.0 },
+    { "crane": "c1", "kind": "exclusion", "marginM": 2.0, "stage": "set" }
+  ],
+  "dimensions": [
+    { "crane": "c1", "stage": "set", "what": "radius" },
+    { "crane": "c1", "stage": "set", "what": "boomAngle" },
+    { "crane": "c1", "stage": "set", "what": "hookHeight" }
+  ],
+  "liftData": {
+    "rows": [
+      { "label": "Wind speed limit", "value": { "text": "9.8 m/s (chart note 4)" } },
+      { "label": "Ground bearing under pads", "value": { "text": "see calculation GB-07", "suppliedBy": "Civil engineer" } }
+    ]
+  },
+  "notes": ["Banksman at the road crossing during the swing."],
+  "x-agentRun": "session 2026-12-04 09:12"
+}

@@ -9,9 +9,10 @@
 use cadcraft_geom::Vec2;
 
 use super::defaults::{self as d, TRUCK_LEN};
+use super::dims::given;
 use super::outriggers::{self, Style};
 use super::{AFrame, Frame, Hang, counterweight_plan, slabs_elevation, tail_swing};
-use crate::params::CraneParams;
+use crate::params::{CraneParams, DimField};
 use crate::prim::{Part, Piece, Sink};
 
 /// Lengths along the truck scale with its length.
@@ -19,9 +20,14 @@ fn k(c: &CraneParams) -> f64 {
     c.chassis.length_m / TRUCK_LEN
 }
 
+/// The slew centre's distance behind the front bumper: the engineer's, or the brochure's share.
+pub(crate) fn slew_from_front(c: &CraneParams) -> f64 {
+    given(c, DimField::SlewCentreFromFront).map_or(d::TRUCK_SLEW_FROM_FRONT * k(c), |v| v.min(c.chassis.length_m))
+}
+
 /// Front and rear ends of the truck along x (slew centre at 0).
 fn ends(c: &CraneParams) -> (f64, f64) {
-    let front = d::TRUCK_SLEW_FROM_FRONT * k(c);
+    let front = slew_from_front(c);
     (front, front - c.chassis.length_m)
 }
 
@@ -51,30 +57,48 @@ fn tyre_r(c: &CraneParams) -> f64 {
     d::TRUCK_TYRE_R.min(pitch * 0.48)
 }
 
-/// The house's rear edge: the front of the counterweight, whose back is `TRUCK_TAIL` behind the
-/// slew centre.
-fn cw_front() -> f64 {
-    -d::TRUCK_TAIL + d::TRUCK_CW_DEPTH
+/// The counterweight's radius behind the slew centre: the engineer's tail swing, or the page's.
+pub(crate) fn tail_radius(c: &CraneParams) -> f64 {
+    given(c, DimField::TailSwing).unwrap_or(d::TRUCK_TAIL)
+}
+
+/// The boom foot pin: the engineer's, or the page's.
+pub(crate) fn pivot(c: &CraneParams) -> Vec2 {
+    Vec2::new(given(c, DimField::BoomPivotOffset).unwrap_or(d::TRUCK_PIVOT_X), given(c, DimField::BoomPivotHeight).unwrap_or(d::TRUCK_PIVOT_H))
+}
+
+/// The house's rear edge: the front of the counterweight, whose back is the tail swing behind
+/// the slew centre.
+fn cw_front(c: &CraneParams) -> f64 {
+    -tail_radius(c) + d::TRUCK_CW_DEPTH
 }
 
 /// Box beams behind the cab and behind the rear axles, plus the front jack under the bumper.
 pub(crate) fn style(c: &CraneParams) -> Style {
     let k = k(c);
     let (front, _) = ends(c);
+    let stations = match given(c, DimField::OutriggerSpreadLong) {
+        None => [d::TRUCK_OR_FRONT * k, -d::TRUCK_OR_REAR * k],
+        // The engineer's spread, shared front and rear as the page shares it.
+        Some(s) => {
+            let front = s * d::TRUCK_OR_FRONT / (d::TRUCK_OR_FRONT + d::TRUCK_OR_REAR);
+            [front, front - s]
+        }
+    };
     Style::BoxWithFrontJack {
-        stations: [d::TRUCK_OR_FRONT * k, -d::TRUCK_OR_REAR * k],
+        stations,
         roots: [d::TRUCK_OR_ROOT_FRONT * k, -d::TRUCK_OR_ROOT_REAR * k],
-        full_span: d::TRUCK_OR_TRANS,
+        full_span: given(c, DimField::OutriggerSpreadTrans).unwrap_or(d::TRUCK_OR_TRANS),
         front_jack_x: front - d::TRUCK_FRONT_JACK,
         front_jack_top: d::TRUCK_BUMPER_Y0,
     }
 }
 
 pub(crate) fn frame(c: &CraneParams) -> Frame {
-    let tail = tail_swing(cw_front(), d::TRUCK_HOUSE_HALF_W, (c.counterweight.slabs > 0).then_some(d::TRUCK_TAIL));
+    let tail = tail_swing(cw_front(c), d::TRUCK_HOUSE_HALF_W, (c.counterweight.slabs > 0).then_some(tail_radius(c)));
     let o = Vec2::new(0.0, d::TRUCK_HOUSE_TOP);
     Frame {
-        pivot: Vec2::new(d::TRUCK_PIVOT_X, d::TRUCK_PIVOT_H),
+        pivot: pivot(c),
         boom_depth: d::TRUCK_BOOM_DEPTH,
         boom_base: d::TRUCK_BOOM_BASE,
         tail,
@@ -117,14 +141,14 @@ pub(crate) fn chassis_elevation(c: &CraneParams, s: &mut Sink) {
 
 pub(crate) fn upper_elevation(c: &CraneParams, s: &mut Sink) {
     let base = d::TRUCK_DECK;
-    s.part(Part::Superstructure).rect(Piece::House, cw_front(), base, d::TRUCK_HOUSE_FRONT, d::TRUCK_HOUSE_TOP).rect(
+    s.part(Part::Superstructure).rect(Piece::House, cw_front(c), base, d::TRUCK_HOUSE_FRONT, d::TRUCK_HOUSE_TOP).rect(
         Piece::CraneCab,
         d::TRUCK_CRANE_CAB_X0,
         base,
         d::TRUCK_CRANE_CAB_X1,
         base + d::TRUCK_CRANE_CAB_H,
     );
-    slabs_elevation(s, c.counterweight.slabs, d::TRUCK_CW_SLABS, -d::TRUCK_TAIL, d::TRUCK_CW_DEPTH, base, d::TRUCK_CW_H);
+    slabs_elevation(s, c.counterweight.slabs, d::TRUCK_CW_SLABS, -tail_radius(c), d::TRUCK_CW_DEPTH, base, d::TRUCK_CW_H);
 }
 
 pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
@@ -146,7 +170,7 @@ pub(crate) fn chassis_plan(c: &CraneParams, s: &mut Sink) {
 
 pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
     let hw = d::TRUCK_HOUSE_HALF_W;
-    s.part(Part::Superstructure).rect(Piece::House, cw_front(), -hw, d::TRUCK_HOUSE_FRONT, hw).rect(
+    s.part(Part::Superstructure).rect(Piece::House, cw_front(c), -hw, d::TRUCK_HOUSE_FRONT, hw).rect(
         Piece::CraneCab,
         d::TRUCK_CRANE_CAB_X0,
         d::PLAN_CAB_Y0,
@@ -154,6 +178,6 @@ pub(crate) fn upper_plan(c: &CraneParams, s: &mut Sink) {
         hw - 0.05,
     );
     if c.counterweight.slabs > 0 {
-        counterweight_plan(s, cw_front(), d::TRUCK_TAIL, hw);
+        counterweight_plan(s, cw_front(c), tail_radius(c), hw);
     }
 }

@@ -17,6 +17,7 @@ mod boom_telescopic;
 mod carrier;
 mod crawler;
 pub(crate) mod defaults;
+pub(crate) mod dims;
 mod hook;
 pub(crate) mod jib;
 mod loads;
@@ -191,9 +192,8 @@ fn boom_of(k: Kind) -> Boom {
     }
 }
 
-/// The outriggers or legs of `c`'s type, when they are drawn by `outriggers.rs`. Only the tests
-/// ask by type today (each recipe calls its own style); the review sheet and Properties will.
-#[cfg(test)]
+/// The outriggers or legs of `c`'s type, when they are drawn by `outriggers.rs`: what the
+/// engineer's outrigger and leg dimensions are reported from.
 pub(crate) fn outrigger_style(c: &CraneParams) -> Option<outriggers::Style> {
     match kind(c.crane_type) {
         Kind::Carrier(_) => Some(carrier::style(c)),
@@ -382,7 +382,7 @@ fn build_crane(c: &CraneParams, view: View) -> Vec<Prim> {
                 }
                 Kind::MiniSpider => {
                     mini_spider::chassis_plan(c, &mut base);
-                    mini_spider::upper_plan(&mut up);
+                    mini_spider::upper_plan(c, &mut up);
                 }
                 Kind::PickAndCarry => {
                     pick_and_carry::chassis_plan(c, &mut base);

@@ -311,6 +311,10 @@ impl Session {
         label: String,
         answer: bool,
     ) -> crate::Result<Option<std::result::Result<Value, String>>> {
+        // craneye: LISP does not run for a coding agent (it reaches files and runs what it likes).
+        if crate::file_access::is_agent() {
+            return Err(crate::EngineError::Other("LISP is not available to a coding agent".into()));
+        }
         if self.lisp.active {
             return Err(crate::EngineError::Other("a LISP routine is already running".into()));
         }
