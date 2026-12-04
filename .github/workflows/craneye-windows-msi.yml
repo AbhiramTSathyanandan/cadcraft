@@ -65,6 +65,9 @@ jobs:
       - name: Installation policy (no app build)
         shell: pwsh
         run: ./packaging/windows/test-install-policy.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'policy')
+      - name: Compile check of the app and the coding agent launcher, with their tests
+        shell: pwsh
+        run: cargo check -p cadcraft -p craneye-cad-mcp --all-targets --locked --target x86_64-pc-windows-msvc
       - name: Build the unsigned MSI and portable zip
         shell: pwsh
         run: ./packaging/windows/package.ps1 -Arch x64
