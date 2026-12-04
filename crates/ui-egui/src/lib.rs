@@ -663,6 +663,9 @@ impl CadApp {
     /// craneye: the queue of the coding agent's control server (`None`: it is off). Requests still
     /// waiting in the old queue are not run: the server that held them is gone.
     pub fn set_agent_control(&mut self, rx: Option<Receiver<ControlRequest>>) {
+        // Whatever the old connection had handed over and not yet run (the question being asked,
+        // the requests behind it) is answered "not run" and gone: a reset or a stop revokes it.
+        agent_ui::ask::revoke(self, agent_ui::ask::CONNECTION_ENDED);
         self.agent_rx = rx;
     }
 

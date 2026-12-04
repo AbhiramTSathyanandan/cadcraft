@@ -129,17 +129,38 @@ fn json_str(s: &str) -> String {
     Value::String(s.to_string()).to_string()
 }
 
-/// `s` as a TOML basic string (the same escapes JSON uses, for the characters a path has).
+/// `s` as a TOML basic string: quotes and backslashes escaped, every control character (the DEL
+/// character too) as `\u00XX`, so no byte of a path can end the string or be taken as markup.
 fn toml_str(s: &str) -> String {
-    json_str(s)
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
-/// `path` for a shell command line: double quotes, or single quotes when the path holds a
-/// character the shell would read inside double quotes. A Windows path (it holds a backslash and
-/// no slash) keeps its backslashes inside double quotes.
+/// `path` for a shell command line.
+///
+/// A Unix path is in double quotes, or in single quotes when it holds a character the shell would
+/// read inside double quotes. A Windows path (a backslash and no slash) is in double quotes, which
+/// cmd.exe and PowerShell both take; but PowerShell expands `$name` and the backtick inside them, so a
+/// Windows path with either, or with a single quote, is given as a PowerShell literal (single quotes,
+/// a quote doubled).
 fn shell_quote(path: &str) -> String {
     let windows = path.contains('\\') && !path.contains('/');
-    if windows || !path.chars().any(|c| matches!(c, '"' | '$' | '`' | '\\' | '!')) {
+    if windows {
+        if path.contains(['$', '`', '\'', '"']) {
+            return format!("'{}'", path.replace('\'', "''"));
+        }
+        return format!("\"{path}\"");
+    }
+    if !path.chars().any(|c| matches!(c, '"' | '$' | '`' | '\\' | '!')) {
         format!("\"{path}\"")
     } else {
         format!("'{}'", path.replace('\'', "'\\''"))
@@ -398,7 +419,9 @@ fn confirm_reset(app: &mut CadApp, ctx: &egui::Context) {
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
-            ui.label(crate::tl!("Every connected coding agent is disconnected and the connection gets a new secret. The agents reconnect by themselves when they are used again."));
+            let question = ui.label(crate::tl!("Every connected coding agent is disconnected and the connection gets a new secret. The agents reconnect by themselves when they are used again."));
+            // Announced when it appears (rule 21).
+            ui.ctx().accesskit_node_builder(question.id, |node| node.set_live(egui::accesskit::Live::Assertive));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let cancel = ui.button(crate::tl!("Cancel"));
@@ -479,5 +502,20 @@ mod tests {
         assert_eq!(shell_quote("/tmp/a$b/x"), "'/tmp/a$b/x'");
         assert_eq!(shell_quote("/tmp/it's/x"), "\"/tmp/it's/x\"");
         assert_eq!(shell_quote("/tmp/a\"b/x"), "'/tmp/a\"b/x'");
+    }
+
+    #[test]
+    fn weird_paths_are_quoted_for_each_shell_and_escaped_for_toml() {
+        // PowerShell reads `$name` and the backtick inside double quotes: such a Windows path is a literal.
+        assert_eq!(shell_quote(r"C:\Users\x\$tools\craneye-cad-mcp.exe"), r"'C:\Users\x\$tools\craneye-cad-mcp.exe'");
+        assert_eq!(shell_quote(r"C:\Users\x\`b\a.exe"), r"'C:\Users\x\`b\a.exe'");
+        assert_eq!(shell_quote(r"C:\it's\a.exe"), r"'C:\it''s\a.exe'");
+        // An ordinary Windows path, with spaces, is double-quoted (cmd.exe takes it too).
+        assert_eq!(shell_quote(r"C:\Program Files\Craneye\CAD\craneye-cad-mcp.exe"), r#""C:\Program Files\Craneye\CAD\craneye-cad-mcp.exe""#);
+        // TOML: every control character, DEL included, is escaped; quotes and backslashes too.
+        assert_eq!(toml_str("a\u{7f}b\"c\\d\n\t\u{1b}"), r#""a\u007Fb\"c\\d\u000A\u0009\u001B""#);
+        assert_eq!(toml_str("plain ünï"), "\"plain ünï\"");
+        let codex = snippet(Tab::Codex, "/tmp/a\u{7f}b\"c$d`e\\f");
+        assert!(!codex.contains('\u{7f}'), "a DEL reached the Codex setup text");
     }
 }

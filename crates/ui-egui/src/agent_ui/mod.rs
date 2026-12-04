@@ -68,6 +68,12 @@ pub struct Agent {
     pub owned_command: Option<u64>,
 }
 
+/// Whether the person is signed in as far as the app knows: always true where the page vouches for
+/// them (the web); on the desktop only with an account.
+fn signed_in(app: &CadApp) -> bool {
+    !(app.agent.host.available && !app.agent.host.web) || app.agent.identity.email.is_some()
+}
+
 /// `agent.hello`: what answers, and what an agent may do.
 pub fn hello(app: &CadApp) -> Value {
     let a = &app.agent;
@@ -77,7 +83,7 @@ pub fn hello(app: &CadApp) -> Value {
             "product": "Craneye CAD",
             "version": env!("CARGO_PKG_VERSION"),
             "stage": a.identity.stage,
-            "signedIn": true,
+            "signedIn": signed_in(app),
             "locked": app.is_locked(),
             "agentEnabled": false,
         });
@@ -87,7 +93,7 @@ pub fn hello(app: &CadApp) -> Value {
         "product": "Craneye CAD",
         "version": env!("CARGO_PKG_VERSION"),
         "stage": a.identity.stage,
-        "signedIn": true,
+        "signedIn": signed_in(app),
         "account": {"email": a.identity.email, "workspace": a.identity.workspace, "role": a.identity.role},
         "locked": app.is_locked(),
         "agentEnabled": a.settings.enabled,

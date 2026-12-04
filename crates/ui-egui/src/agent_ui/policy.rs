@@ -43,6 +43,7 @@ pub const WEB_NO_FILES: &str = "this copy of Craneye CAD runs in a browser tab, 
 pub const READ_ONLY: &str = "Craneye CAD is set to read-only for the coding agent";
 pub const PERSON_RUNNING: &str = "a command you started is still running in Craneye CAD: finish or cancel it first";
 pub const BUSY: &str = "too many requests are waiting for an answer in Craneye CAD: try again in a moment";
+pub const NO_ACCOUNT: &str = "nobody is signed in to Craneye CAD with a workspace the agent may work in";
 pub const WAITED: &str = "waited too long for an answer in Craneye CAD";
 pub const OPENED_DIALOG: &str = "that would open a dialog in Craneye CAD, which is not available to a coding agent";
 
@@ -254,6 +255,15 @@ pub fn classify(app: &CadApp, req: &ControlRequest) -> Result<Plan, String> {
     }
     if !app.agent.settings.enabled && !EXEMPT.contains(&m) {
         return Err(SWITCHED_OFF.to_string());
+    }
+    // craneye: on the desktop an agent works as the person signed in: with nobody signed in, no
+    // workspace, or a field-crew role, nothing runs, whatever the launcher checked.
+    if app.agent.host.available && !app.agent.host.web && !EXEMPT.contains(&m) {
+        let who = &app.agent.identity;
+        let role = who.role.as_deref().unwrap_or_default();
+        if who.email.is_none() || who.workspace.as_deref().is_none_or(str::is_empty) || role.is_empty() || role == "field" {
+            return Err(NO_ACCOUNT.to_string());
+        }
     }
     let web = app.services.no_file_system;
     let mut plan = Plan { tool: m.to_string(), label: format!("Agent: {m}"), ..Plan::default() };
