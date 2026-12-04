@@ -11,11 +11,11 @@ use std::sync::mpsc::{Sender, channel};
 
 use cadcraft_engine::Session;
 use cadcraft_engine::doc::Drawing;
-use cadcraft_ui_egui::agent_ui::policy;
+use cadcraft_ui_egui::agent_ui::{activity, policy};
 use cadcraft_ui_egui::{CadApp, ControlRequest, Services, Source};
 use egui::vec2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 struct Rig {
@@ -601,6 +601,136 @@ fn ask_before_save_shows_the_modal_and_waits() {
     let _ = std::fs::remove_dir_all(&w);
 }
 
+// ---------- the activity log and undoing it all ----------
+
+fn handles(r: &Rig) -> Vec<String> {
+    r.app().session.state().unwrap().doc.model.iter().map(|e| e.handle.hex()).collect()
+}
+
+#[test]
+fn undo_everything_the_agent_did_restores_the_start() {
+    let mut r = rig();
+    // The person's own drawing first.
+    assert_eq!(r.local("engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 9}}))["ok"], json!(true));
+    let start = handles(&r);
+    for i in 0..3 {
+        assert_eq!(r.exec("circle", json!({"center": [10 * i, 0], "radius": 1}))["ok"], json!(true));
+    }
+    assert_eq!(r.entities(), 4);
+    let plan = activity::plan_undo_all(r.app()).expect("the agent has steps to undo");
+    assert_eq!((plan.steps, plan.own.len()), (3, 0));
+    let reply = r.app_mut().run(activity::UNDO, json!({})).unwrap();
+    assert_eq!(reply["undone"], json!(3));
+    assert_eq!(handles(&r), start, "the drawing is what it was before the agent");
+    assert!(activity::plan_undo_all(r.app()).is_none());
+    // One redo restores all of it.
+    r.app_mut().session.redo().unwrap();
+    assert_eq!(r.entities(), 4);
+    assert_eq!(r.app().agent.activity.len(), 4, "three requests and the undo are logged");
+}
+
+#[test]
+fn undo_everything_warns_about_the_persons_later_steps() {
+    let mut r = rig();
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 1}))["ok"], json!(true));
+    for c in
+        [json!({"command": "circle", "params": {"center": [5, 5], "radius": 2}}), json!({"command": "line", "params": {"points": [[0, 0], [9, 9]]}})]
+    {
+        assert_eq!(r.local("engine.execute", c)["ok"], json!(true));
+    }
+    let n = r.entities();
+    let plan = activity::plan_undo_all(r.app()).unwrap();
+    assert_eq!(plan.steps, 3);
+    assert_eq!(plan.own.len(), 2, "{:?}", plan.own);
+    let reply = r.app_mut().run(activity::UNDO, json!({})).unwrap();
+    assert_eq!(reply["asking"], json!(true), "{reply}");
+    r.h.run_steps(3);
+    let asked = format!("This also undoes 2 of your own changes made after the agent started: {}", plan.own.join(", "));
+    assert!(r.h.query_by_label_contains(&asked).is_some(), "the question does not say: {asked}");
+    // Cancel is the default, and Cancel changes nothing.
+    r.h.key_press(egui::Key::Enter);
+    r.h.run_steps(3);
+    assert!(r.app().agent.panel.confirm.is_none());
+    assert_eq!(r.entities(), n);
+    // Ask again and say yes.
+    r.app_mut().run(activity::UNDO, json!({})).unwrap();
+    r.h.run_steps(3);
+    r.h.get_by_label("Undo everything").click();
+    r.h.run_steps(3);
+    assert_eq!(r.entities(), 0);
+    r.app_mut().session.redo().unwrap();
+    assert_eq!(r.entities(), n);
+}
+
+#[test]
+fn activity_log_never_holds_file_contents_or_figures() {
+    let mut r = rig();
+    let plan: Value = serde_json::from_str(include_str!("../../liftplan/examples/example.json")).unwrap();
+    let reply = r.exec("lift.plan.draw", json!({"plan": plan}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    r.agent("cmdline.input", json!({"text": "text 0,0 2 0 Capacity 31.0 t"}));
+    let log: String =
+        r.app().agent.activity.entries().map(|e| e.to_json().to_string()).collect::<Vec<_>>().join("\n") + &r.app().agent.activity.text();
+    assert!(log.contains("lift.plan.draw") && log.contains(&format!("plan {}", plan["id"].as_str().unwrap())), "{log}");
+    for figure in ["20.1 t", "31.0 t", "23.5 t", "65 %", "86 %", "18.6 t", "Capacity", "A. Engineer", "Compressor"] {
+        assert!(!log.contains(figure), "the log holds {figure:?}: {log}");
+    }
+    for e in r.app().agent.activity.entries() {
+        assert!(e.summary.chars().count() <= activity::MAX_SUMMARY);
+    }
+    // A long run keeps the last 500.
+    for _ in 0..520 {
+        let doc = r.app().session.state().unwrap().uid;
+        r.app_mut().agent.activity.push(activity::Entry::new(doc, "d".into(), "ping", None, true, "ping".into(), 0));
+    }
+    assert_eq!(r.app().agent.activity.len(), activity::MAX_ENTRIES);
+}
+
+#[test]
+fn log_is_per_document() {
+    let mut r = rig();
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 1}))["ok"], json!(true));
+    let first = r.app().session.state().unwrap().uid;
+    r.app_mut().session.open_drawing(Drawing::new_metric(), "Second", None);
+    let second = r.app().session.state().unwrap().uid;
+    assert_ne!(first, second);
+    assert!(activity::plan_undo_all(r.app()).is_none(), "the agent did nothing in the second drawing");
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 2}))["ok"], json!(true));
+    assert_eq!(r.agent("app.save", json!({})).get("ok"), Some(&json!(false)));
+    let app = r.app();
+    assert_eq!(app.agent.activity.of(first).len(), 1);
+    assert!(!app.agent.activity.of(second).is_empty());
+    // Undoing in the second drawing leaves the first as it was.
+    let reply = r.app_mut().run(activity::UNDO, json!({})).unwrap();
+    assert_eq!(reply["undone"], json!(1));
+    assert_eq!(r.entities(), 0);
+    let uid_back = {
+        let st = &mut r.app_mut().session;
+        st.docs.iter().position(|d| d.uid == first).unwrap()
+    };
+    let n = r.app().session.docs[uid_back].doc.model.len();
+    assert_eq!(n, 1, "the first drawing kept the agent's circle");
+}
+
+#[test]
+fn activity_panel_is_labelled_and_keyboard_reachable() {
+    let mut r = rig();
+    assert_eq!(r.exec("circle", json!({"center": [0, 0], "radius": 1}))["ok"], json!(true));
+    r.app_mut().run(activity::SHOW, json!({})).unwrap();
+    r.h.run_steps(3);
+    assert!(r.h.query_by_label("Agent activity").is_some());
+    assert!(r.h.query_by_label_contains("circle: ok").is_some(), "the entry is listed");
+    let copy = r.h.get_by_label("Copy log");
+    let undo = r.h.get_by_label("Undo everything the agent did");
+    assert!(copy.accesskit_node().role() == egui::accesskit::Role::Button && undo.accesskit_node().role() == egui::accesskit::Role::Button);
+    // The keyboard does it: focus the button, press Enter.
+    undo.focus();
+    r.h.run_steps(1);
+    r.h.key_press(egui::Key::Enter);
+    r.h.run_steps(4);
+    assert_eq!(r.entities(), 0, "Undo everything the agent did, by the keyboard");
+}
+
 /// For looking at: with CADCRAFT_LIFT_SHOTS set to a folder, the ask-before-save question, the
 /// activity panel and the undo question are rendered there, light and dark. Without it nothing is
 /// rendered.
@@ -622,6 +752,18 @@ fn agent_windows_render_for_looking() {
         r.h.get_by_label("Deny").click();
         r.h.run_steps(3);
         assert!(pending.try_reply().is_some());
+        r.app_mut().agent.settings.ask_before_save = false;
+        r.local("engine.execute", json!({"command": "line", "params": {"points": [[0, 0], [5, 5]]}}));
+        r.exec("circle", json!({"center": [3, 3], "radius": 2}));
+        r.agent("cmdline.input", json!({"text": "zzz"}));
+        r.app_mut().run(activity::SHOW, json!({})).unwrap();
+        r.h.run_steps(3);
+        r.h.render().unwrap().save(dir.join(format!("t8-activity-{name}.png"))).unwrap();
+        r.app_mut().run(activity::UNDO, json!({})).unwrap();
+        r.h.run_steps(3);
+        r.h.render().unwrap().save(dir.join(format!("t8-undo-question-{name}.png"))).unwrap();
+        r.h.get_by_label("Cancel").click();
+        r.h.run_steps(3);
         r.app_mut().agent.settings.ask_before_save = true;
     }
     let _ = std::fs::remove_dir_all(&w);

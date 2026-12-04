@@ -8,9 +8,11 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use egui::RichText;
 use serde_json::{Value, json};
 
 use crate::CadApp;
+use crate::theme::Tokens;
 
 /// The most entries kept.
 pub const MAX_ENTRIES: usize = 500;
@@ -143,4 +145,126 @@ pub fn undo_all(app: &mut CadApp) -> Result<usize, String> {
     app.agent.activity.first.remove(&uid);
     super::policy::log(app, "undo everything", None, true, format!("undid {} steps", plan.steps));
     Ok(plan.steps)
+}
+
+pub const SHOW: &str = "agent.activity.show";
+pub const UNDO: &str = "agent.activity.undo";
+
+/// The UI commands: the panel, and Undo everything the agent did (which asks first when the
+/// person's own steps would go with it; `{confirm: true}` is the answer Yes).
+pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    match id {
+        SHOW => {
+            app.agent.panel.open = true;
+            Some(Ok(json!({"entries": app.agent.activity.len()})))
+        }
+        UNDO => Some(match plan_undo_all(app) {
+            None => Err("the agent has made no changes in this drawing".into()),
+            Some(plan) if !plan.own.is_empty() && params.get("confirm") != Some(&json!(true)) => {
+                app.agent.panel.confirm = Some(plan.clone());
+                app.agent.panel.focus_cancel = true;
+                Ok(json!({"asking": true, "own": plan.own}))
+            }
+            Some(_) => undo_all(app).map(|n| json!({"undone": n})),
+        }),
+        _ => None,
+    }
+}
+
+/// The activity panel and the question.
+pub fn show(app: &mut CadApp, ctx: &egui::Context) {
+    let t = Tokens::get();
+    let mut action: Option<&str> = None;
+    if app.agent.panel.open {
+        let mut open = true;
+        let uid = app.session.state().map(|s| s.uid).unwrap_or(0);
+        let can_undo = plan_undo_all(app).is_some();
+        let log = &app.agent.activity;
+        egui::Window::new(crate::tl!("Agent activity"))
+            .id(egui::Id::unique("agent-activity"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(560.0)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .show(ctx, |ui| {
+                if log.is_empty() {
+                    ui.label(crate::tl!("The coding agent has not done anything yet."));
+                }
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for e in log.entries() {
+                        let here = if e.uid == uid { "" } else { " *" };
+                        let mark = if e.ok { crate::tl!("ok") } else { crate::tl!("failed") };
+                        ui.label(RichText::new(format!("[{mark}] {}{here}", e.summary)).color(if e.ok { t.text } else { t.warn }));
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button(crate::tl!("Copy log")).clicked() {
+                        action = Some("copy");
+                    }
+                    if ui.add_enabled(can_undo, egui::Button::new(crate::tl!("Undo everything the agent did"))).clicked() {
+                        action = Some("undo");
+                    }
+                });
+            });
+        app.agent.panel.open = open;
+    }
+    match action {
+        Some("copy") => ctx.copy_text(app.agent.activity.text()),
+        Some("undo") => {
+            let _ = app.run(UNDO, json!({}));
+        }
+        _ => {}
+    }
+    confirm(app, ctx);
+}
+
+/// "This also undoes N of your own changes made after the agent started: ..." with Cancel the
+/// default button.
+fn confirm(app: &mut CadApp, ctx: &egui::Context) {
+    let Some(plan) = app.agent.panel.confirm.clone() else { return };
+    let focus = std::mem::take(&mut app.agent.panel.focus_cancel);
+    let mut answer = None;
+    egui::Window::new(crate::tl!("Undo everything the agent did?"))
+        .id(egui::Id::unique("agent-undo-all-confirm"))
+        .collapsible(false)
+        .resizable(false)
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "{} {} {}: {}",
+                crate::tl!("This also undoes"),
+                plan.own.len(),
+                crate::tl!("of your own changes made after the agent started"),
+                plan.own.join(", ")
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let cancel = ui.button(crate::tl!("Cancel"));
+                if focus {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    answer = Some(false);
+                }
+                if ui.button(crate::tl!("Undo everything")).clicked() {
+                    answer = Some(true);
+                }
+            });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                answer = Some(false);
+            }
+        });
+    match answer {
+        Some(true) => {
+            app.agent.panel.confirm = None;
+            let _ = app.run(UNDO, json!({"confirm": true}));
+        }
+        Some(false) => app.agent.panel.confirm = None,
+        None => {}
+    }
 }

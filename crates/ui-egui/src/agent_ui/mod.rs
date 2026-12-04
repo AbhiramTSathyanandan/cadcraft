@@ -93,12 +93,18 @@ pub fn state(app: &CadApp) -> Value {
     })
 }
 
-/// The agent's windows, drawn every frame: the ask-before-save question.
+/// The agent's windows, drawn every frame: the ask-before-save question and the activity panel.
 pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     ask::show(app, ctx);
+    activity::show(app, ctx);
 }
 
 /// Once per frame: answer held requests whose time ran out or that can run now.
 pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
     ask::tick(app, ctx);
+}
+
+/// The UI commands of this module: the Agent Activity panel and Undo everything the agent did.
+pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    activity::route(app, id, params)
 }
