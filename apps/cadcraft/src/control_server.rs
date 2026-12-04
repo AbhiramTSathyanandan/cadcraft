@@ -39,6 +39,11 @@ struct Limits {
     write_timeout: Duration,
     /// How long a request waits for the app's answer.
     reply_timeout: Duration,
+    // craneye: how long a connection may be silent before its first request with the token, and how
+    // many may be in that state at once: a program that cannot authenticate must not be able to hold
+    // the agent's slots (the agent server uses 10 s and 6; the person's own server keeps its limits).
+    preauth_idle: Duration,
+    max_unauth: usize,
     // craneye: who the requests of this server are from: the person's own tools (the default) or a
     // coding agent, whose requests the app holds to its agent policy.
     source: Source,
@@ -57,6 +62,8 @@ impl Default for Limits {
             idle_timeout: Duration::from_secs(600),
             write_timeout: Duration::from_secs(30),
             reply_timeout: Duration::from_secs(60),
+            preauth_idle: Duration::from_secs(600),
+            max_unauth: 16,
             source: Source::Local,
         }
     }
@@ -71,7 +78,7 @@ pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
 // craneye: the same server for any source: a server made for a coding agent passes
 // `Source::Agent`, and every request it queues is the agent's.
 fn start_as(port: u16, ctx: egui::Context, source: Source) -> Receiver<ControlRequest> {
-    match listen(port, ctx, source) {
+    match listen(port, ctx, source, None) {
         Ok((_, requests)) => requests,
         Err(e) => {
             log::error!("control server not started: {e}");
@@ -139,7 +146,11 @@ impl Stop {
 }
 
 /// Bind `127.0.0.1:port` (0 picks a free port), issue a fresh token for the bound port, and serve.
-pub fn listen(port: u16, ctx: egui::Context, source: Source) -> std::io::Result<(Started, Receiver<ControlRequest>)> {
+///
+/// With `proof` (the agent server) a peer that sends `agent.proof {nonce}` before any token gets the
+/// HMAC of the nonce keyed by the token, so the launcher can tell the app from a program that merely
+/// listens on the port; nothing else is answered without the token.
+pub fn listen(port: u16, ctx: egui::Context, source: Source, proof: Option<ProofSpec>) -> std::io::Result<(Started, Receiver<ControlRequest>)> {
     let listener =
         TcpListener::bind(("127.0.0.1", port)).map_err(|e| std::io::Error::new(e.kind(), format!("failed to bind 127.0.0.1:{port}: {e}")))?;
     let addr = listener.local_addr()?;
@@ -154,8 +165,54 @@ pub fn listen(port: u16, ctx: egui::Context, source: Source) -> std::io::Result<
         log::info!("control server listening on 127.0.0.1:{port} (token in {})", path.display());
     }
     let stop = Stop::new(Some(addr));
-    let requests = serve_listener_with(listener, Limits { source, ..Limits::default() }, ctx, Arc::new(token), Arc::clone(&stop));
+    let mut limits = Limits { source, ..Limits::default() };
+    if matches!(source, Source::Agent) {
+        limits.preauth_idle = Duration::from_secs(10);
+        limits.max_unauth = 6;
+    }
+    let proof = proof.map(|p| Proof { stage: p.stage, port, instance: p.instance });
+    let requests = serve_listener_with(listener, limits, ctx, Arc::new(token), Arc::clone(&stop), proof);
     Ok((Started { port, stop }, requests))
+}
+
+/// What the agent server proves itself with: the stage of this build and the id of this start.
+pub struct ProofSpec {
+    pub stage: &'static str,
+    pub instance: String,
+}
+
+/// [`ProofSpec`] with the port it is bound to.
+struct Proof {
+    stage: &'static str,
+    port: u16,
+    instance: String,
+}
+
+/// What every connection of one server shares.
+struct Shared {
+    token: Arc<String>,
+    proof: Option<Proof>,
+    budget: Budget,
+    /// Connections that have not yet sent a request with the token.
+    unauth: AtomicUsize,
+}
+
+/// A connection's place among the ones still to authenticate, given back when it does or ends.
+struct Unauth<'a>(&'a AtomicUsize, bool);
+
+impl Unauth<'_> {
+    fn done(&mut self) {
+        if self.1 {
+            self.1 = false;
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Unauth<'_> {
+    fn drop(&mut self) {
+        self.done();
+    }
 }
 
 /// How long the accepting thread waits after a failed accept. Accepting can keep failing, for
@@ -171,13 +228,21 @@ fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>, mut wait: imp
 /// Accept connections on `listener` under `limits`; requests arrive on the returned receiver.
 #[cfg(test)]
 fn serve_listener(listener: TcpListener, limits: Limits, ctx: egui::Context, token: Arc<String>) -> Receiver<ControlRequest> {
-    serve_listener_with(listener, limits, ctx, token, Stop::new(None))
+    serve_listener_with(listener, limits, ctx, token, Stop::new(None), None)
 }
 
 // craneye: the same, stoppable through `stop`.
-fn serve_listener_with(listener: TcpListener, limits: Limits, ctx: egui::Context, token: Arc<String>, stop: Arc<Stop>) -> Receiver<ControlRequest> {
+fn serve_listener_with(
+    listener: TcpListener,
+    limits: Limits,
+    ctx: egui::Context,
+    token: Arc<String>,
+    stop: Arc<Stop>,
+    proof: Option<Proof>,
+) -> Receiver<ControlRequest> {
     let (tx, rx) = sync_channel::<ControlRequest>(limits.queue.max(1));
-    std::thread::spawn(move || accept_loop(listener, tx, ctx, limits, token, stop));
+    let shared = Arc::new(Shared { token, proof, budget: Budget::new(limits.total_bytes), unauth: AtomicUsize::new(0) });
+    std::thread::spawn(move || accept_loop(listener, tx, ctx, limits, shared, stop));
     rx
 }
 
@@ -192,9 +257,8 @@ impl Drop for Slot {
 }
 
 /// Accept clients within the connection limit and give each worker the same session token.
-fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui::Context, limits: Limits, token: Arc<String>, stop: Arc<Stop>) {
+fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui::Context, limits: Limits, shared: Arc<Shared>, stop: Arc<Stop>) {
     let open = Arc::new(AtomicUsize::new(0));
-    let budget = Budget::new(limits.total_bytes);
     for mut stream in accepted(listener.incoming(), || std::thread::sleep(ACCEPT_RETRY)) {
         // craneye: stopped (the wake-up connection, or a client that raced the stop): leave.
         if stop.is_stopped() {
@@ -206,11 +270,17 @@ fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui:
             let _ = writeln!(stream, "{}", json!({"ok": false, "error": "too many control connections"}));
             continue;
         }
+        // craneye: only so many connections may sit unauthenticated; the rest are turned away at
+        // once, so a program that cannot authenticate leaves slots for the launcher.
+        if shared.unauth.load(Ordering::SeqCst) >= limits.max_unauth {
+            open.fetch_sub(1, Ordering::SeqCst);
+            let _ = writeln!(stream, "{}", json!({"ok": false, "error": "too many connections that have not authenticated", "state": "not-run"}));
+            continue;
+        }
         let slot = Slot(Arc::clone(&open));
         let tx = tx.clone();
         let ctx = ctx.clone();
-        let token = Arc::clone(&token);
-        let budget = budget.clone();
+        let shared = Arc::clone(&shared);
         let tracked = stop.track(&stream);
         let stop = Arc::clone(&stop);
         let _ = std::thread::Builder::new().spawn(move || {
@@ -219,7 +289,7 @@ fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui:
             if stop.is_stopped() {
                 return;
             }
-            serve(stream, &tx, &ctx, limits, &token, budget);
+            serve(stream, &tx, &ctx, limits, &shared);
             if let Some(id) = tracked {
                 stop.forget(id);
             }
@@ -431,15 +501,19 @@ fn is_http_request_line(text: &str) -> bool {
 
 /// Serve bounded JSON lines, authenticating each request before enqueueing it for the UI.
 /// Invalid credentials close the connection; queue and reply limits report whether a request ran.
-fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context, limits: Limits, token: &str, budget: Budget) {
-    if stream.set_read_timeout(Some(limits.idle_timeout)).is_err() || stream.set_write_timeout(Some(limits.write_timeout)).is_err() {
+fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context, limits: Limits, shared: &Shared) {
+    // craneye: silent until the first request with the token, a connection is closed after `preauth_idle`.
+    shared.unauth.fetch_add(1, Ordering::SeqCst);
+    let mut unauth = Unauth(&shared.unauth, true);
+    let token = shared.token.as_str();
+    if stream.set_read_timeout(Some(limits.preauth_idle)).is_err() || stream.set_write_timeout(Some(limits.write_timeout)).is_err() {
         return;
     }
     let Ok(read) = stream.try_clone() else { return };
     let mut out = stream;
     let mut reader = BufReader::new(read);
     let mut buf = Vec::new();
-    let mut held = Held::new(budget);
+    let mut held = Held::new(shared.budget.clone());
     // The token is checked only after the whole line is read, so until a request here has carried
     // it a line is kept short: a peer without it can't make the app buffer `max_line` (#1925).
     let mut authenticated = false;
@@ -460,6 +534,31 @@ fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context
                 Line::Blank => continue,
                 Line::Reject(e) => e,
                 Line::Request { id, method, params, token: given } => {
+                    // craneye: the agent server proves itself to a peer that asks, before that peer
+                    // sends the token: `agent.proof {nonce}` answers the HMAC of the nonce keyed by
+                    // the token, for this stage, port and instance. It says nothing else and runs
+                    // nothing.
+                    if method == "agent.proof"
+                        && let Some(p) = &shared.proof
+                    {
+                        let nonce = params
+                            .and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
+                            .and_then(|v| v.get("nonce").and_then(Value::as_str).map(str::to_string))
+                            .filter(|n| cadcraft_mcp::control_token::plausible_hex(n));
+                        let r = match nonce {
+                            Some(n) => json!({"ok": true, "id": id, "result": {
+                                "proof": cadcraft_mcp::control_token::proof(token, p.stage, p.port, &p.instance, &n),
+                                "instance": p.instance,
+                            }}),
+                            None => {
+                                json!({"ok": false, "id": id, "error": "agent.proof needs a nonce of 8 to 64 hex characters", "state": "not-run"})
+                            }
+                        };
+                        if writeln!(out, "{r}").is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     // Authenticate the peer before dispatching: loopback TCP does not identify the
                     // OS user, so only a client holding the owner-only session token may drive the
                     // desktop user's commands (CWE-306).
@@ -472,6 +571,8 @@ fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context
                         break;
                     }
                     authenticated = true;
+                    unauth.done();
+                    let _ = out.set_read_timeout(Some(limits.idle_timeout));
                     // Absent `params` is `{}`; ones that cannot be decoded (an unpaired surrogate escape) are an
                     // error, not a request run with defaults.
                     let params = match params.map(|r| serde_json::from_str::<Value>(r.get())) {
@@ -587,6 +688,7 @@ mod tests {
         Limits {
             queue: 1,
             idle_timeout: Duration::from_millis(300),
+            preauth_idle: Duration::from_millis(300),
             write_timeout: Duration::from_millis(300),
             reply_timeout: Duration::from_millis(300),
             ..Limits::default()
@@ -860,5 +962,67 @@ mod tests {
         BufReader::new(&mut extra).read_line(&mut line).unwrap();
         assert!(line.contains("too many control connections"), "{line}");
         drop(held);
+    }
+
+    /// The agent server's answer to `agent.proof`: before any token, and nothing else without one.
+    fn serve_proving(limits: Limits) -> (std::net::SocketAddr, Receiver<ControlRequest>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proof = Proof { stage: "dev", port: addr.port(), instance: "0123456789abcdef".to_string() };
+        let rx = serve_listener_with(listener, limits, egui::Context::default(), Arc::new(TEST_TOKEN.to_string()), Stop::new(None), Some(proof));
+        (addr, rx)
+    }
+
+    fn proof_line(id: i64, nonce: &str) -> String {
+        json!({"id": id, "method": "agent.proof", "params": {"nonce": nonce}}).to_string() + "\n"
+    }
+
+    #[test]
+    fn the_agent_server_proves_itself_before_any_token_and_runs_nothing_for_it() {
+        let (addr, rx) = serve_proving(Limits { source: Source::Agent, ..short() });
+        let nonce = "00112233445566778899aabbccddeeff";
+        let replies = exchange(addr, (proof_line(1, nonce) + &proof_line(2, "short") + &req_line(3, "ping")).as_bytes());
+        // The proof is the HMAC of the nonce keyed by the token, for this stage, port and instance.
+        assert_eq!(replies[0]["ok"], true, "{replies:?}");
+        let want = cadcraft_mcp::control_token::proof(TEST_TOKEN, "dev", addr.port(), "0123456789abcdef", nonce);
+        assert_eq!(replies[0]["result"]["proof"], json!(want));
+        assert_eq!(replies[0]["result"]["instance"], json!("0123456789abcdef"));
+        // A nonce that is not hex is refused; and a proof request is not a request: nothing was queued.
+        assert_eq!(replies[1]["ok"], false, "{replies:?}");
+        assert!(rx.try_recv().is_ok(), "the request with the token after the proofs was queued");
+        // Without the token nothing but the proof is answered, and a proof does not authenticate.
+        let (addr, rx) = serve_proving(Limits { source: Source::Agent, ..short() });
+        let replies = exchange(addr, (proof_line(1, nonce) + &json!({"id": 2, "method": "ping"}).to_string() + "\n").as_bytes());
+        assert_eq!(replies[0]["ok"], true);
+        assert!(replies[1]["error"].as_str().unwrap().contains("unauthorized"), "{replies:?}");
+        assert!(rx.try_recv().is_err());
+        // The person's own server has no proof: `agent.proof` is just a request without the token.
+        let (addr, _rx) = serve_with(short());
+        let replies = exchange(addr, proof_line(1, nonce).as_bytes());
+        assert!(replies[0]["error"].as_str().unwrap().contains("unauthorized"), "{replies:?}");
+    }
+
+    #[test]
+    fn connections_that_never_authenticate_are_closed_quickly_and_cannot_take_every_slot() {
+        let limits = Limits { preauth_idle: Duration::from_millis(250), max_unauth: 2, source: Source::Agent, ..Limits::default() };
+        let (addr, rx) = serve_proving(limits);
+        let silent: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(addr).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(100));
+        // A third one is turned away at once with the reason; it did not take a slot.
+        let third = TcpStream::connect(addr).unwrap();
+        third.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut line = String::new();
+        let _ = BufReader::new(&third).read_line(&mut line);
+        assert!(line.contains("have not authenticated"), "{line:?}");
+        // The silent ones are closed after their short idle time ...
+        for mut s in silent {
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut buf = [0u8; 8];
+            assert_eq!(std::io::Read::read(&mut s, &mut buf).unwrap_or(0), 0, "a silent connection was kept");
+        }
+        // ... and then the launcher gets in, and a connection that authenticates is no longer silent.
+        let mut launcher = TcpStream::connect(addr).unwrap();
+        launcher.write_all(req_line(1, "ping").as_bytes()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok(), "the launcher could not get in after the silent ones left");
     }
 }

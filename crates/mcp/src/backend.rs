@@ -35,7 +35,23 @@ pub struct Remote {
     authed: bool,
     /// Longest reply line accepted (`MAX_REPLY_LINE`; smaller in tests).
     max_reply: usize,
+    /// craneye: the app must prove itself before anything else is sent (the launcher's way of using
+    /// this backend), and what this says of it never names the port.
+    proof: Option<ProofSpec>,
+    /// Whether the peer of the current connection has proved itself.
+    proved: bool,
 }
+
+/// What a proof is for: the stage the launcher is built for and the instance the discovery file names.
+#[derive(Clone, Debug)]
+struct ProofSpec {
+    stage: String,
+    instance: String,
+}
+
+/// How long a peer has to answer a proof, and the most it may say: a proof is a few hundred bytes.
+const PROOF_WAIT: Duration = Duration::from_secs(5);
+const PROOF_MAX_REPLY: usize = 4096;
 
 /// The port component of a `HOST:PORT` address, for locating the token file.
 fn port_of(addr: &str) -> Option<u16> {
@@ -67,7 +83,17 @@ fn read_reply_line(reader: &mut impl BufRead, reply: &mut String, max: usize) ->
 impl Remote {
     /// Connect to a running control server; its session token is read lazily when the first request is sent.
     pub fn connect(addr: &str) -> std::io::Result<Self> {
-        let mut r = Self { addr: addr.to_string(), conn: None, next_id: 1, launch: false, token: None, authed: false, max_reply: MAX_REPLY_LINE };
+        let mut r = Self {
+            addr: addr.to_string(),
+            conn: None,
+            next_id: 1,
+            launch: false,
+            token: None,
+            authed: false,
+            max_reply: MAX_REPLY_LINE,
+            proof: None,
+            proved: false,
+        };
         r.reconnect()?;
         Ok(r)
     }
@@ -75,7 +101,67 @@ impl Remote {
     /// the server before the app is open. With `launch`, a call that finds nothing at `addr`
     /// opens the app with that control port first (macOS) and waits for it.
     pub fn lazy(addr: &str, launch: bool) -> Self {
-        Self { addr: addr.to_string(), conn: None, next_id: 1, launch, token: None, authed: false, max_reply: MAX_REPLY_LINE }
+        Self {
+            addr: addr.to_string(),
+            conn: None,
+            next_id: 1,
+            launch,
+            token: None,
+            authed: false,
+            max_reply: MAX_REPLY_LINE,
+            proof: None,
+            proved: false,
+        }
+    }
+
+    /// Hold the app to a proof before anything is sent to it (craneye, the launcher): on each new
+    /// connection a fresh nonce goes first, with no token, and the app must answer with the HMAC of it
+    /// keyed by the token in the file it wrote (`control_token::proof`), for this stage, this port and
+    /// this `instance`. Until then the token and every request stay unsent, so a program that only
+    /// listens on a dead app's port learns nothing and is not believed. Messages from this backend
+    /// then say "Craneye CAD" and never name the port.
+    pub fn require_proof(mut self, stage: &str, instance: &str) -> Self {
+        self.proof = Some(ProofSpec { stage: stage.to_string(), instance: instance.to_string() });
+        self
+    }
+
+    /// How this backend names the app in what it says to an agent.
+    fn who(&self) -> String {
+        if self.proof.is_some() { "Craneye CAD".to_string() } else { format!("CADCraft at {}", self.addr) }
+    }
+
+    /// Ask the peer of the current connection to prove it is the app (see [`Remote::require_proof`]).
+    fn prove(&mut self) -> std::io::Result<()> {
+        use crate::control_token::{matches, new_nonce, proof, read};
+        let denied = |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why.to_string());
+        let Some(spec) = self.proof.clone() else { return Ok(()) };
+        let port = port_of(&self.addr).ok_or_else(|| denied("no port to prove"))?;
+        // The token comes from the file the app wrote, never from the peer.
+        let token = read(port).map_err(|_| denied("Craneye CAD's secret is not there to check the answer against"))?;
+        let nonce = new_nonce()?;
+        let id = self.next_id;
+        self.next_id += 1;
+        let line = json!({"id": id, "method": "agent.proof", "params": {"nonce": nonce}}).to_string();
+        if let Some((_, s)) = &self.conn {
+            let _ = s.set_read_timeout(Some(PROOF_WAIT));
+        }
+        let saved = std::mem::replace(&mut self.max_reply, PROOF_MAX_REPLY);
+        let reply = self.roundtrip(&line);
+        self.max_reply = saved;
+        if let Some((_, s)) = &self.conn {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(90)));
+        }
+        let reply = reply.map_err(|(e, _)| e)?;
+        let v: Value = serde_json::from_str(&reply).map_err(|_| denied("the program at the port did not answer as Craneye CAD"))?;
+        let given = v["result"]["proof"].as_str().unwrap_or_default();
+        let instance_ok = v["result"]["instance"].as_str() == Some(spec.instance.as_str());
+        let expected = proof(&token, &spec.stage, port, &spec.instance, &nonce);
+        if v["ok"] != json!(true) || !instance_ok || given.len() != expected.len() || !matches(&expected, given) {
+            self.conn = None;
+            return Err(denied("the program at the port did not prove it is Craneye CAD"));
+        }
+        self.proved = true;
+        Ok(())
     }
 
     /// The per-session token for this port, read (and cached) from the owner-only token file. A
@@ -105,6 +191,13 @@ impl Remote {
             Err(e) => e,
         };
         if !self.launch || !matches!(first.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut) {
+            if self.proof.is_some() {
+                // The launcher's words: no address, and what to do.
+                return Err(std::io::Error::new(
+                    first.kind(),
+                    "Craneye CAD is not answering. Open Craneye CAD, sign in, and switch on Connect a coding agent.",
+                ));
+            }
             return Err(not_open(&self.addr, first));
         }
         launch_app(&self.addr)?;
@@ -126,6 +219,7 @@ impl Remote {
     fn reconnect(&mut self) -> std::io::Result<()> {
         self.conn = None;
         self.authed = false;
+        self.proved = false;
         let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, format!("cannot resolve {}", self.addr));
         for sa in self.addr.to_socket_addrs()? {
             match TcpStream::connect_timeout(&sa, Duration::from_millis(800)) {
@@ -238,6 +332,10 @@ impl Remote {
         if self.conn.is_none() {
             self.reach().map_err(|e| (e, false))?;
         }
+        // craneye: nothing, the token least of all, goes to a peer that has not proved itself.
+        if self.proof.is_some() && !self.proved {
+            self.prove().map_err(|e| (e, false))?;
+        }
         self.set_token(req);
         let line = req.to_string();
         if !self.authed && line.len() > crate::control_token::MAX_UNAUTHENTICATED_LINE {
@@ -274,13 +372,13 @@ impl Remote {
                 self.conn = None;
                 // A mutation whose reply was lost must never be sent twice.
                 if sent && !is_read_only(method) {
-                    return Err(maybe_applied(&self.addr, method, &e));
+                    return Err(maybe_applied(&self.who(), method, &e));
                 }
                 // A restarted server may have rotated its token before dropping the old socket.
                 self.sign_and_send(req).map_err(|(e, sent)| {
                     self.token = None;
                     self.conn = None;
-                    if sent && !is_read_only(method) { maybe_applied(&self.addr, method, &e) } else { format!("CADCraft at {}: {e}", self.addr) }
+                    if sent && !is_read_only(method) { maybe_applied(&self.who(), method, &e) } else { format!("{}: {e}", self.who()) }
                 })?
             }
         };
@@ -291,8 +389,8 @@ impl Remote {
 }
 
 /// The error for a mutation that may have reached the app but whose reply was lost.
-fn maybe_applied(addr: &str, method: &str, e: &std::io::Error) -> String {
-    format!("CADCraft at {addr}: {e}; the reply was lost, so `{method}` may or may not have been applied. Inspect the drawing first")
+fn maybe_applied(who: &str, method: &str, e: &std::io::Error) -> String {
+    format!("{who}: {e}; the reply was lost, so `{method}` may or may not have been applied. Inspect the drawing first")
 }
 
 /// An `unauthorized` reply (the app also closes the connection).
@@ -332,7 +430,7 @@ impl Backend for Remote {
             }
             // A timeout says whether the request can still have run (#345).
             Err(match v.get("state").and_then(Value::as_str) {
-                Some("not-run") => format!("{e}: CADCraft did not start `{method}` and won't; it is safe to send again"),
+                Some("not-run") => format!("{e}: Craneye CAD did not start `{method}` and won't; it is safe to send again"),
                 Some("may-have-run") => format!("{e}: `{method}` may or may not have been applied. Inspect the drawing first"),
                 _ => e.to_string(),
             })
@@ -343,7 +441,7 @@ impl Backend for Remote {
     }
     /// What this backend talks to, for messages.
     fn describe(&self) -> String {
-        format!("connected to Craneye CAD at {}", self.addr)
+        if self.proof.is_some() { "connected to Craneye CAD".to_string() } else { format!("connected to Craneye CAD at {}", self.addr) }
     }
 }
 

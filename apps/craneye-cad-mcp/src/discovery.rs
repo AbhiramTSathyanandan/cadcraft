@@ -38,11 +38,45 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-/// What `agent.hello` says, or why not.
+/// Text a peer supplied, made safe to show: no control or escape characters (a terminal would act
+/// on them), no line breaks, at most `max` characters.
+pub fn clean(s: &str, max: usize) -> String {
+    let mut out: String = s
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}') {
+                '?'
+            } else {
+                c
+            }
+        })
+        .take(max)
+        .collect();
+    if s.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+/// What is said to an agent about a failure: the product's name, and no address.
+pub fn scrub(s: &str) -> String {
+    let mut out = s.replace("CADCraft", "Craneye CAD");
+    while let Some(i) = out.find("127.0.0.1") {
+        let rest = &out[i + 9..];
+        let digits = rest.strip_prefix(':').map_or(0, |r| r.bytes().take_while(u8::is_ascii_digit).count() + 1);
+        out.replace_range(i..i + 9 + digits, "this computer");
+    }
+    out
+}
+
+/// What `agent.hello` says, or why not. The app itself never says "signed out" or "switched off"
+/// while its server runs (it stops the server and removes the discovery file first, and the launcher
+/// then says "not running"); those answers are for a peer that does say so, and for what a person
+/// reads when they do come up.
 pub fn judge(hello: &Value) -> Result<(), Refusal> {
     let stage = hello.get("stage").and_then(Value::as_str).unwrap_or_default();
     if stage != STAGE {
-        return Err(Refusal::OtherStage(if stage.is_empty() { "unknown".into() } else { stage.chars().take(16).collect() }));
+        return Err(Refusal::OtherStage(if stage.is_empty() { "unknown".into() } else { clean(stage, 16) }));
     }
     if hello.get("signedIn").and_then(Value::as_bool) == Some(false) {
         return Err(Refusal::SignedOut);
@@ -77,7 +111,9 @@ impl Launcher {
         let d = control_token::read_discovery(self.stage).map_err(|_| Refusal::NotRunning)?;
         if self.remote.as_ref().is_none_or(|(port, _)| *port != d.port) {
             // Only ever the loopback address of the file's own port.
-            let remote = Remote::connect(&format!("127.0.0.1:{}", d.port)).map_err(|_| Refusal::NotRunning)?;
+            // The app proves itself (HMAC of a fresh nonce, keyed by the token in its own file) before
+            // the token or any request is sent to whatever listens at this port.
+            let remote = Remote::connect(&format!("127.0.0.1:{}", d.port)).map_err(|_| Refusal::NotRunning)?.require_proof(self.stage, &d.instance);
             self.remote = Some((d.port, remote));
         }
         match self.remote.as_mut() {
@@ -106,12 +142,13 @@ impl Launcher {
         let stage = self.stage;
         match self.checked_hello() {
             Ok((hello, d)) => {
-                let who = hello.get("account").and_then(|a| a.get("email")).and_then(Value::as_str).unwrap_or("someone");
+                let who = clean(hello.get("account").and_then(|a| a.get("email")).and_then(Value::as_str).unwrap_or("someone"), 80);
                 (
                     true,
                     format!(
                         "Craneye CAD ({stage}) is running (version {}, process {}) and {who} has switched on Connect a coding agent.",
-                        d.version, d.pid
+                        clean(&d.version, 24),
+                        d.pid
                     ),
                 )
             }
@@ -122,12 +159,12 @@ impl Launcher {
 
 impl Backend for Launcher {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        let (hello, _) = self.checked_hello().map_err(|r| r.to_string())?;
+        let (hello, _) = self.checked_hello().map_err(|r| scrub(&r.to_string()))?;
         if method == "agent.hello" {
             return Ok(hello);
         }
         let Some((_, remote)) = self.remote.as_mut() else { return Err(Refusal::NotRunning.to_string()) };
-        let answer = remote.call(method, params);
+        let answer = remote.call(method, params).map_err(|e| scrub(&e));
         if answer.is_err() {
             // The app may have been restarted or reset: the next call reads the file again.
             self.remote = None;
@@ -182,7 +219,7 @@ mod tests {
             Err(Refusal::OtherStage(s)) => s,
             _ => String::new(),
         };
-        assert!(!s.is_empty() && s.len() <= 16);
+        assert!(!s.is_empty() && s.chars().count() <= 17, "{s}");
     }
 
     #[test]

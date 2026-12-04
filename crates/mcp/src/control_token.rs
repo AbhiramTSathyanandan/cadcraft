@@ -120,6 +120,13 @@ fn open_private(path: &std::path::Path) -> io::Result<std::fs::File> {
     if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o077 != 0 {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the control token file is readable by other users"));
     }
+    // craneye: a reparse point (a link or junction) is not the file the app wrote. Windows keeps the
+    // user's own folder ACL on the file; there is no owner check here (Unix has none either: its mode and
+    // O_NOFOLLOW checks are what is enforced).
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the control token is a link"));
+    }
     Ok(file)
 }
 
@@ -128,6 +135,41 @@ pub fn revoke(port: u16) {
     if let Ok(path) = token_path(port) {
         let _ = std::fs::remove_file(path);
     }
+}
+
+// craneye: proof that the program at a port is the app that wrote the token file. The launcher sends a
+// fresh nonce before it sends the token or any request, and the app answers with an HMAC of it
+// keyed by the token, so a program that merely listens on a dead app's port can neither learn the
+// token nor be taken for the app. The answer covers the stage, port and instance too.
+
+/// The label that keeps this proof from being any other HMAC of the token.
+const PROOF_LABEL: &str = "craneye-agent-proof";
+
+/// A fresh instance id for one start of the app's agent server (16 random bytes, hex).
+pub fn new_instance() -> io::Result<String> {
+    random_hex_of::<16>()
+}
+
+/// A fresh nonce for one proof (16 random bytes, hex).
+pub fn new_nonce() -> io::Result<String> {
+    random_hex_of::<16>()
+}
+
+/// Whether `s` is a plausible nonce or instance: 8 to 64 hex characters.
+pub fn plausible_hex(s: &str) -> bool {
+    (8..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `HMAC-SHA256(token, label NUL stage NUL port NUL instance NUL nonce)` as lowercase hex.
+pub fn proof(token: &str, stage: &str, port: u16, instance: &str, nonce: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = match Hmac::<sha2::Sha256>::new_from_slice(token.as_bytes()) {
+        Ok(m) => m,
+        // HMAC takes a key of any length; this arm is not reachable, and answers nothing useful.
+        Err(_) => return String::new(),
+    };
+    mac.update(format!("{PROOF_LABEL}\0{stage}\0{port}\0{instance}\0{nonce}").as_bytes());
+    mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Constant-time comparison of two tokens, so a wrong token cannot be guessed byte by byte.
@@ -145,9 +187,14 @@ pub fn matches(expected: &str, given: &str) -> bool {
 
 /// Encode 256 bits of operating-system randomness as lowercase hexadecimal, propagating entropy failures.
 fn random_hex() -> io::Result<String> {
-    let mut bytes = [0u8; TOKEN_BYTES];
+    random_hex_of::<TOKEN_BYTES>()
+}
+
+/// `N` bytes of operating-system randomness as lowercase hex.
+fn random_hex_of<const N: usize>() -> io::Result<String> {
+    let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(format!("no secure randomness: {e}")))?;
-    let mut s = String::with_capacity(TOKEN_BYTES * 2);
+    let mut s = String::with_capacity(N * 2);
     for b in bytes {
         use std::fmt::Write as _;
         let _ = write!(s, "{b:02x}");
@@ -196,12 +243,15 @@ pub struct Discovery {
     pub pid: u32,
     pub version: String,
     pub token_file: PathBuf,
+    /// A random id of this start of the app's agent server: what a proof covers and what tells one
+    /// app instance's files from another's.
+    pub instance: String,
 }
 
 impl Discovery {
     /// The discovery of this process listening on `port`.
-    pub fn for_port(port: u16, version: &str) -> io::Result<Self> {
-        Ok(Self { port, pid: std::process::id(), version: version.to_string(), token_file: token_path(port)? })
+    pub fn for_port(port: u16, version: &str, instance: &str) -> io::Result<Self> {
+        Ok(Self { port, pid: std::process::id(), version: version.to_string(), token_file: token_path(port)?, instance: instance.to_string() })
     }
 }
 
@@ -221,6 +271,7 @@ pub fn write_discovery(stage: &str, d: &Discovery) -> io::Result<()> {
         "pid": d.pid,
         "version": d.version,
         "tokenFile": d.token_file.to_string_lossy(),
+        "instance": d.instance,
     });
     issue_at(&discovery_path(stage)?, body.to_string().as_bytes())
 }
@@ -270,7 +321,12 @@ pub fn parse_discovery(text: &str) -> io::Result<Discovery> {
     if std::path::Path::new(named) != token_path(port)? {
         return Err(bad("the discovery file names a token file that is not this port's"));
     }
-    Ok(Discovery { port, pid, version: version.to_string(), token_file: PathBuf::from(named) })
+    let instance = o
+        .get("instance")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| plausible_hex(s))
+        .ok_or_else(|| bad("the discovery file has no valid instance"))?;
+    Ok(Discovery { port, pid, version: version.to_string(), token_file: PathBuf::from(named), instance: instance.to_string() })
 }
 
 /// Remove the discovery file of `stage` (best effort).
@@ -355,7 +411,7 @@ mod tests {
 
     #[test]
     fn discovery_round_trips_and_is_private() {
-        let d = Discovery::for_port(41234, "0.21.0").unwrap();
+        let d = Discovery::for_port(41234, "0.21.0", "0123456789abcdef0123456789abcdef").unwrap();
         let path = discovery_path("dev").unwrap();
         let had = std::fs::read(&path).ok();
         write_discovery("dev", &d).unwrap();
@@ -383,7 +439,9 @@ mod tests {
     #[test]
     fn hostile_discovery_files_are_refused_not_trusted() {
         let good_token = token_path(41234).unwrap();
-        let ok = |port: &str, token: &str| format!(r#"{{"v":1,"port":{port},"pid":7,"version":"1","tokenFile":{}}}"#, serde_json::json!(token));
+        let ok = |port: &str, token: &str| {
+            format!(r#"{{"v":1,"port":{port},"pid":7,"version":"1","tokenFile":{},"instance":"0123456789abcdef"}}"#, serde_json::json!(token))
+        };
         assert!(parse_discovery(&ok("41234", &good_token.to_string_lossy())).is_ok());
         let huge_version = "x".repeat(100);
         let cases = [
@@ -416,7 +474,7 @@ mod tests {
     fn a_linked_open_or_huge_discovery_file_is_not_read() {
         use std::os::unix::fs::PermissionsExt;
         let had = std::fs::read(discovery_path("prod").unwrap()).ok();
-        let d = Discovery::for_port(41235, "1").unwrap();
+        let d = Discovery::for_port(41235, "1", "0123456789abcdef0123456789abcdef").unwrap();
         let path = discovery_path("prod").unwrap();
         write_discovery("prod", &d).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -436,5 +494,40 @@ mod tests {
         if let Some(b) = had {
             std::fs::write(&path, b).unwrap();
         }
+    }
+
+    #[test]
+    fn the_proof_is_an_hmac_of_everything_it_covers() {
+        let base = proof("secret-token", "dev", 41234, "0123456789abcdef", "fedcba9876543210");
+        // A known answer (HMAC-SHA256, computed independently), so the label and field order are fixed.
+        assert_eq!(base, "b6b43781407e862550fc269cf8db35df50b3b20c410926a0e3112a3374edb601");
+        for other in [
+            proof("other-token", "dev", 41234, "0123456789abcdef", "fedcba9876543210"),
+            proof("secret-token", "prod", 41234, "0123456789abcdef", "fedcba9876543210"),
+            proof("secret-token", "dev", 41235, "0123456789abcdef", "fedcba9876543210"),
+            proof("secret-token", "dev", 41234, "0123456789abcdee", "fedcba9876543210"),
+            proof("secret-token", "dev", 41234, "0123456789abcdef", "fedcba9876543211"),
+        ] {
+            assert!(!matches(&base, &other));
+        }
+        // Fields cannot be shifted into one another.
+        assert!(!matches(&proof("t", "dev", 1, "ab", "cd"), &proof("t", "dev1", 0, "ab", "cd")));
+        assert!(plausible_hex(&new_nonce().unwrap()) && plausible_hex(&new_instance().unwrap()));
+        assert_ne!(new_nonce().unwrap(), new_nonce().unwrap());
+        for bad in ["", "short", "zzzzzzzzzzzz", &"a".repeat(65), "ab cd ef gh"] {
+            assert!(!plausible_hex(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_discovery_without_an_instance_is_not_trusted() {
+        let token = token_path(41234).unwrap();
+        let text = format!(r#"{{"v":1,"port":41234,"pid":7,"version":"1","tokenFile":{}}}"#, serde_json::json!(token.to_string_lossy()));
+        assert!(parse_discovery(&text).is_err());
+        let bad = format!(
+            r#"{{"v":1,"port":41234,"pid":7,"version":"1","tokenFile":{},"instance":"not hex!"}}"#,
+            serde_json::json!(token.to_string_lossy())
+        );
+        assert!(parse_discovery(&bad).is_err());
     }
 }

@@ -33,6 +33,22 @@ pub(crate) struct AgentHost {
     /// Where the person's modes and folders are kept, and what is kept now.
     dir: Option<PathBuf>,
     saved: AgentSettings,
+    /// This start's id (what its discovery file and its proof carry): files are removed only when
+    /// they are still this instance's.
+    instance: Option<String>,
+    /// Whom the switch was turned on for: it never outlives them.
+    enabled_for: Option<String>,
+}
+
+/// Remove the discovery and token files an app that is gone left behind: a discovery file whose port
+/// accepts no connection. A live instance's files are left alone.
+pub(crate) fn sweep_stale(stage: &str) {
+    let Ok(d) = control_token::read_discovery(stage) else { return };
+    let alive = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], d.port)), Duration::from_millis(300)).is_ok();
+    if !alive {
+        control_token::revoke(d.port);
+        control_token::remove_discovery(stage);
+    }
 }
 
 /// The launcher next to the app `exe`, when it is there.
@@ -46,7 +62,9 @@ impl AgentHost {
     pub(crate) fn new(stage: &'static str, dir: Option<PathBuf>) -> Self {
         let launcher = std::env::current_exe().ok().and_then(|exe| launcher_beside(&exe));
         let saved = agent_settings::load(dir.as_deref());
-        Self { stage, running: None, retry_at: None, failed: None, launcher, dir, saved }
+        // A crash or a kill leaves the files of the app that is gone: they must not stay to be believed.
+        sweep_stale(stage);
+        Self { stage, running: None, retry_at: None, failed: None, launcher, dir, saved, instance: None, enabled_for: None }
     }
 
     /// Where the launcher is when it is not next to the running app (tests).
@@ -66,6 +84,19 @@ impl AgentHost {
     pub(crate) fn sync(&mut self, cad: &mut CadApp, ctx: &egui::Context) {
         if std::mem::take(&mut cad.agent.host.reset_requested) {
             self.reset_access(cad, ctx);
+        }
+        // The switch is for the person who turned it on: signing out, or in as someone else, turns it off.
+        let who = cad.agent.identity.email.clone();
+        if cad.agent.settings.enabled {
+            match (&self.enabled_for, &who) {
+                (_, None) => cad.agent.settings.enabled = false,
+                (None, Some(_)) => self.enabled_for = who.clone(),
+                (Some(was), Some(now)) if was != now => cad.agent.settings.enabled = false,
+                _ => {}
+            }
+        }
+        if !cad.agent.settings.enabled {
+            self.enabled_for = None;
         }
         let on = cad.agent.settings.enabled;
         self.apply(cad, ctx, on);
@@ -138,10 +169,19 @@ impl AgentHost {
     }
 
     fn start(&mut self, cad: &mut CadApp, ctx: &egui::Context) -> io::Result<()> {
-        let (started, requests) = control_server::listen(0, ctx.clone(), Source::Agent)?;
+        // Another window of this stage that is serving agents owns the discovery file: it is not
+        // overwritten, so its agents keep finding it (and this window's stopping never takes it away).
+        if let Ok(other) = control_token::read_discovery(self.stage)
+            && std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], other.port)), Duration::from_millis(300)).is_ok()
+        {
+            return Err(io::Error::other("another Craneye CAD window already has coding agents switched on; switch them off there first"));
+        }
+        let instance = control_token::new_instance()?;
+        let proof = control_server::ProofSpec { stage: self.stage, instance: instance.clone() };
+        let (started, requests) = control_server::listen(0, ctx.clone(), Source::Agent, Some(proof))?;
         let port = started.port;
-        let written =
-            control_token::Discovery::for_port(port, env!("CARGO_PKG_VERSION")).and_then(|d| control_token::write_discovery(self.stage, &d));
+        let written = control_token::Discovery::for_port(port, env!("CARGO_PKG_VERSION"), &instance)
+            .and_then(|d| control_token::write_discovery(self.stage, &d));
         if let Err(e) = written {
             started.stop();
             control_token::revoke(port);
@@ -149,6 +189,7 @@ impl AgentHost {
         }
         cad.set_agent_control(Some(requests));
         self.running = Some(started);
+        self.instance = Some(instance);
         Ok(())
     }
 
@@ -163,7 +204,13 @@ impl AgentHost {
         if let Some(started) = self.running.take() {
             started.stop();
             control_token::revoke(started.port);
-            control_token::remove_discovery(self.stage);
+            // The discovery file is shared by every window of this stage: take it away only if it
+            // is still this instance's (another window may have written its own since).
+            let ours = control_token::read_discovery(self.stage).ok().map(|d| Some(d.instance) == self.instance);
+            if ours != Some(false) {
+                control_token::remove_discovery(self.stage);
+            }
+            self.instance = None;
         }
     }
 }
@@ -237,10 +284,11 @@ mod tests {
         assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
         let d = control_token::read_discovery("dev").unwrap();
         assert_eq!(d.port, port);
-        // A second one gets another port, not a fixed one.
+        // A second window of the same stage does not take the discovery file over: it says why.
         b.apply(&mut cad, &ctx, true);
-        assert_ne!(b.port(), Some(port));
-        b.stop(&mut cad);
+        assert_eq!(b.port(), None);
+        assert!(b.failed.as_deref().is_some_and(|f| f.contains("another Craneye CAD window")), "{:?}", b.failed);
+        assert_eq!(control_token::read_discovery("dev").unwrap().port, port);
         a.stop(&mut cad);
     }
 
@@ -307,6 +355,143 @@ mod tests {
         host.stop(&mut cad);
     }
 
+    fn one_line(port: u16, line: &str) -> String {
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(c, "{line}").unwrap();
+        let mut r = String::new();
+        let _ = BufReader::new(&c).read_line(&mut r);
+        r
+    }
+
+    /// The machine's own non-loopback address, if it has one (found without sending anything).
+    fn other_address() -> Option<std::net::IpAddr> {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.connect("192.0.2.1:9").ok()?;
+        let ip = s.local_addr().ok()?.ip();
+        (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+    }
+
+    #[test]
+    fn the_agent_server_listens_on_loopback_only_and_wants_the_token() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let mut a = AgentHost::new("dev", None);
+        a.apply(&mut cad, &ctx, true);
+        let port = a.port().unwrap();
+        assert!(TcpStream::connect(("::1", port)).is_err(), "it listens on ::1");
+        // Not on the machine's other addresses either: a listener bound to 0.0.0.0 answers there.
+        if let Some(ip) = other_address() {
+            assert!(
+                TcpStream::connect_timeout(&std::net::SocketAddr::new(ip, port), Duration::from_millis(800)).is_err(),
+                "the agent server is reachable on {ip}, not only on loopback"
+            );
+        }
+        let tok = control_token::read(port).unwrap();
+        // No token, a wrong one, one flipped character, a case change: all unauthorized.
+        for line in [
+            r#"{"id":1,"method":"agent.hello"}"#.to_string(),
+            r#"{"id":1,"method":"agent.hello","token":"x"}"#.to_string(),
+            format!(r#"{{"id":1,"method":"agent.hello","token":"{}0"}}"#, &tok[..tok.len() - 1]),
+            format!(r#"{{"id":1,"method":"agent.hello","token":"{}"}}"#, tok.to_uppercase()),
+        ] {
+            let r = one_line(port, &line);
+            assert!(r.contains("unauthorized"), "{line} -> {r}");
+        }
+        // A browser's request (an HTTP line first, the right token in the body, a rebinding Host) runs nothing.
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let body = format!(r#"{{"id":1,"method":"ping","token":"{tok}"}}"#);
+        write!(c, "POST / HTTP/1.1\r\nHost: rebind.evil.example:{port}\r\nContent-Length: {}\r\n\r\n{body}\n", body.len()).unwrap();
+        let mut rd = BufReader::new(&c);
+        let (mut first, mut rest) = (String::new(), String::new());
+        let _ = rd.read_line(&mut first);
+        let _ = rd.read_line(&mut rest);
+        assert!(!first.contains("pong") && !rest.contains("pong"), "an HTTP request ran a command");
+        a.stop(&mut cad);
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "it still listens after it was stopped");
+    }
+
+    #[test]
+    fn a_second_window_never_takes_away_the_first_ones_files() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let (mut a, mut b) = (AgentHost::new("dev", None), AgentHost::new("dev", None));
+        a.apply(&mut cad, &ctx, true);
+        let port = a.port().unwrap();
+        let instance = control_token::read_discovery("dev").unwrap().instance;
+        b.apply(&mut cad, &ctx, true);
+        b.apply(&mut cad, &ctx, false);
+        b.stop(&mut cad);
+        drop(b);
+        // A is still announced, with its own instance, and its token is still there.
+        let d = control_token::read_discovery("dev").expect("the first window's discovery file is gone");
+        assert_eq!((d.port, d.instance), (port, instance));
+        assert!(control_token::read(port).is_ok());
+        a.stop(&mut cad);
+        assert!(control_token::read_discovery("dev").is_err());
+    }
+
+    #[test]
+    fn files_a_crash_left_are_swept_when_nothing_answers_and_kept_when_something_does() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let mut a = AgentHost::new("dev", None);
+        a.apply(&mut cad, &ctx, true);
+        let port = a.port().unwrap();
+        // A live app's files are not touched by a new one starting.
+        let b = AgentHost::new("dev", None);
+        assert!(control_token::read_discovery("dev").is_ok() && control_token::read(port).is_ok());
+        drop(b);
+        // The process dies: its server is gone and no cleanup ran, so its files are left behind.
+        let dead = a.running.take().expect("it was running");
+        dead.stop();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            control_token::read_discovery("dev").is_ok() && control_token::read(port).is_ok(),
+            "a crash leaves its files, as it must for this test"
+        );
+        // The next app to start finds nothing answering at that port and sweeps both files.
+        let _fresh = AgentHost::new("dev", None);
+        assert!(control_token::read_discovery("dev").is_err(), "the discovery file of a dead app was left to be believed");
+        assert!(control_token::read(port).is_err(), "the token file of a dead app was left behind");
+    }
+
+    #[test]
+    fn the_switch_turns_off_when_the_account_changes_or_signs_out() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let mut host = AgentHost::new("dev", None);
+        let identity = |email: Option<&str>| cadcraft_ui_egui::agent_ui::Identity {
+            stage: "dev".into(),
+            email: email.map(str::to_string),
+            workspace: Some("Acme".into()),
+            role: Some("owner".into()),
+        };
+        cad.agent.identity = identity(Some("a@b.test"));
+        cad.agent.settings.enabled = true;
+        host.sync(&mut cad, &ctx);
+        assert!(cad.agent.settings.enabled && host.port().is_some());
+        // The same person: stays on. Someone else signs in: off, and the connection is gone.
+        host.sync(&mut cad, &ctx);
+        assert!(cad.agent.settings.enabled);
+        cad.agent.identity = identity(Some("c@d.test"));
+        host.sync(&mut cad, &ctx);
+        assert!(!cad.agent.settings.enabled, "the switch survived to a different account");
+        assert!(host.port().is_none() && control_token::read_discovery("dev").is_err());
+        // Turned on again for the new person; then signing out turns it off.
+        cad.agent.settings.enabled = true;
+        host.sync(&mut cad, &ctx);
+        assert!(cad.agent.settings.enabled);
+        cad.agent.identity = identity(None);
+        host.sync(&mut cad, &ctx);
+        assert!(!cad.agent.settings.enabled && host.port().is_none());
+        // Nobody signed in at all: it cannot be turned on.
+        cad.agent.settings.enabled = true;
+        host.sync(&mut cad, &ctx);
+        assert!(!cad.agent.settings.enabled);
+    }
+
     #[test]
     fn release_build_ignores_the_control_flag() {
         assert_eq!(effective_control_port(Some(5000), true).0, None);
@@ -338,6 +523,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let (mut cad, ctx) = (cad(), egui::Context::default());
         cad.agent.settings.enabled = false;
+        cad.agent.identity = cadcraft_ui_egui::agent_ui::Identity {
+            stage: "dev".into(),
+            email: Some("a@b.test".into()),
+            workspace: Some("Acme".into()),
+            role: Some("owner".into()),
+        };
         let mut host = AgentHost::new("dev", Some(dir.clone())).with_launcher(Some("/x/craneye-cad-mcp".into()));
         host.sync(&mut cad, &ctx);
         let info = cad.agent.host.clone();
