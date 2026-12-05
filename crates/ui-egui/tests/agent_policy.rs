@@ -649,7 +649,7 @@ fn ask_before_save_shows_the_modal_and_waits() {
     r.h.key_press(egui::Key::Escape);
     r.h.run_steps(4);
     let reply = pending.try_reply().expect("answered after Deny");
-    assert!(is_not_run(&reply) && error_of(&reply).contains("denied"), "{reply}");
+    assert!(is_not_run(&reply) && error_of(&reply).contains("declined saving b.dxf") && !error_of(&reply).contains("engine.execute"), "{reply}");
     assert!(!again.exists());
     // Requests that come while one waits go in order behind it.
     let (c1, c2) = (w.join("c1.dxf"), w.join("c2.dxf"));

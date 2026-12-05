@@ -383,13 +383,13 @@ impl Remote {
                 self.conn = None;
                 // A mutation whose reply was lost must never be sent twice.
                 if sent && !is_read_only(method) {
-                    return Err(maybe_applied(&self.who(), method, &e));
+                    return Err(maybe_applied(&self.who(), &e));
                 }
                 // A restarted server may have rotated its token before dropping the old socket.
                 self.sign_and_send(req).map_err(|(e, sent)| {
                     self.token = None;
                     self.conn = None;
-                    if sent && !is_read_only(method) { maybe_applied(&self.who(), method, &e) } else { format!("{}: {e}", self.who()) }
+                    if sent && !is_read_only(method) { maybe_applied(&self.who(), &e) } else { format!("{}: {e}", self.who()) }
                 })?
             }
         };
@@ -400,8 +400,8 @@ impl Remote {
 }
 
 /// The error for a mutation that may have reached the app but whose reply was lost.
-fn maybe_applied(who: &str, method: &str, e: &std::io::Error) -> String {
-    format!("{who}: {e}; the reply was lost, so `{method}` may or may not have been applied. Inspect the drawing first")
+fn maybe_applied(who: &str, e: &std::io::Error) -> String {
+    format!("{who}: {e}; the reply was lost, so that request may or may not have been applied. Inspect the drawing first")
 }
 
 /// An `unauthorized` reply (the app also closes the connection).
@@ -441,8 +441,8 @@ impl Backend for Remote {
             }
             // A timeout says whether the request can still have run (#345).
             Err(match v.get("state").and_then(Value::as_str) {
-                Some("not-run") => format!("{e}: Craneye CAD did not start `{method}` and won't; it is safe to send again"),
-                Some("may-have-run") => format!("{e}: `{method}` may or may not have been applied. Inspect the drawing first"),
+                Some("not-run") => format!("{e}: Craneye CAD did not run that request and won't; it is safe to send again"),
+                Some("may-have-run") => format!("{e}: that request may or may not have been applied. Inspect the drawing first"),
                 _ => e.to_string(),
             })
         }
@@ -747,6 +747,8 @@ mod tests {
             });
             let mut remote = Remote::connect(&addr).unwrap();
             let err = remote.call("engine.execute", json!({"command": "circle", "params": {}})).unwrap_err();
+            // What the person declined or what was lost is said in plain words: never the internal method name.
+            assert!(!err.contains("engine.execute") && !err.contains("CADCraft did not"), "{err}");
             assert!(err.starts_with("timeout") && err.contains(want), "{err}");
             server.join().unwrap();
         }
