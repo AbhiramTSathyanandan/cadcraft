@@ -37,6 +37,19 @@ editor only runs what it is told to, under its agent policy (`agent_ui::policy`:
 no UI input, no files by path on the web, ask before saving, locked refuses). The relay answers
 all of this itself; none of it is passed on to the editor frame.
 
+Which origins: one stage's, never a union. `AGENT_ORIGINS` has a prod list (`erp.`, `app.craneye.com`, the prod
+`pages.dev` ERP) and a dev list (`devapp.craneye.com`, the dev `pages.dev` ERP, `localhost:3000`). The stage is
+`DEPLOY_STAGE` in `embed.js` if the deploy step sets it, else read from the lab's own origin (`localhost` or a
+name with a `dev` part is dev; any other lab is prod). So the shared `craneye-cad-lab.pages.dev` is a prod lab:
+it trusts no dev ERP and no localhost for coding agents; a dev ERP needs a dev lab (for example
+`craneye-cad-lab-dev.pages.dev`) or `DEPLOY_STAGE = 'dev'`. This does not change what `cadcraft:command` accepts.
+
+Stop: when the page says `allowed: false` the editor is told at once. What was only waiting (the save question,
+the requests behind it, the relay's queue) is answered "not run"; the request the editor was already running is
+answered at once as one that may have run, and a late answer from it is ignored. A request that is not answered
+in 120 s is given up on the same way. A save that the page did not store (Stop, over 25 MiB, a second drawing in
+one request, or none handed over) is answered "the drawing was not stored", never as saved.
+
 Parent to relay (only from the ERP web origins in `AGENT_ORIGINS`, only the framing window, only
 the origin that framed it; anything else is ignored):
 - `cadcraft:agent-probe` → `cadcraft:agent-supported {version: 1}` when the editor can take agent requests.
