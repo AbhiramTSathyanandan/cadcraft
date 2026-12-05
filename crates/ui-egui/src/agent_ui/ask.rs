@@ -63,6 +63,21 @@ enum Answer {
     SwitchedOff,
 }
 
+/// What a held save was to write, in plain words: the files and where. The names are already made
+/// safe to show; the request's internal method name is never part of it.
+pub(crate) fn what(plan: &Plan) -> String {
+    match &plan.write {
+        Some(w) if !w.folder.is_empty() => format!("saving {} in {}", w.names, w.folder),
+        Some(w) => format!("saving {}", w.names),
+        None => "saving the file".to_string(),
+    }
+}
+
+/// The refusal for a save the person declined.
+pub(crate) fn declined(plan: &Plan) -> String {
+    format!("the person declined {}", what(plan))
+}
+
 fn finish(app: &mut CadApp, ctx: &egui::Context, answer: Answer) {
     let Some(held) = app.agent.ask.pending.take() else { return };
     // A locked app runs nothing, Allow or not, and a switched-off agent has no request left.
@@ -75,8 +90,10 @@ fn finish(app: &mut CadApp, ctx: &egui::Context, answer: Answer) {
             Ok((plan, roots)) => policy::run(app, ctx, held.req, plan, roots, true),
             Err(why) => policy::refuse(app, &held.req, why),
         },
-        Answer::Deny => policy::refuse(app, &held.req, "the person denied saving the file".to_string()),
-        Answer::Late => policy::refuse(app, &held.req, "not approved in time".to_string()),
+        Answer::Deny => policy::refuse(app, &held.req, declined(&held.plan)),
+        Answer::Late => {
+            policy::refuse(app, &held.req, format!("not approved in time: the person did not answer the question about {}", what(&held.plan)))
+        }
         Answer::Locked => policy::refuse(app, &held.req, policy::LOCKED.to_string()),
         Answer::SwitchedOff => policy::refuse(app, &held.req, policy::SWITCHED_OFF.to_string()),
     }
@@ -167,5 +184,23 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         });
     if let Some(a) = answer {
         finish(app, ctx, a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_ui::policy::Write;
+
+    /// A declined save says which file and where, in plain words, and never the method's name.
+    #[test]
+    fn a_declined_save_names_the_file_not_the_method() {
+        let plan =
+            Plan { tool: "engine.execute".into(), write: Some(Write { names: "bracket.dxf".into(), folder: "Documents".into() }), ..Plan::default() };
+        let text = declined(&plan);
+        assert!(text.contains("bracket.dxf") && text.contains("Documents"), "{text}");
+        assert!(!text.contains("engine.execute"), "{text}");
+        assert!(!what(&plan).contains("engine.execute"));
+        assert_eq!(declined(&Plan::default()), "the person declined saving the file");
     }
 }
