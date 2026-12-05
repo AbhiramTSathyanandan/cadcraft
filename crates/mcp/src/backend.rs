@@ -150,7 +150,7 @@ impl Remote {
         let cut = self.conn.as_ref().and_then(|(_, s)| s.try_clone().ok()).map(|s| {
             let (done, wait) = std::sync::mpsc::channel::<()>();
             std::thread::spawn(move || {
-                if wait.recv_timeout(PROOF_WAIT).is_err() {
+                if matches!(wait.recv_timeout(PROOF_WAIT), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
                     let _ = s.shutdown(std::net::Shutdown::Both);
                 }
             });

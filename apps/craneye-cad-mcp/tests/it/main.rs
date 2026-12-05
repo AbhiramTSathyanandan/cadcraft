@@ -543,3 +543,32 @@ fn tool_errors_name_craneye_cad_and_never_the_port() {
     }
     assert!(text_of(&mutating).contains("may or may not have been applied"), "{}", text_of(&mutating));
 }
+
+#[test]
+fn a_peer_that_drips_its_proof_is_cut_off_at_a_total_deadline() {
+    let home = Home::new("drip");
+    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    home.announce(STAGE, port, "tok");
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let Ok(mut out) = s.try_clone() else { return };
+                let mut line = String::new();
+                let _ = BufReader::new(s).read_line(&mut line);
+                // A byte every second, never a newline: each read is "in time", the whole is not.
+                for _ in 0..30 {
+                    if out.write_all(b" ").is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
+    });
+    let mut s = Session::start(&home);
+    let started = std::time::Instant::now();
+    let r = s.tool("craneye_status", json!({}));
+    assert_eq!(r["result"]["isError"], json!(true), "{r}");
+    assert!(started.elapsed() < Duration::from_secs(12), "the launcher waited {:?} on a dripping peer", started.elapsed());
+}
