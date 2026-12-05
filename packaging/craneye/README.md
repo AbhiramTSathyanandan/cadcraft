@@ -96,7 +96,7 @@ standard library alone cannot do: the files `craneye-cad-<stage>-agent.json` and
 `cadcraft-control-<port>.token` get the folder ACL of `%LOCALAPPDATA%` (you, SYSTEM and
 Administrators) rather than an explicit owner-only ACL, and the loopback port is bound without
 `SO_EXCLUSIVEADDRUSE` (that needs a socket crate or `unsafe`, which this repository does not use).
-What stands in for them: the launcher refuses a discovery or token file that is a link or junction,
+What stands in for them: the launcher opens a discovery or token file as the link itself (`FILE_FLAG_OPEN_REPARSE_POINT`) and refuses it if it is a link or junction (written from the documented semantics, not run on Windows),
 and it never sends the token or a request to a program that has not first proved, with an HMAC of a
 fresh nonce keyed by the token, that it is the app that wrote the file. A program that merely
 shares the port can therefore neither learn the token nor be taken for the app. This has been
