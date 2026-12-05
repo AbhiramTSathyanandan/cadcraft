@@ -170,12 +170,36 @@ mkdir -p "$STAGE/.background"
 cp "$HERE/dmg/background.tiff" "$STAGE/.background/background.tiff"
 cp "$HERE/dmg/dmg-layout.DS_Store" "$STAGE/.DS_Store"
 rm -f "$DMG" "$WORK/raw.dmg"
-# makehybrid + convert builds the image without attaching a device, unlike `create -srcfolder`,
-# which is flaky on CI runners ("Resource busy") and hangs in sandboxed sessions.
-# The volume name has no version: .DS_Store finds the background through an alias that includes it.
-hdiutil makehybrid -hfs -hfs-volume-name "Craneye CAD" -hfs-openfolder "$STAGE" -o "$WORK/raw.dmg" "$STAGE"
-hdiutil convert "$WORK/raw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
-rm -f "$WORK/raw.dmg"
+# craneye: `hdiutil create -fs HFS+ -srcfolder` keeps the bundle's files as they are, so the app
+# copied out of the image still passes `codesign --verify --strict`. `makehybrid` puts a
+# com.apple.FinderInfo attribute on every file, which fails that check (CRANEYE-PATCHES.md), but it
+# attaches no device, so it is the fallback where `create` fails ("Resource busy" on CI runners,
+# hangs in sandboxed sessions). The volume name has no version: .DS_Store finds the background
+# through an alias that includes it.
+CREATED=hybrid
+if hdiutil create -fs HFS+ -volname "Craneye CAD" -srcfolder "$STAGE" -format UDZO -imagekey zlib-level=9 -ov "$DMG"; then
+  CREATED=create
+else
+  echo "WARNING: hdiutil create failed; falling back to makehybrid (files in the image carry Finder information)" >&2
+  rm -f "$DMG"
+  hdiutil makehybrid -hfs -hfs-volume-name "Craneye CAD" -hfs-openfolder "$STAGE" -o "$WORK/raw.dmg" "$STAGE"
+  hdiutil convert "$WORK/raw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+  rm -f "$WORK/raw.dmg"
+fi
+# The app as a person gets it: copied out of the mounted image, then checked strictly.
+CHECK="$WORK/dmg-check"
+rm -rf "$CHECK"; mkdir -p "$CHECK/mnt"
+hdiutil attach -readonly -nobrowse -mountpoint "$CHECK/mnt" "$DMG" >/dev/null
+ditto "$CHECK/mnt/Craneye CAD.app" "$CHECK/Craneye CAD.app"
+hdiutil detach "$CHECK/mnt" >/dev/null
+if codesign --verify --strict --deep "$CHECK/Craneye CAD.app"; then
+  echo "==> the app copied out of the image passes codesign --strict ($CREATED)"
+elif [[ "$CREATED" = create ]]; then
+  echo "the app copied out of the image fails codesign --strict" >&2; exit 1
+else
+  echo "WARNING: the app copied out of the image fails codesign --strict (makehybrid fallback)" >&2
+fi
+rm -rf "$CHECK"
 sign "$DMG"
 codesign --verify --strict --verbose=2 "$DMG"
 if [[ "$NOTARIZE" = 1 ]]; then
