@@ -226,7 +226,7 @@
           agentRunning = null;
           agentReply(run.id, false, { error: 'the editor did not answer in time; the request may have run' });
           pumpAgent();
-        }, AGENT_RUN_MS);
+        }, deps.runMs || AGENT_RUN_MS);
         if (run.timer && run.timer.unref) run.timer.unref();
         var call;
         try {

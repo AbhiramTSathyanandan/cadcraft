@@ -10,7 +10,7 @@ const SELF = 'https://cad.example.test';
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A fake outer window, inner frame and WebSocket constructor, wired into one embed. */
-function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRequest, noAgentApi = false, stage } = {}) {
+function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRequest, noAgentApi = false, stage, runMs } = {}) {
   const listeners = [];
   const toParent = [];
   const parent = { postMessage: (msg, origin) => toParent.push({ msg, origin }) };
@@ -65,7 +65,7 @@ function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRe
     }
   }
   FakeWebSocket.OPEN = 1;
-  const embed = createEmbed({ win, inner, WebSocket: FakeWebSocket, stage });
+  const embed = createEmbed({ win, inner, WebSocket: FakeWebSocket, stage, runMs });
   const dispatch = (ev) => listeners.forEach((fn) => fn(ev));
   const fromParent = (data, origin = ERP) => dispatch({ data, origin, source: parent });
   const fromInner = (data) => dispatch({ data, origin: SELF, source: innerWin });
@@ -682,4 +682,16 @@ test('a request that never answers is given up on, a duplicate id is one request
   assert.equal(Object.getPrototypeOf(seen[0].n), Object.prototype);
   assert.equal(typeof seen[0].a, 'string');
   assert.deepEqual(seen[0].m, {});
+});
+
+test('a request the editor never answers is given up on and does not hold the queue', async () => {
+  let calls = 0;
+  const t = allowed(setup({ runMs: 40, agentRequest: () => { calls += 1; return calls === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true, result: {} }); } }));
+  t.fromParent(request('hang'));
+  t.fromParent(request('after'));
+  await new Promise((r) => setTimeout(r, 120));
+  const r = agentReplies(t.toParent);
+  assert.equal(r.find((x) => x.id === 'hang').ok, false);
+  assert.match(r.find((x) => x.id === 'hang').error, /may have run/);
+  assert.equal(r.find((x) => x.id === 'after').ok, true, 'the request behind it never ran');
 });
