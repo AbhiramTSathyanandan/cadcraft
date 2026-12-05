@@ -1155,7 +1155,7 @@ mod tests {
             }
         }
         let mut buf = [0u8; 8];
-        assert_eq!(std::io::Read::read(&mut c, &mut buf).unwrap_or(0), 0, "the connection was kept open for blank lines");
+        assert_eq!(std::io::Read::read(&mut c, &mut buf).ok(), Some(0), "the connection was kept open for blank lines");
         let mut c = TcpStream::connect(addr).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         for i in 0..20 {
