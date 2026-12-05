@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "craneye-cad-mcp"
-version = "0.21.0"
+version = "0.1.0"
 dependencies = [
  "cadcraft-mcp",
  "serde_json",

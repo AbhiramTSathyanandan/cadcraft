@@ -1,7 +1,7 @@
 [package]
 name = "craneye-cad-mcp"
 description = "Craneye CAD coding-agent launcher: stdio MCP to the signed-in Craneye CAD app on this computer"
-version.workspace = true
+version = "0.1.0" # the app's own version (brand::VERSION), not the workspace's
 edition.workspace = true
 license.workspace = true
 publish = false
