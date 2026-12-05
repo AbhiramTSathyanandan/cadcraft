@@ -44,11 +44,43 @@ pub(crate) struct AgentHost {
 /// accepts no connection. A live instance's files are left alone.
 pub(crate) fn sweep_stale(stage: &str) {
     let Ok(d) = control_token::read_discovery(stage) else { return };
-    let alive = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], d.port)), Duration::from_millis(300)).is_ok();
-    if !alive {
-        control_token::revoke(d.port);
-        control_token::remove_discovery(stage);
+    if !is_the_app(stage, &d) {
+        remove_if_still(stage, &d);
     }
+}
+
+/// Take away the discovery file and the token file `d` named, unless the discovery file has been
+/// written again since (by a window that started meanwhile): its instance is read again first.
+pub(crate) fn remove_if_still(stage: &str, d: &control_token::Discovery) {
+    if control_token::read_discovery(stage).is_ok_and(|now| now.instance != d.instance) {
+        return;
+    }
+    control_token::revoke(d.port);
+    control_token::remove_discovery(stage);
+}
+
+/// Whether what listens at `d`'s port is the app that wrote the discovery file: it answers a proof with
+/// the HMAC the token in the file gives. A program that merely holds the port (or a full backlog) is not it.
+pub(crate) fn is_the_app(stage: &str, d: &control_token::Discovery) -> bool {
+    use std::io::{BufRead, Write};
+    let Ok(token) = control_token::read(d.port) else { return false };
+    let Ok(nonce) = control_token::new_nonce() else { return false };
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], d.port));
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else { return false };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let line = serde_json::json!({"id": 1, "method": "agent.proof", "params": {"nonce": nonce}}).to_string();
+    if writeln!(stream, "{line}").is_err() {
+        return false;
+    }
+    let mut reply = String::new();
+    if std::io::BufReader::new(std::io::Read::take(&stream, 4096)).read_line(&mut reply).is_err() {
+        return false;
+    }
+    let given =
+        serde_json::from_str::<serde_json::Value>(&reply).ok().and_then(|v| v["result"]["proof"].as_str().map(str::to_string)).unwrap_or_default();
+    let want = control_token::proof(&token, stage, d.port, &d.instance, &nonce);
+    given.len() == want.len() && control_token::matches(&want, &given)
 }
 
 /// The launcher next to the app `exe`, when it is there.
@@ -172,7 +204,7 @@ impl AgentHost {
         // Another window of this stage that is serving agents owns the discovery file: it is not
         // overwritten, so its agents keep finding it (and this window's stopping never takes it away).
         if let Ok(other) = control_token::read_discovery(self.stage)
-            && std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], other.port)), Duration::from_millis(300)).is_ok()
+            && is_the_app(self.stage, &other)
         {
             return Err(io::Error::other("another Craneye CAD window already has coding agents switched on; switch them off there first"));
         }
@@ -379,6 +411,8 @@ mod tests {
         let mut a = AgentHost::new("dev", None);
         a.apply(&mut cad, &ctx, true);
         let port = a.port().unwrap();
+        // Whatever the machine's addresses, the socket itself is bound to loopback only.
+        assert!(a.running.as_ref().is_some_and(|s| s.addr.ip().is_loopback() && s.addr.is_ipv4()), "not bound to a loopback address");
         assert!(TcpStream::connect(("::1", port)).is_err(), "it listens on ::1");
         // Not on the machine's other addresses either: a listener bound to 0.0.0.0 answers there.
         if let Some(ip) = other_address() {
@@ -566,5 +600,39 @@ mod tests {
         assert!(!cad.agent.host.running && host.port().is_none());
         assert!(control_token::read_discovery("dev").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_program_that_only_holds_the_port_is_not_the_app_and_a_rewritten_file_is_not_swept() {
+        let _g = guard();
+        let (mut cad, ctx) = (cad(), egui::Context::default());
+        let mut a = AgentHost::new("dev", None);
+        a.apply(&mut cad, &ctx, true);
+        let d = control_token::read_discovery("dev").unwrap();
+        assert!(is_the_app("dev", &d), "the app does not answer its own proof");
+        // The stage is part of the proof: asked as the other stage, the same app is not "it".
+        assert!(!is_the_app("prod", &d));
+        // A newer window rewrote the discovery file meanwhile: a sweep that read the old one leaves it.
+        let mut newer = d.clone();
+        newer.instance = "ffffffffffffffffffffffffffffffff".to_string();
+        control_token::write_discovery("dev", &newer).unwrap();
+        remove_if_still("dev", &d);
+        assert_eq!(control_token::read_discovery("dev").unwrap().instance, newer.instance, "a newer window's file was swept");
+        control_token::write_discovery("dev", &d).unwrap();
+        a.stop(&mut cad);
+        // A program that holds a dead app's port and never proves anything: its files are swept.
+        let squatter = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = squatter.local_addr().unwrap().port();
+        let token_file = control_token::token_path(port).unwrap();
+        control_token::write_discovery("dev", &control_token::Discovery::for_port(port, "1", "0123456789abcdef").unwrap()).unwrap();
+        control_token::write_token_for_test(port, "left-by-a-dead-app").unwrap();
+        std::thread::spawn(move || {
+            for s in squatter.incoming().flatten() {
+                drop(s);
+            }
+        });
+        let _fresh = AgentHost::new("dev", None);
+        assert!(control_token::read_discovery("dev").is_err(), "a squatter's port kept a dead app's discovery file alive");
+        assert!(!token_file.exists());
     }
 }

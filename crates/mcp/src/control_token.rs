@@ -74,6 +74,12 @@ pub fn issue(port: u16) -> io::Result<String> {
     Ok(token)
 }
 
+/// Write a token file for `port` holding `token` (tests of what an app that died leaves behind).
+#[doc(hidden)]
+pub fn write_token_for_test(port: u16, token: &str) -> io::Result<()> {
+    issue_at(&token_path(port)?, token.as_bytes())
+}
+
 /// Create missing parent directories, then write the session token through the platform privacy helper.
 fn issue_at(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -110,6 +116,13 @@ fn open_private(path: &std::path::Path) -> io::Result<std::fs::File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    // craneye: open a link itself (FILE_FLAG_OPEN_REPARSE_POINT), not what it points to, so the
+    // attribute check below can see it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
     }
     let file = options.open(path)?;
     let meta = file.metadata()?;

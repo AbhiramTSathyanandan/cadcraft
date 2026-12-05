@@ -146,7 +146,18 @@ impl Remote {
             let _ = s.set_read_timeout(Some(PROOF_WAIT));
         }
         let saved = std::mem::replace(&mut self.max_reply, PROOF_MAX_REPLY);
+        // A total deadline, not a wait per read: a peer that drips a byte now and then is cut off.
+        let cut = self.conn.as_ref().and_then(|(_, s)| s.try_clone().ok()).map(|s| {
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                if wait.recv_timeout(PROOF_WAIT).is_err() {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                }
+            });
+            done
+        });
         let reply = self.roundtrip(&line);
+        drop(cut);
         self.max_reply = saved;
         if let Some((_, s)) = &self.conn {
             let _ = s.set_read_timeout(Some(Duration::from_secs(90)));
