@@ -1130,7 +1130,7 @@ mod tests {
         });
         std::thread::sleep(Duration::from_millis(150));
         // The one slot is held: the launcher is turned away for now ...
-        let mut second = TcpStream::connect(addr).unwrap();
+        let second = TcpStream::connect(addr).unwrap();
         second.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let mut line = String::new();
         let _ = BufReader::new(&second).read_line(&mut line);

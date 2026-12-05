@@ -212,6 +212,12 @@ impl AgentHost {
         let proof = control_server::ProofSpec { stage: self.stage, instance: instance.clone() };
         let (started, requests) = control_server::listen(0, ctx.clone(), Source::Agent, Some(proof))?;
         let port = started.port;
+        // The agent server is for this computer only: a socket bound anywhere else is never announced.
+        if !started.addr.ip().is_loopback() {
+            started.stop();
+            control_token::revoke(port);
+            return Err(io::Error::other("the agent server is not bound to a loopback address"));
+        }
         let written = control_token::Discovery::for_port(port, env!("CARGO_PKG_VERSION"), &instance)
             .and_then(|d| control_token::write_discovery(self.stage, &d));
         if let Err(e) = written {
