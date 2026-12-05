@@ -1289,8 +1289,8 @@ fn a_held_request_is_refused_when_its_budget_from_arrival_is_spent() {
     let budget = r.app().agent.ask.deadline_ms;
     let a = queue(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("a.dxf").to_string_lossy()}}));
     r.h.run_steps(3);
-    // B arrived 24 s ago (its arrival is put back; no waiting on a clock): a second of its budget is left.
-    let b = queue_aged(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}), 24_000.0);
+    // B arrived 20 s ago (its arrival is put back; no waiting on a clock): five seconds of its budget are left.
+    let b = queue_aged(&mut r, "engine.execute", json!({"command": "export", "params": {"path": w.join("b.dxf").to_string_lossy()}}), 20_000.0);
     r.h.run_steps(3);
     assert!(ask_visible(&r) && b.try_reply().is_none());
     r.h.get_by_label("Deny").click();
@@ -1299,7 +1299,7 @@ fn a_held_request_is_refused_when_its_budget_from_arrival_is_spent() {
     // B has the question now, with the budget it has left, counted from its own arrival.
     let (deadline, arrived) = r.app().agent.ask.pending.as_ref().map(|h| (h.deadline, h.req.arrived_ms)).expect("B is being asked about");
     assert!((deadline - arrived - budget).abs() < 1e-6, "B's deadline is {} ms after its arrival, not {budget}", deadline - arrived);
-    assert!(deadline - cadcraft_ui_egui::now_ms() <= 1_500.0, "B was given a fresh budget when its turn came");
+    assert!(deadline - cadcraft_ui_egui::now_ms() <= 6_000.0, "B was given a fresh budget when its turn came");
     assert!(!w.join("b.dxf").exists());
     let _ = std::fs::remove_dir_all(&w);
 }
@@ -3016,6 +3016,59 @@ fn a_tab_holds_an_agents_requests_to_the_same_policy_as_the_desktop() {
     let reply = r.exec("lift.plan.draw", json!({"plan": plan}));
     assert_eq!(reply["ok"], json!(true), "{reply}");
     assert_eq!(r.depth(), depth + 1, "one undo step");
+}
+
+#[test]
+fn consent_needs_a_live_connection_and_an_end_of_it_answers_what_was_held() {
+    io_hooks();
+    let w = folder("consent-live");
+    let mut r = page_rig();
+    r.app_mut().agent.settings.enabled = false;
+    // Allowed on a connection that is not there switches nothing on.
+    assert_eq!(consent(&mut r, true, false)["ok"], json!(true));
+    assert!(!r.app().agent.settings.enabled, "allowed without connected switched the agent on");
+    assert!(is_not_run(&r.exec("circle", json!({"center": [0, 0], "radius": 1}))));
+    // On a live one: a save question is up, a request waits behind it; Stop answers both, nothing runs.
+    consent(&mut r, true, true);
+    // On the web the one thing an agent saves is the host save, which asks first.
+    let held = queue(&mut r, "app.save", json!({}));
+    r.h.run_steps(4);
+    assert!(ask_visible(&r));
+    let behind = queue(&mut r, "engine.execute", json!({"command": "circle", "params": {"center": [0, 0], "radius": 1}}));
+    r.h.run_steps(3);
+    let n = r.entities();
+    consent(&mut r, false, false);
+    r.h.run_steps(3);
+    assert!(is_not_run(&held.try_reply().expect("the held request was answered")));
+    assert!(is_not_run(&behind.try_reply().expect("the waiting request was answered")));
+    assert!(!ask_visible(&r) && r.entities() == n);
+    let _ = std::fs::remove_dir_all(&w);
+}
+
+#[test]
+fn an_agent_cannot_reach_agent_consent_even_with_the_switch_on() {
+    let mut r = page_rig();
+    consent(&mut r, true, true);
+    // `agent.consent` is not on the agent's method list: with the switch ON it is refused as not
+    // available (not hidden behind "switched off"), whichever way it is sent.
+    for (method, params) in
+        [("agent.consent", json!({"allowed": false, "connected": false})), ("agent.consent", json!({"allowed": true, "connected": true}))]
+    {
+        let reply = r.agent(method, params);
+        assert!(is_not_run(&reply) && error_of(&reply).contains("not available"), "{reply}");
+    }
+    assert!(r.app().agent.settings.enabled, "an agent switched the agent off or on");
+    assert!(!policy::ALLOWED.contains(&"agent.consent"));
+}
+
+#[test]
+fn only_the_policys_host_save_may_hand_a_drawing_to_the_page() {
+    assert!(!policy::host_saving());
+    let mut r = page_rig();
+    consent(&mut r, true, true);
+    r.app_mut().agent.settings.ask_before_save = false;
+    assert_eq!(r.agent("app.save", json!({}))["ok"], json!(true));
+    assert!(!policy::host_saving(), "the host-save flag stayed set");
 }
 
 // craneye: desktop. The host's own lock (the sign-in panel over the editor) is the same lock as

@@ -3,14 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-const { createEmbed, controlTarget } = createRequire(import.meta.url)('./embed.js');
+const { createEmbed, controlTarget, stageOfLab, agentOriginsFor } = createRequire(import.meta.url)('./embed.js');
 
 const ERP = 'https://app.craneye.com';
 const SELF = 'https://cad.example.test';
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A fake outer window, inner frame and WebSocket constructor, wired into one embed. */
-function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRequest, noAgentApi = false } = {}) {
+function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRequest, noAgentApi = false, stage, runMs } = {}) {
   const listeners = [];
   const toParent = [];
   const parent = { postMessage: (msg, origin) => toParent.push({ msg, origin }) };
@@ -65,7 +65,7 @@ function setup({ search = '?parent=' + encodeURIComponent(ERP), request, agentRe
     }
   }
   FakeWebSocket.OPEN = 1;
-  const embed = createEmbed({ win, inner, WebSocket: FakeWebSocket });
+  const embed = createEmbed({ win, inner, WebSocket: FakeWebSocket, stage, runMs });
   const dispatch = (ev) => listeners.forEach((fn) => fn(ev));
   const fromParent = (data, origin = ERP) => dispatch({ data, origin, source: parent });
   const fromInner = (data) => dispatch({ data, origin: SELF, source: innerWin });
@@ -377,7 +377,9 @@ test('disconnect_refuses_everything_after_it_and_switches_the_editor_off', async
   t2.fromParent(state(false, false));
   await tick();
   const r = agentReplies(t2.toParent);
-  assert.deepEqual(r.map((x) => [x.id, x.state]), [['queued', 'not-run']]);
+  // The queued one never started; the running one is answered at once as one that may have run.
+  assert.deepEqual(r.map((x) => [x.id, x.state, x.ok]), [['queued', 'not-run', false], ['slow', undefined, false]].sort());
+  assert.match(r.find((x) => x.id === 'slow').error, /may have run/);
 });
 
 test('agent messages come only from the ERP page that framed the editor', async () => {
@@ -546,4 +548,150 @@ test('agent state is told to the editor again when it reloads', async () => {
   t.fromInner({ type: 'cadcraft:ready' });
   await tick();
   assert.ok(consents(t.calls).length > first, 'a reloaded editor is told whether a coding agent is allowed');
+});
+
+// ---------- review r2 ----------
+
+const fileMsg = (bytes = new ArrayBuffer(8), name = 'Plan.dxf') => ({ type: 'cadcraft:agent-file', name, bytes });
+
+test('a save the page never got is not told as stored: Stop, too big, a second one, none at all', async () => {
+  // 1. Stop lands while the request runs: it is answered at once, never as saved.
+  let t;
+  let release;
+  t = allowed(setup({ agentRequest: () => new Promise((r) => { release = r; }) }));
+  t.fromParent(request('s1', 'app.save', {}));
+  await tick();
+  t.fromParent(state(false, false));
+  t.fromInner(fileMsg());
+  release({ ok: true, result: { name: 'Plan.dxf' } });
+  await tick();
+  const r1 = agentReplies(t.toParent).filter((r) => r.id === 's1');
+  assert.equal(r1.length, 1, 'answered once');
+  assert.equal(r1[0].ok, false);
+  assert.equal(t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-save').length, 0);
+  // 2. Over the cap.
+  t = allowed(setup({ agentRequest: async () => { t.fromInner(fileMsg(new ArrayBuffer(25 * 1024 * 1024 + 1))); return { ok: true, result: {} }; } }));
+  t.fromParent(request('s2', 'app.save', {}));
+  await tick();
+  await tick();
+  const r2 = agentReplies(t.toParent).find((r) => r.id === 's2');
+  assert.equal(r2.ok, false);
+  assert.match(r2.error, /not stored.*25 MiB/);
+  assert.equal(t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-save').length, 0);
+  // 3. A second save in the same request: the first is stored, the request says the second was not.
+  t = allowed(setup({ agentRequest: async () => { t.fromInner(fileMsg()); t.fromInner(fileMsg()); return { ok: true, result: {} }; } }));
+  t.fromParent(request('s3', 'app.save', {}));
+  await tick();
+  await tick();
+  assert.equal(t.toParent.filter((m) => m.msg.type === 'cadcraft:agent-save').length, 1);
+  t.fromParent({ type: 'cadcraft:agent-save-result', id: 's3', ok: true });
+  await tick();
+  const r3 = agentReplies(t.toParent).find((r) => r.id === 's3');
+  assert.equal(r3.ok, false);
+  assert.match(r3.error, /only one drawing/);
+  // 4. An app.save that says ok but handed nothing over.
+  t = allowed(setup({ agentRequest: async () => ({ ok: true, result: { name: 'Plan.dxf' } }) }));
+  t.fromParent(request('s4', 'app.save', {}));
+  await tick();
+  const r4 = agentReplies(t.toParent).find((r) => r.id === 's4');
+  assert.equal(r4.ok, false);
+  assert.match(r4.error, /not stored/);
+});
+
+test('a stored save is told as stored, and a file needs allowed and a name and bytes', async () => {
+  let t;
+  t = allowed(setup({ agentRequest: async () => { t.fromInner(fileMsg()); return { ok: true, result: { name: 'Plan.dxf' } }; } }));
+  t.fromParent(request('ok1', 'app.save', {}));
+  await tick();
+  await tick();
+  t.fromParent({ type: 'cadcraft:agent-save-result', id: 'ok1', ok: true });
+  await tick();
+  assert.equal(agentReplies(t.toParent).find((r) => r.id === 'ok1').ok, true);
+  // Not allowed at all: a file from the editor goes nowhere, however it is shaped.
+  const u = setup();
+  u.fromInner({ type: 'cadcraft:ready' });
+  u.fromInner(fileMsg());
+  assert.equal(u.toParent.filter((m) => m.msg.type === 'cadcraft:agent-save').length, 0);
+});
+
+test('the agent origins belong to one stage: prod has no dev ERP and no localhost, dev has no prod', () => {
+  const prod = agentOriginsFor('prod');
+  const dev = agentOriginsFor('dev');
+  for (const o of prod) assert.ok(!/devapp|-dev|localhost|127\.0\.0\.1/.test(o), o);
+  for (const o of dev) assert.ok(!/^https:\/\/(app|erp)\.craneye\.com$|erp-app\.pages\.dev$/.test(o), o);
+  assert.equal(stageOfLab('https://craneye-cad-lab.pages.dev'), 'prod');
+  assert.equal(stageOfLab('https://craneye-cad-lab-dev.pages.dev'), 'dev');
+  assert.equal(stageOfLab('http://localhost:8080'), 'dev');
+  assert.equal(stageOfLab('https://cad.example.test'), 'prod');
+});
+
+test('a prod lab does not let the dev ERP or localhost drive an agent, and a dev lab does not let prod', async () => {
+  for (const [stage, good, bad] of [
+    ['prod', 'https://app.craneye.com', ['https://devapp.craneye.com', 'http://localhost:3000', 'http://127.0.0.1:3000', 'https://craneye-erp-app-dev.pages.dev']],
+    ['dev', 'https://devapp.craneye.com', ['https://app.craneye.com', 'https://erp.craneye.com', 'https://craneye-erp-app.pages.dev']],
+  ]) {
+    for (const origin of [good, ...bad]) {
+      const t = setup({ search: '?parent=' + encodeURIComponent(origin), stage });
+      t.fromInner({ type: 'cadcraft:ready' });
+      t.fromParent(state(true), origin);
+      t.fromParent(request('x'), origin);
+      await tick();
+      assert.equal(t.agentCalls.length, origin === good ? 1 : 0, `${stage} lab, parent ${origin}`);
+    }
+  }
+});
+
+test('an allowed-but-not-agent origin (the admin site) cannot drive an agent, and the origin must be the one that framed us', async () => {
+  const t = setup({ search: '?parent=' + encodeURIComponent(ADMIN) });
+  t.fromInner({ type: 'cadcraft:ready' });
+  t.fromParent(state(true), ADMIN);
+  t.fromParent(request('a'), ADMIN);
+  await tick();
+  assert.equal(t.agentCalls.length, 0, 'the admin site ran an agent request');
+  // An agent origin that is not the one that framed the editor is refused too.
+  const u = setup({ search: '?parent=' + encodeURIComponent('https://app.craneye.com') });
+  u.fromInner({ type: 'cadcraft:ready' });
+  u.fromParent(state(true), 'https://erp.craneye.com');
+  u.fromParent(request('b'), 'https://erp.craneye.com');
+  await tick();
+  assert.equal(u.agentCalls.length, 0, 'an agent origin that did not frame us ran a request');
+});
+
+test('agent.consent is not a method an agent can name', async () => {
+  const t = allowed(setup());
+  t.fromParent(request('c1', 'agent.consent', { allowed: true, connected: true }));
+  await tick();
+  assert.equal(t.agentCalls.length, 0);
+  assert.equal(agentReplies(t.toParent).find((r) => r.id === 'c1').state, 'not-run');
+});
+
+test('a request that never answers is given up on, a duplicate id is one request, and params are plain JSON', async () => {
+  // Duplicate ids: once.
+  let n = 0;
+  const t = allowed(setup({ agentRequest: async () => { n += 1; return { ok: true, result: {} }; } }));
+  t.fromParent(request('d1'));
+  t.fromParent(request('d1'));
+  await tick();
+  assert.equal(n, 1);
+  assert.equal(agentReplies(t.toParent).filter((r) => r.id === 'd1').length, 1);
+  // Params are what was measured: JSON, not whatever the clone carried.
+  const seen = [];
+  const u = allowed(setup({ agentRequest: async (m, p) => { seen.push(p); return { ok: true, result: {} }; } }));
+  u.fromParent(request('p1', 'engine.execute', { a: new Date(0), m: new Map([[1, 2]]), n: { __proto__: null, x: 1 } }));
+  await tick();
+  assert.equal(Object.getPrototypeOf(seen[0].n), Object.prototype);
+  assert.equal(typeof seen[0].a, 'string');
+  assert.deepEqual(seen[0].m, {});
+});
+
+test('a request the editor never answers is given up on and does not hold the queue', async () => {
+  let calls = 0;
+  const t = allowed(setup({ runMs: 40, agentRequest: () => { calls += 1; return calls === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true, result: {} }); } }));
+  t.fromParent(request('hang'));
+  t.fromParent(request('after'));
+  await new Promise((r) => setTimeout(r, 120));
+  const r = agentReplies(t.toParent);
+  assert.equal(r.find((x) => x.id === 'hang').ok, false);
+  assert.match(r.find((x) => x.id === 'hang').error, /may have run/);
+  assert.equal(r.find((x) => x.id === 'after').ok, true, 'the request behind it never ran');
 });

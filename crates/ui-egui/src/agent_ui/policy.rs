@@ -503,9 +503,36 @@ fn summary_of(plan: &Plan, reply: &Value) -> String {
     parts.join(", ")
 }
 
+thread_local! {
+    /// The policy's own host save is running on this thread (the one thing that may hand a drawing to the page).
+    static HOST_SAVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the policy's host save is running: the web page's delivery hook asks, so that no other
+/// command that delivers a file can send it to the page as the lift plan's drawing.
+pub fn host_saving() -> bool {
+    HOST_SAVING.with(std::cell::Cell::get)
+}
+
+struct HostSaving;
+
+impl HostSaving {
+    fn start() -> Self {
+        HOST_SAVING.with(|h| h.set(true));
+        HostSaving
+    }
+}
+
+impl Drop for HostSaving {
+    fn drop(&mut self) {
+        HOST_SAVING.with(|h| h.set(false));
+    }
+}
+
 /// Hand the active drawing, as a DXF, to the page that embeds the editor (it stores it with the lift
 /// plan). Called only once the person has approved, or ask-before-save is off.
 fn host_save(app: &mut CadApp) -> Value {
+    let _saving = HostSaving::start();
     let title = match app.session.state() {
         Ok(st) => st.title.clone(),
         Err(e) => return json!({"ok": false, "error": e.to_string()}),

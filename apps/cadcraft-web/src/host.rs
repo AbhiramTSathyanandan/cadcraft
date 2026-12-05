@@ -92,6 +92,10 @@ pub fn deliver(name: &str, _mime: &str, bytes: &[u8]) -> Result<(), String> {
     // frame as `cadcraft:agent-file`, which hands it to the page as that request's save; it is
     // never the person's own `cadcraft:save`.
     if cadcraft_engine::file_access::is_agent() {
+        // Only the host save of the agent policy (the person approved it) may hand a drawing to the page.
+        if !cadcraft_ui_egui::agent_ui::policy::host_saving() {
+            return Err("a coding agent cannot save a file here".into());
+        }
         return post_agent_file(name, bytes);
     }
     let bridge = BRIDGE.with(|b| b.borrow().clone()).ok_or_else(|| format!("the page that embeds {} is gone", cadcraft_ui_egui::brand::APP_NAME))?; // craneye: product name
