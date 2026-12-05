@@ -22,9 +22,11 @@ mod apple_events;
 mod build_channel;
 mod build_flavor;
 #[cfg(test)]
-mod cfg_audit; // craneye: the platform gates stay on their modules
+mod cfg_audit;
 mod control_server;
 mod desktop_theme;
+#[cfg(test)]
+mod e2e; // craneye: a coding agent through the real launcher (run by hand) // craneye: the platform gates stay on their modules
 mod editor_seed; // craneye: what the editor needs from the window, captured for after sign-in
 mod env;
 mod gate_phase; // craneye: sign-in gate phases and their messages

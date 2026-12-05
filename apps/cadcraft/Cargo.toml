@@ -39,7 +39,7 @@ pollster = "1"
 
 [dev-dependencies]
 # craneye: the sign-in screen's tests (signin.rs) drive it through the accessibility tree.
-egui_kittest = { workspace = true }
+egui_kittest = { workspace = true, features = ["wgpu"] }
 
 [build-dependencies]
 winresource = "0.1"

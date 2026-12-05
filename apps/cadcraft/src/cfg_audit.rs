@@ -13,6 +13,7 @@ const GATED: &[(&str, &str)] = &[
     ("apple_events", "#[cfg(any(target_os = \"macos\", test))]"),
     ("build_channel", "#[cfg(test)]"),
     ("cfg_audit", "#[cfg(test)]"),
+    ("e2e", "#[cfg(test)]"),
     ("graphics", "#[cfg(any(target_os = \"windows\", test))]"),
     ("native_menu", "#[cfg(target_os = \"macos\")]"),
     ("sheet", "#[cfg(target_os = \"macos\")]"),
