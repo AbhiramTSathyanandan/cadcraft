@@ -101,3 +101,6 @@ and it never sends the token or a request to a program that has not first proved
 fresh nonce keyed by the token, that it is the app that wrote the file. A program that merely
 shares the port can therefore neither learn the token nor be taken for the app. This has been
 checked by reading, not run on Windows.
+
+## Pre-production DMG: Finder information on the bundle's files (open, not fixed)
+`hdiutil makehybrid -hfs` writes a `com.apple.FinderInfo` attribute on every file it puts in the image. `codesign --verify --strict --deep` passes on the staged bundle and on a `ditto` copy of it, but fails ("resource fork, Finder information, or similar detritus not allowed") on a copy taken out of the mounted DMG, naming `Contents/MacOS/craneye-cad-mcp` first (the same holds for the main binary and the resources). Clearing the attributes on the staged bundle before `hdiutil` does NOT help (tried: the image adds them again). Running `xattr -cr` on the installed copy does make the strict check pass. Gatekeeper's ordinary check is not `--strict`, and the signature itself is intact, so this is a release-hygiene item, not a security one. Before the production DMG: try an image built another way (`hdiutil create -fs HFS+ -srcfolder`, or an APFS image) and re-run the strict check on a copy taken out of the mounted result, and notarize only a DMG whose contents pass it.
