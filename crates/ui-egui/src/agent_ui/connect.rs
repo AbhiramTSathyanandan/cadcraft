@@ -112,12 +112,18 @@ pub fn consent(app: &mut CadApp, params: &Value) -> Result<Value, String> {
     }
     let flag = |k: &str| params.get(k).and_then(Value::as_bool).ok_or_else(|| format!("agent.consent: `{k}` must be true or false"));
     let (allowed, connected) = (flag("allowed")?, flag("connected")?);
-    app.agent.settings.enabled = allowed;
+    // Allowed means allowed on a live connection: `allowed` alone switches nothing on.
+    let on = allowed && connected;
+    app.agent.settings.enabled = on;
+    if !on {
+        // What the page's last agent had already handed over (a question being asked, the requests behind it) is answered "not run".
+        super::ask::revoke(app, super::ask::CONNECTION_ENDED);
+    }
     let h = &mut app.agent.host;
     h.available = connected || allowed;
     h.web = true;
     h.running = connected;
-    h.clients = usize::from(connected && allowed);
+    h.clients = usize::from(on);
     h.failed = None;
     Ok(json!({"allowed": allowed, "connected": connected}))
 }

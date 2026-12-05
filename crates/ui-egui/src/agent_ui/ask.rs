@@ -93,6 +93,18 @@ fn drain(app: &mut CadApp, why: &str) {
     }
 }
 
+/// What requests are told when their connection was stopped or reset under them.
+pub const CONNECTION_ENDED: &str = "the connection to the coding agent was ended in Craneye CAD";
+
+/// Answer the request being asked about and every one waiting behind it as not run, and forget
+/// them: they came over a connection that is gone, and nothing it handed over may run later.
+pub fn revoke(app: &mut CadApp, why: &str) {
+    if let Some(held) = app.agent.ask.pending.take() {
+        policy::refuse(app, &held.req, why.to_string());
+    }
+    drain(app, why);
+}
+
 /// Once per frame: refuse a held request whose time ran out, answer the whole queue when the app
 /// locks or the agent is switched off, and go on to the requests behind the question.
 pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
