@@ -10,10 +10,10 @@
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cadcraft_ui_egui::{ControlRequest, Source};
 use serde_json::{Value, json};
@@ -43,6 +43,9 @@ struct Limits {
     // many may be in that state at once: a program that cannot authenticate must not be able to hold
     // the agent's slots (the agent server uses 10 s and 6; the person's own server keeps its limits).
     preauth_idle: Duration,
+    /// The most a connection may take, from accept, to send its first request with the token: an
+    /// absolute deadline (a peer that sends a byte now and then is not "idle"), enforced by a watchdog.
+    preauth_total: Duration,
     max_unauth: usize,
     // craneye: who the requests of this server are from: the person's own tools (the default) or a
     // coding agent, whose requests the app holds to its agent policy.
@@ -63,6 +66,7 @@ impl Default for Limits {
             write_timeout: Duration::from_secs(30),
             reply_timeout: Duration::from_secs(60),
             preauth_idle: Duration::from_secs(600),
+            preauth_total: Duration::from_secs(600),
             max_unauth: 16,
             source: Source::Local,
         }
@@ -92,6 +96,8 @@ fn start_as(port: u16, ctx: egui::Context, source: Source) -> Receiver<ControlRe
 pub struct Started {
     /// The port it listens on (`127.0.0.1` only): the bound one when asked for port 0.
     pub port: u16,
+    /// The address it is bound to: always loopback.
+    pub addr: SocketAddr,
     stop: Arc<Stop>,
 }
 
@@ -168,11 +174,12 @@ pub fn listen(port: u16, ctx: egui::Context, source: Source, proof: Option<Proof
     let mut limits = Limits { source, ..Limits::default() };
     if matches!(source, Source::Agent) {
         limits.preauth_idle = Duration::from_secs(10);
+        limits.preauth_total = Duration::from_secs(10);
         limits.max_unauth = 6;
     }
     let proof = proof.map(|p| Proof { stage: p.stage, port, instance: p.instance });
     let requests = serve_listener_with(listener, limits, ctx, Arc::new(token), Arc::clone(&stop), proof);
-    Ok((Started { port, stop }, requests))
+    Ok((Started { port, addr, stop }, requests))
 }
 
 /// What the agent server proves itself with: the stage of this build and the id of this start.
@@ -193,18 +200,58 @@ struct Shared {
     token: Arc<String>,
     proof: Option<Proof>,
     budget: Budget,
-    /// Connections that have not yet sent a request with the token.
+    /// Connections that have not yet sent a request with the token (counted when accepted).
     unauth: AtomicUsize,
+    /// Those connections, with the moment each must have authenticated by: the watchdog closes the late ones.
+    watch: Mutex<Vec<(u64, Instant, TcpStream)>>,
+    next_watch: AtomicU64,
+}
+
+impl Shared {
+    /// Count a connection as unauthenticated and put it under the watchdog; its id.
+    fn watch(&self, stream: &TcpStream, total: Duration) -> u64 {
+        self.unauth.fetch_add(1, Ordering::SeqCst);
+        let id = self.next_watch.fetch_add(1, Ordering::SeqCst);
+        if let Ok(clone) = stream.try_clone() {
+            self.watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, Instant::now() + total, clone));
+        }
+        id
+    }
+
+    /// The connection `id` authenticated or ended: its place is given back.
+    fn release(&self, id: u64) {
+        let mut w = self.watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        w.retain(|(i, ..)| *i != id);
+        drop(w);
+        self.unauth.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Close every unauthenticated connection whose deadline has passed.
+    fn close_late(&self) {
+        let now = Instant::now();
+        let mut w = self.watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        w.retain(|(_, deadline, s)| {
+            let late = *deadline <= now;
+            if late {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            !late
+        });
+    }
 }
 
 /// A connection's place among the ones still to authenticate, given back when it does or ends.
-struct Unauth<'a>(&'a AtomicUsize, bool);
+struct Unauth<'a> {
+    shared: &'a Shared,
+    id: u64,
+    live: bool,
+}
 
 impl Unauth<'_> {
     fn done(&mut self) {
-        if self.1 {
-            self.1 = false;
-            self.0.fetch_sub(1, Ordering::SeqCst);
+        if self.live {
+            self.live = false;
+            self.shared.release(self.id);
         }
     }
 }
@@ -241,7 +288,22 @@ fn serve_listener_with(
     proof: Option<Proof>,
 ) -> Receiver<ControlRequest> {
     let (tx, rx) = sync_channel::<ControlRequest>(limits.queue.max(1));
-    let shared = Arc::new(Shared { token, proof, budget: Budget::new(limits.total_bytes), unauth: AtomicUsize::new(0) });
+    let shared = Arc::new(Shared {
+        token,
+        proof,
+        budget: Budget::new(limits.total_bytes),
+        unauth: AtomicUsize::new(0),
+        watch: Mutex::new(Vec::new()),
+        next_watch: AtomicU64::new(0),
+    });
+    // The watchdog: a connection that has not authenticated by its deadline is closed, whatever it is sending.
+    let (dog, dog_stop) = (Arc::clone(&shared), Arc::clone(&stop));
+    std::thread::spawn(move || {
+        while !dog_stop.is_stopped() {
+            std::thread::sleep(Duration::from_millis(100));
+            dog.close_late();
+        }
+    });
     std::thread::spawn(move || accept_loop(listener, tx, ctx, limits, shared, stop));
     rx
 }
@@ -280,20 +342,27 @@ fn accept_loop(listener: TcpListener, tx: SyncSender<ControlRequest>, ctx: egui:
         let slot = Slot(Arc::clone(&open));
         let tx = tx.clone();
         let ctx = ctx.clone();
+        // Counted here, in the accept loop, so a burst of connects cannot pass the limit together.
+        let watch_id = shared.watch(&stream, limits.preauth_total);
         let shared = Arc::clone(&shared);
+        let for_failure = Arc::clone(&shared);
         let tracked = stop.track(&stream);
         let stop = Arc::clone(&stop);
-        let _ = std::thread::Builder::new().spawn(move || {
+        let started = std::thread::Builder::new().spawn(move || {
             let _slot = slot;
+            let mut unauth = Unauth { shared: &shared, id: watch_id, live: true };
             // A stop that came between the accept and the tracking closes this one too.
             if stop.is_stopped() {
                 return;
             }
-            serve(stream, &tx, &ctx, limits, &shared);
+            serve(stream, &tx, &ctx, limits, &shared, &mut unauth);
             if let Some(id) = tracked {
                 stop.forget(id);
             }
         });
+        if started.is_err() {
+            for_failure.release(watch_id);
+        }
     }
 }
 
@@ -501,10 +570,10 @@ fn is_http_request_line(text: &str) -> bool {
 
 /// Serve bounded JSON lines, authenticating each request before enqueueing it for the UI.
 /// Invalid credentials close the connection; queue and reply limits report whether a request ran.
-fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context, limits: Limits, shared: &Shared) {
-    // craneye: silent until the first request with the token, a connection is closed after `preauth_idle`.
-    shared.unauth.fetch_add(1, Ordering::SeqCst);
-    let mut unauth = Unauth(&shared.unauth, true);
+fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context, limits: Limits, shared: &Shared, unauth: &mut Unauth) {
+    // craneye: silent until the first request with the token, a connection is closed after `preauth_idle`
+    // (and, however busy it keeps itself, at `preauth_total` from accept: the watchdog).
+    let mut pre_token_lines = 0usize;
     let token = shared.token.as_str();
     if stream.set_read_timeout(Some(limits.preauth_idle)).is_err() || stream.set_write_timeout(Some(limits.write_timeout)).is_err() {
         return;
@@ -531,7 +600,14 @@ fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context
             ),
             Err(e) => e,
             Ok(true) => match parse_line(&buf) {
-                Line::Blank => continue,
+                Line::Blank => {
+                    // Blank lines do not make a connection busy: a few, then it is closed.
+                    pre_token_lines += 1;
+                    if !authenticated && pre_token_lines > 8 {
+                        break;
+                    }
+                    continue;
+                }
                 Line::Reject(e) => e,
                 Line::Request { id, method, params, token: given } => {
                     // craneye: the agent server proves itself to a peer that asks, before that peer
@@ -555,6 +631,10 @@ fn serve(stream: TcpStream, tx: &SyncSender<ControlRequest>, ctx: &egui::Context
                             }
                         };
                         if writeln!(out, "{r}").is_err() {
+                            break;
+                        }
+                        pre_token_lines += 1;
+                        if pre_token_lines > 8 {
                             break;
                         }
                         continue;
@@ -1024,5 +1104,66 @@ mod tests {
         let mut launcher = TcpStream::connect(addr).unwrap();
         launcher.write_all(req_line(1, "ping").as_bytes()).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok(), "the launcher could not get in after the silent ones left");
+    }
+
+    /// Trickling bytes does not make a connection busy: the deadline is from accept, so a program that
+    /// sends a byte now and then (or a blank line) cannot keep an unauthenticated slot, or the agent out.
+    #[test]
+    fn a_trickle_of_bytes_does_not_hold_an_unauthenticated_slot() {
+        let limits = Limits {
+            preauth_idle: Duration::from_secs(5),
+            preauth_total: Duration::from_millis(500),
+            max_unauth: 1,
+            source: Source::Agent,
+            ..Limits::default()
+        };
+        let (addr, rx) = serve_proving(limits);
+        let mut dripper = TcpStream::connect(addr).unwrap();
+        let drip = std::thread::spawn(move || {
+            // One byte of a line that never ends, well inside the idle time, for much longer than the deadline.
+            for _ in 0..30 {
+                if dripper.write_all(b"{").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        // The one slot is held: the launcher is turned away for now ...
+        let mut second = TcpStream::connect(addr).unwrap();
+        second.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut line = String::new();
+        let _ = BufReader::new(&second).read_line(&mut line);
+        assert!(line.contains("have not authenticated"), "{line:?}");
+        // ... but after the deadline the dripper is cut off, and the launcher gets in while it is still dripping.
+        std::thread::sleep(Duration::from_millis(700));
+        let mut launcher = TcpStream::connect(addr).unwrap();
+        launcher.write_all(req_line(1, "ping").as_bytes()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok(), "a trickle held the slot past its deadline");
+        let _ = drip.join();
+    }
+
+    /// Blank lines and proof requests without a token are not activity either: a few, then the connection closes.
+    #[test]
+    fn blank_lines_and_proofs_without_a_token_end_the_connection() {
+        let (addr, _rx) = serve_proving(Limits { source: Source::Agent, preauth_idle: Duration::from_secs(5), ..short() });
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        for _ in 0..20 {
+            if c.write_all(b"\n").is_err() {
+                break;
+            }
+        }
+        let mut buf = [0u8; 8];
+        assert_eq!(std::io::Read::read(&mut c, &mut buf).unwrap_or(0), 0, "the connection was kept open for blank lines");
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        for i in 0..20 {
+            if c.write_all(proof_line(i, "00112233445566778899aabbccddeeff").as_bytes()).is_err() {
+                break;
+            }
+        }
+        let replies = BufReader::new(&c).lines().map_while(Result::ok).count();
+        assert!(replies <= 9, "{replies} proofs were answered on one connection that never sent the token");
     }
 }
